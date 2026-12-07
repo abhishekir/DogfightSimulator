@@ -479,49 +479,87 @@ still passes, and a playtest finds it useful rather than cluttered.
   diamond.
 - **Crowding and keep-out (`placeIndicators`):** each arc, nearest first,
   takes the first radius clear of every arc already placed and of the
-  keep-out rectangles: the warnings' text boxes and, for the 3 s it is up, the
-  wave banner. It tries the ring, then three steps outward 7 px apart, then
-  inward from the ring in 2 px steps to just outside the gun ring's ticks. The
-  bearing never moves. Arcs and boxes are tested as drawn: along the arc's
-  length, round caps included, on both edges of its band. An earlier version
-  stacked arcs in tiers and then pulled them in off the boxes; review found it
-  clipped box corners at oblique bearings (up to 4.3 px) and, once pulled in,
-  merged two arcs it had kept apart.
+  keep-out rectangles: the warnings' text boxes and their arrows, the wave
+  banner for the 3 s it is up, and each kill notification's two lines for the
+  2.5 s they are up. It tries the ring, then three steps outward 7 px apart,
+  then inward in 2 px steps to just outside the gun ring's ticks. The bearing
+  never moves. The ring is `R`, or the ticks' edge when the gun ring has grown
+  past it (a target within about 30 m): no arc is drawn inside the ticks, even
+  if that puts it off screen. A rectangle is tested against the arc's whole
+  band, round caps included: centre-line samples at most 1.5 px apart, each at
+  least the half-width plus 1 px plus half the spacing from the rectangle,
+  which proves the band clear by 1 px between samples too. The banner and the
+  kill notifications are measured with `measureText` in the fonts they are
+  drawn in, once when their text changes, so another font standing in for
+  Courier New does not leave them short.
 - **When there is no room:** an arc that finds no clear radius takes the first
   one clear of the boxes, over another arc; failing that, the first clear of
-  other arcs, on a box. The game records which (`_ind.over`). In the sweep
-  below this happens only at 800×600 with both warnings up and a target at
-  150 m, whose gun ring leaves nothing between the ticks and the INCOMING box:
-  every arc pointing down, 130°–230°, stays on the box (31 of the 1,836 swept
-  layouts). With six enemies on one bearing, both warnings up, four of the six
-  overlap at 800×600, three at 1366×625 and one at 1280×720.
-- **No allocation:** no objects; everything is in preallocated arrays.
+  other arcs, on a box; failing both, the ring. `_ind.over` records what it
+  lands on, as bits (1 on an arc, 2 on a box). An arc on another arc is merged
+  into it: the arc it lands on shows a count (×2, ×3, …) beside it, so contacts
+  sharing a radius are counted, not hidden. No room happens whenever the gun
+  ring is wide enough, which means a target within about 150 m, and an arc
+  points at a box: in the sweep below, 210 of 2,754 layouts, 161 of them with a
+  target at 100 m, at every window size and with INCOMING alone as well as with
+  both warnings. The arc then sits under the box, which is drawn after it at
+  50–55% black. Whether such an arc should go beyond the box instead is a design
+  call not yet made. Two kill notifications up at once leave no room for most
+  arcs above the sight. Six enemies on one bearing with both warnings up merge
+  four into one arc at 800×600 and three at the other sizes; eight on one
+  bearing with the banner up as well merge seven, six and four.
+- **No allocation:** no objects; everything is in preallocated arrays, and the
+  count labels' strings are made once.
 
 `.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
 1280×720, against enemies placed at set offsets in the jet's frame (ahead,
-beside, behind, near and far, eight with five in nearly one direction, six on
-one bearing, two the review found merging, one low behind with INCOMING up, the
-wave banner with enemies above, and both warnings up), and renders each case
-to `.github/tools/out/` to look at. Then it sweeps one enemy behind the camera
+beside, behind, near and far, eight with five in nearly one direction, six and
+eight on one bearing, two the review found merging, one low behind with INCOMING
+up, the wave banner with enemies above, two kill notifications, a target 32 and
+45 m ahead, and both warnings up), and renders each case to
+`.github/tools/out/` to look at. Then it sweeps one enemy behind the camera
 every 10° from 100° to 260° at 300, 900 and 2,000 m, with no target ahead or
-one at 150, 400 or 1,000 m, under each combination of the warnings, at each
-size. It checks each on-screen arc against the enemy's screen point as three.js
-projects it, each behind-the-camera arc against the camera's frame from
-`worldToLocal`, every off-screen bearing within 35° of its direction in the
-jet's frame, colour, size order, hollowness, and that an enemy passing from in
-front of the camera to behind it keeps its arc's direction. The layout checks
-use what was drawn, recorded from the HUD's context: each arc's band, the
-warning boxes' `fillRect`s and the banner's text measured as drawn. No band may
-touch another, a box, the banner or the gun ring's ticks unless the game said
-it had no room, and the tool prints how many it said that for. The code before
-the rewrite fails 261 checks (75 outside the sweep): arcs on the boxes and
-the banner, merged pairs, and arcs inside the gun ring's ticks. A copy that
-projects points behind the camera as if in front fails 3,808, 136 of them
-outside the sweep (4 continuity, 14 arrows). The allocation check is a sampling heap profile of 20,000 calls, after
-20,000 to warm up: 0 B sampled, against 60 B a call with a Vector3 planted in
-the function (`--self-test-leak`). Without the warm-up the same profile
-charges the function with boxed numbers from its unoptimised runs, which say
-nothing about play; it was first misread that way.
+one at 30, 100, 150, 400 or 1,000 m, under each combination of the warnings, at
+each size. It checks each on-screen arc against the enemy's screen point as
+three.js projects it, each behind-the-camera arc against the camera's frame
+from `worldToLocal`, every off-screen bearing within 35° of its direction in
+the jet's frame, size order, and that an enemy passing from in front of the
+camera to behind it keeps its arc's direction. Everything else is checked
+against what was drawn, recorded from the HUD's context: every round-capped
+stroke as it reaches the canvas, the warning boxes' `fillRect`s, the arrows'
+triangles, the banner's and the notifications' text measured as drawn, and the
+count labels.
+
+- Colour and hollowness come from the strokes, not the game's arrays.
+- No band may touch another, a box, an arrow, the banner, a notification or
+  the gun ring's ticks unless the game reports no room. A report of no room is
+  checked both ways: none of the radii the game may use can be clear by a
+  margin its own test must accept, and where the arc was put it must be near
+  what it says it is on.
+- Every arc merged into another must be counted in the label beside that one.
+- 3,001 placements beside the boxes (the review's corner case, then seeded
+  random ones) must clear them by 0.75 px; the closest is 1.71 px.
+
+Each check has been seen to fail on a planted breakage: no strokes (933
+checks), the arcs all red (333), hollow arcs solid (958), the placement skipped
+with every arc flagged on a box (1,504), every placement flagged on an arc
+(2,516), the box test disabled with its results flagged (1,280), the ring not
+moved past a wide gun ring (154), the old box sampling (2: the corner case and
+the random placements), and no count label or no count (5 each). 3ff5bf8 fails
+1,618 checks and 43dc9bd 1,337; a copy that projects points behind the camera
+as if in front fails 5,752, 244 of them outside the sweep (4 continuity, 14
+arrows). The allocation check is a sampling heap profile of 20,000 calls after
+20,000 to warm up, in two layouts (eight enemies spread, and eight on one
+bearing, which takes the fallbacks and draws a count): 0 B sampled, against
+60 B a call with a Vector3 planted in the function (`--self-test-leak`). It
+runs before the recorder wraps the context; with the recorder installed the
+function measured 25 B a call, and about 470 B once it was removed, probably
+from call-site feedback left megamorphic (not shown directly). Without the
+warm-up the same profile charges the function with boxed numbers from its
+unoptimised runs, which say nothing about play; it was first misread that way.
+Two allocations were found and removed this way: the ring's numbers passed as
+arguments to `placeIndicators` (37 B a call; a review confirmed it is the
+boxing of non-integer arguments), and the count label drawn at fractional
+coordinates (25 B a call).
 
 **The warning arrows point at the threat on screen now.** The missile
 warning's arrow and INCOMING's chevron took their angle from the jet's own

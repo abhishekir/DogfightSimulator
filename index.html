@@ -3141,7 +3141,17 @@ function emitMissileTrail(m,activeMissiles){
     distanceToNext+=spacing}
   u.trailDistance=(u.trailDistance+travel)%spacing;u.prevPos.copy(m.position);
 }
-function addKillNotification(sv,missiles){killNotifications.push({text:'ENEMY DESTROYED',score:sv,missiles,timer:2.5,maxTimer:2.5})}
+// Where kill notification i's first line is drawn: each 40 px above the last, drifting up 20.
+function killNoteY(i,ratio,cy){return cy-80-i*40+(1-ratio)*-20}
+// Its two lines are made and measured once, here, not each frame: the score line's strings and
+// widths for drawing, and each line's half-width, ascent and descent for the direction
+// indicators to keep off it (a rectangle each, so an arc can pass beside the shorter line).
+function addKillNotification(sv,missiles){const sc=`+${sv}`,ms=missiles>0?`+${missiles} MSL`:'RACK FULL';
+  hud.save();hud.font='bold 22px Courier New';const m1=hud.measureText('ENEMY DESTROYED');
+  hud.font='bold 16px Courier New';const m0=hud.measureText(sc+'   '),scW=m0.width,m2=hud.measureText(ms),msW=m2.width;hud.restore();
+  killNotifications.push({text:'ENEMY DESTROYED',score:sv,missiles,timer:2.5,maxTimer:2.5,sc,ms,scW,msW,
+    tw:m1.width/2,ta:m1.actualBoundingBoxAscent,td:m1.actualBoundingBoxDescent,sw:(scW+msW)/2,
+    sa:Math.max(m0.actualBoundingBoxAscent,m2.actualBoundingBoxAscent),sd:Math.max(m0.actualBoundingBoxDescent,m2.actualBoundingBoxDescent)})}
 
 /* ═══════════════════ CAMERA ═══════════════════ */
 // The airframe is about 47 m nose to tail. At the old 28-unit offset the camera sat five
@@ -3819,55 +3829,87 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 // arrow has. Placing them is placeIndicators, below.
 // No per-frame allocation: everything lives in the preallocated arrays below.
 const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=1000,IND_MAX=32;
-// over: 0 placed clear of everything, 1 overlapping another arc, 2 on a keep-out rectangle.
+// over: bits, 0 placed clear of everything, 1 on another arc, 2 on a keep-out rectangle.
+// host: for an arc on another arc, the arc it is counted on (-1 for none); cnt: how many
+// contacts an arc stands for, itself included, shown beside it when more than one.
 const _ind={a:new Float32Array(IND_MAX),len:new Float32Array(IND_MAX),th:new Float32Array(IND_MAX),d:new Float32Array(IND_MAX),
   rr:new Float32Array(IND_MAX),over:new Uint8Array(IND_MAX),behind:new Uint8Array(IND_MAX),order:new Int16Array(IND_MAX),
-  col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0};
+  host:new Int16Array(IND_MAX),cnt:new Uint8Array(IND_MAX),col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0};
+// The count labels, made once so that drawing one allocates nothing.
+const IND_COUNT_TXT=Array.from({length:IND_MAX+1},(_,k)=>'\u00d7'+k);
 // Rectangles the arcs keep off, x0,y0,x1,y1 each, set by drawHUD each frame: the warnings'
-// text boxes and the wave banner.
-const IND_KEEP_MAX=4,_indKeep=new Float64Array(IND_KEEP_MAX*4);
+// text boxes and arrows, the wave banner and the kill notifications.
+const IND_KEEP_MAX=12,_indKeep=new Float64Array(IND_KEEP_MAX*4);
+// Adds the box round a warning's arrow (drawn as translate(cx,cy); rotate(a); tip at
+// (0,-tip), base corners at (+-half,-base), stroked p px wide) as keep-out rectangle nk, and
+// returns the new count.
+function indKeepArrow(nk,cx,cy,a,tip,base,half,p){if(nk>=IND_KEEP_MAX)return nk;
+  const sn=Math.sin(a),cs=Math.cos(a),o=nk*4;
+  // The three corners, turned by a: (x,y) goes to (x cos a - y sin a, x sin a + y cos a).
+  const x0=tip*sn,y0=-tip*cs,x1=-half*cs+base*sn,y1=-half*sn-base*cs,x2=half*cs+base*sn,y2=half*sn-base*cs;
+  _indKeep[o]=cx+Math.min(x0,x1,x2)-p-1;_indKeep[o+1]=cy+Math.min(y0,y1,y2)-p-1;
+  _indKeep[o+2]=cx+Math.max(x0,x1,x2)+p+1;_indKeep[o+3]=cy+Math.max(y0,y1,y2)+p+1;return nk+1}
 const _indF=new THREE.Vector3();
 function indicatorColour(d){return d<IND_GUN_RANGE?'#ff3b30':d<LOCK_RANGE?'#ffd21f':'#d2d8de'}
 // Half the width of arc i as drawn: its dark band, which is the widest stroke.
 function indHalfWidth(i){return (_ind.th[i]+(_ind.behind[i]?4.5:3))/2}
-// Whether arc i, drawn at radius r about (gx,gy), would touch any of the nk keep-out
-// rectangles: sampled every few pixels along it, round caps included, on both edges of its
-// band and its centre line.
+// Whether arc i, drawn at radius r about (gx,gy), would come within 1 px of any of the nk
+// keep-out rectangles. The band, round caps included, is every point within W of the arc's
+// centre line; sampled at a spacing s along it, every point of the line is within s/2 of a
+// sample, so a sample at least W+1+s/2 from a rectangle proves that stretch clear. (Testing
+// the band's edges against the rectangle at each sample, as before, missed a corner that fell
+// between samples: 0.3 px, found in review.)
 function indOnKeep(i,r,gx,gy,nk){if(!nk)return false;
-  const I=_ind,W=indHalfWidth(i),half=I.len[i]/(2*r)+W/r,a=I.a[i],steps=Math.max(4,Math.ceil(2*half*r/3));
-  for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,sn=Math.sin(t),cs=Math.cos(t);
-    for(let e=-1;e<=1;e++){const rr=r+e*W,x=gx+rr*sn,y=gy-rr*cs;
-      for(let b=0;b<nk;b++){const o=b*4;
-        if(x>_indKeep[o]-1&&x<_indKeep[o+2]+1&&y>_indKeep[o+1]-1&&y<_indKeep[o+3]+1)return true}}}
+  const I=_ind,W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
+  for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=gx+r*Math.sin(t),y=gy-r*Math.cos(t);
+    for(let b=0;b<nk;b++){const o=b*4,dx=Math.max(_indKeep[o]-x,0,x-_indKeep[o+2]),dy=Math.max(_indKeep[o+1]-y,0,y-_indKeep[o+3]);
+      if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
-// Whether arc i at radius r would overlap any of the first q arcs in the order, already placed:
-// closer across the ring than their half-widths and along it than 2 px between their caps.
+// Whether a point is within m px of any of the nk keep-out rectangles.
+function indPtOnKeep(x,y,m,nk){for(let b=0;b<nk;b++){const o=b*4;
+  if(x>_indKeep[o]-m&&x<_indKeep[o+2]+m&&y>_indKeep[o+1]-m&&y<_indKeep[o+3]+m)return true}return false}
+// The first of the first q arcs in the order, already placed, that arc i at radius r would
+// overlap (closer across the ring than their half-widths and along it than 2 px between
+// their caps), or -1.
 function indClash(i,r,q){const I=_ind,Wi=indHalfWidth(i);
   for(let s=0;s<q;s++){const j=I.order[s],rj=I.rr[j],Wj=indHalfWidth(j);
     if(Math.abs(r-rj)>=Wi+Wj+1)continue;
     let da=Math.abs(I.a[i]-I.a[j]);if(da>Math.PI)da=Math.PI*2-da;
     const along=da*Math.min(r,rj)-I.len[i]*Math.min(r,rj)/(2*r)-I.len[j]*Math.min(r,rj)/(2*rj);
-    if(along<Wi+Wj+2)return true}
-  return false}
+    if(along<Wi+Wj+2)return j}
+  return -1}
 // Each arc, nearest first, takes the first radius clear of the keep-out rectangles and of the
-// arcs already placed, trying R and IND_TIERS-1 steps outward, then inward from R in 2 px
-// steps down to just outside the gun ring's ticks, so the bearing always stays true. If none
-// is clear of both, it takes the first clear of the rectangles, over another arc; if none is clear of the
-// rectangles (no room between the gun ring and a box: at 800x600 with both warnings up and a
-// target close enough to widen the gun ring), the first clear of other arcs, on a rectangle;
-// failing both, R. A review found the earlier version, which stacked tiers first and then
-// pulled arcs in off the boxes, merged arcs it had kept apart and clipped box corners.
-// It reads the ring from _ind rather than taking it as arguments: numbers passed to a call
-// that is not inlined are boxed, and that measured 25-37 B a frame.
+// arcs already placed, trying the ring and IND_TIERS-1 steps outward, then inward in 2 px
+// steps down to just outside the gun ring's ticks, so the bearing always stays true. The ring
+// here is R, or the ticks' edge if the gun ring has grown past R (a target a few tens of
+// metres ahead): no arc is ever drawn inside the ticks, even if that puts it off screen.
+// If no radius is clear of both, it takes the first clear of the rectangles, over another arc;
+// if none is clear of the rectangles (no room between the gun ring and a box: at 800x600 with
+// both warnings up and a target close enough to widen the gun ring), the first clear of
+// other arcs, on a rectangle; failing both, the ring. `over` records what it lands on. An arc
+// on another arc is counted on it (host, cnt), and the arc it is counted on shows the count,
+// so contacts that must share a radius are merged, not hidden.
+// A review found the earlier version, which stacked tiers first and then pulled arcs in off
+// the boxes, merged arcs it had kept apart and clipped box corners.
+// It reads the ring from _ind rather than taking it as arguments: with them as arguments it
+// measured 25-37 B a call, believed to be the numbers boxed for a call that is not inlined.
 function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gx=I.gx,gy=I.gy;
-  for(let q=0;q<n;q++){const i=I.order[q],lo=rMin+indHalfWidth(i);let fK=-1,fC=-1,done=false;
+  for(let q=0;q<n;q++){const i=I.order[q],lo=rMin+indHalfWidth(i),base=Math.max(R,lo);
+    // The fallbacks' tests are kept from the search, not run again: run again after it, they
+    // measured 100-120 B a call with eight arcs on one bearing.
+    let fK=-1,jK=-1,fC=-1,j0=-1,keep0=false,done=false;
+    I.host[i]=-1;I.cnt[i]=1;
     for(let k=0;!done;k++){
-      const r=k<IND_TIERS?R+k*IND_STEP:R-(k-IND_TIERS+1)*2;
-      if(r<lo){if(k<IND_TIERS)continue;break}
-      const keep=indOnKeep(i,r,gx,gy,nk),clash=indClash(i,r,q);
-      if(!keep&&!clash){I.rr[i]=r;I.over[i]=0;done=true}
-      else{if(!keep&&fK<0)fK=r;if(keep&&!clash&&fC<0)fC=r}}
-    if(!done){if(fK>=0){I.rr[i]=fK;I.over[i]=1}else if(fC>=0){I.rr[i]=fC;I.over[i]=2}else{I.rr[i]=R;I.over[i]=nk?2:1}}}}
+      const r=k<IND_TIERS?base+k*IND_STEP:base-(k-IND_TIERS+1)*2;
+      if(r<lo)break;
+      const keep=indOnKeep(i,r,gx,gy,nk),j=indClash(i,r,q);
+      if(k===0){keep0=keep;j0=j}
+      if(!keep&&j<0){I.rr[i]=r;I.over[i]=0;done=true}
+      else{if(!keep&&fK<0){fK=r;jK=j}if(keep&&j<0&&fC<0)fC=r}}
+    if(!done){let j;
+      if(fK>=0){I.rr[i]=fK;I.over[i]=1;j=jK}else if(fC>=0){I.rr[i]=fC;I.over[i]=2;j=-1}
+      else{I.rr[i]=base;I.over[i]=(j0>=0?1:0)|(keep0?2:0);j=j0}
+      if(j>=0){const root=I.host[j]>=0?I.host[j]:j;I.host[i]=root;I.cnt[root]++}}}}
 function drawEnemyIndicators(gs,nearest,nk){
   const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
   const R=Math.min(Math.max(IND_RADIUS,gs.ring+IND_GAP),h*.42),I=_ind;
@@ -3899,9 +3941,30 @@ function drawEnemyIndicators(gs,nearest,nk){
       hud.beginPath();hud.arc(gx,gy,rr-o,th-half,th+half);hud.stroke();
       hud.beginPath();hud.arc(gx,gy,rr+o,th-half,th+half);hud.stroke()}
     else{hud.lineWidth=I.th[i];hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke()}}
+  // The count beside an arc that stands for more than one contact: outside it, or inside if
+  // that is on a keep-out rectangle.
+  hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.globalAlpha=1;
+  for(let q=0;q<n;q++){const i=I.order[q];if(I.cnt[i]<2)continue;
+    const W=indHalfWidth(i),sn=Math.sin(I.a[i]),cs=Math.cos(I.a[i]);let lr=I.rr[i]+W+9;
+    if(indPtOnKeep(gx+lr*sn,gy-lr*cs,9,nk))lr=I.rr[i]-W-9;
+    // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
+    const x=Math.round(gx+lr*sn),y=Math.round(gy-lr*cs),t=IND_COUNT_TXT[I.cnt[i]];
+    hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
   hud.restore();
 }
 
+// The wave banner's extent, measured in the fonts it is drawn in (not assumed from Courier's
+// metrics, in case another font stands in), once each time its text changes: half-widths
+// about the centre, the title's ascent and descent, and each second line's descent.
+const WAVE_CLEARED_TXT='+25 HULL REPAIRED  |  MISSILES RESTOCKED';
+const _bn={t:null,n:-1,at:'',tw:0,ta:0,td:0,aw:0,ad:0,cw:0,cd:0};
+function bannerExtent(){if(_bn.t===waveDisplayText&&_bn.n===waveTotal)return;
+  _bn.t=waveDisplayText;_bn.n=waveTotal;_bn.at=`${waveTotal} HOSTILES INBOUND`;
+  hud.save();hud.textAlign='center';hud.font='bold 36px Courier New';let m=hud.measureText(waveDisplayText);
+  _bn.tw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ta=m.actualBoundingBoxAscent;_bn.td=m.actualBoundingBoxDescent;
+  hud.font='14px Courier New';m=hud.measureText(_bn.at);_bn.aw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ad=m.actualBoundingBoxDescent;
+  hud.font='16px Courier New';m=hud.measureText(WAVE_CLEARED_TXT);_bn.cw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.cd=m.actualBoundingBoxDescent;
+  hud.restore()}
 function drawHUD(){
   const w=hudCanvas.width,h=hudCanvas.height;hud.clearRect(0,0,w,h);
   if(!gameStarted||(gameOver&&deathCamTimer<=0))return;
@@ -3961,14 +4024,21 @@ function drawHUD(){
 
   // The warnings' text boxes stack below the centre, clear of the radar (whose top is h-190):
   // MISSILE (44 px) above the radar, and INCOMING (28 px) above MISSILE when both are up. The
-  // direction indicators keep off them and off the wave banner (drawn further down: 36 px
-  // Courier, 0.6 em a character, baseline at cy-140, its second line at cy-110).
-  const yMsl=Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34):cy+58,K=_indKeep;let nk=0;
-  if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1}
-  if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++}
-  if(waveDisplayTimer>0){const sub=waveState==='cleared'?190:waveState==='active'&&waveDisplayTimer>1?90:0,
-      bw=Math.max(waveDisplayText.length*10.8,sub)+6;
-    K[nk*4]=cx-bw;K[nk*4+1]=cy-172;K[nk*4+2]=cx+bw;K[nk*4+3]=sub?cy-104:cy-132;nk++}
+  // direction indicators keep off them, off the warnings' arrows (worked out here, drawn with
+  // their warnings below), off the wave banner (its title's baseline at cy-140 and its second
+  // line's at cy-110; see bannerExtent) and off the kill notifications.
+  const yMsl=Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34):cy+58,K=_indKeep;let nk=0,incA=0,mslA=0;
+  if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1;
+    if(!(missileThreat>0)){hudBearing(threatPos,cx,cy);incA=_hb[HB_A];nk=indKeepArrow(nk,cx,cy,incA,55,43,6,1.5)}}
+  if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
+    hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);mslA=_hb[HB_A];
+    nk=indKeepArrow(nk,cx,cy,mslA,78,62,9,0)}
+  for(let i=0;i<killNotifications.length&&nk<IND_KEEP_MAX-2;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,cy);
+    K[nk*4]=cx-kn.tw-2;K[nk*4+1]=y-kn.ta-2;K[nk*4+2]=cx+kn.tw+2;K[nk*4+3]=y+kn.td+2;nk++;
+    K[nk*4]=cx-kn.sw-2;K[nk*4+1]=y+25-kn.sa-2;K[nk*4+2]=cx+kn.sw+2;K[nk*4+3]=y+25+kn.sd+2;nk++}
+  if(waveDisplayTimer>0&&nk<IND_KEEP_MAX){bannerExtent();const sub=waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0,
+      bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
+    K[nk*4]=cx-bw;K[nk*4+1]=cy-140-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?cy-110+_bn.cd+3:sub===1?cy-110+_bn.ad+3:cy-140+_bn.td+3;nk++}
   drawEnemyIndicators(gs,nearest,nk);
 
   hud.fillStyle='rgba(0,15,30,.45)';hud.fillRect(cx-150,8,300,24);hud.strokeStyle='rgba(0,255,200,.2)';hud.strokeRect(cx-150,8,300,24);
@@ -4086,8 +4156,7 @@ function drawHUD(){
     if(!(missileThreat>0)){
     // It points at the round, as it is on screen (it used to flip up and down: a burst from
     // below pointed up).
-    hudBearing(threatPos,cx,cy);const ang2=_hb[HB_A];
-    hud.save();hud.translate(cx,cy);hud.rotate(ang2);hud.strokeStyle='#ff3300';hud.lineWidth=3;
+    hud.save();hud.translate(cx,cy);hud.rotate(incA);hud.strokeStyle='#ff3300';hud.lineWidth=3;
     hud.beginPath();hud.moveTo(0,-55);hud.lineTo(-6,-43);hud.moveTo(0,-55);hud.lineTo(6,-43);hud.stroke();hud.restore()}}
 
   // Missile warning: an enemy missile tracking the player. The prompt says what to do about it,
@@ -4098,18 +4167,16 @@ function drawHUD(){
     hud.shadowColor='#ff0000';hud.shadowBlur=12;hud.fillText(`MISSILE ${Math.round(missileThreat)}m`,cx,y0+20);hud.shadowBlur=0;
     hud.font='bold 13px Courier New';hud.fillStyle=player.flares>0?'#fd6':'#f44';
     hud.fillText(player.flares>0?`C — FLARES (${player.flares})`:'NO FLARES — BREAK',cx,y0+37);hud.textAlign='left';
-    hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);const ma=_hb[HB_A];
-    hud.save();hud.translate(cx,cy);hud.rotate(ma);hud.fillStyle=on?'#ff2200':'#ffaa00';
+    hud.save();hud.translate(cx,cy);hud.rotate(mslA);hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.beginPath();hud.moveTo(0,-78);hud.lineTo(-9,-62);hud.lineTo(9,-62);hud.closePath();hud.fill();hud.restore()}
 
   for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i];const ratio=kn.timer/kn.maxTimer;
-    const alpha=ratio<.3?ratio/.3:1;const yOff=cy-80-i*40+(1-ratio)*-20;
+    const alpha=ratio<.3?ratio/.3:1;const yOff=killNoteY(i,ratio,cy);
     hud.save();hud.globalAlpha=alpha;hud.font='bold 22px Courier New';hud.fillStyle='#ff4444';
     hud.shadowColor='#ff0000';hud.shadowBlur=15;hud.textAlign='center';hud.fillText(kn.text,cx,yOff);
     // The score, and what the kill put back in the rack (each kill adds 2, up to 12).
-    const sc=`+${kn.score}`,ms=kn.missiles>0?`+${kn.missiles} MSL`:'RACK FULL';
-    hud.font='bold 16px Courier New';const scW=hud.measureText(sc+'   ').width,msW=hud.measureText(ms).width,x0=cx-(scW+msW)/2;
-    hud.textAlign='left';hud.fillStyle='#ffcc00';hud.fillText(sc,x0,yOff+25);hud.fillStyle='#ff9933';hud.fillText(ms,x0+scW,yOff+25);
+    hud.font='bold 16px Courier New';const x0=cx-(kn.scW+kn.msW)/2;
+    hud.textAlign='left';hud.fillStyle='#ffcc00';hud.fillText(kn.sc,x0,yOff+25);hud.fillStyle='#ff9933';hud.fillText(kn.ms,x0+kn.scW,yOff+25);
     hud.restore();hud.textAlign='left'}
 
   // Wave announcement
@@ -4118,9 +4185,9 @@ function drawHUD(){
     hud.font='bold 36px Courier New';hud.fillStyle='#0ff';hud.shadowColor='#0ff';hud.shadowBlur=25;
     hud.fillText(waveDisplayText,cx,cy-140);
     if(waveState==='active'&&waveDisplayTimer>1){hud.font='14px Courier New';hud.fillStyle='#8cf';hud.shadowBlur=0;
-      hud.fillText(`${waveTotal} HOSTILES INBOUND`,cx,cy-110)}
+      hud.fillText(_bn.at,cx,cy-110)}
     if(waveState==='cleared'){hud.font='16px Courier New';hud.fillStyle='#0f0';hud.shadowColor='#0f0';hud.shadowBlur=10;
-      hud.fillText('+25 HULL REPAIRED  |  MISSILES RESTOCKED',cx,cy-110)}
+      hud.fillText(WAVE_CLEARED_TXT,cx,cy-110)}
     hud.restore();hud.textAlign='left';hud.shadowBlur=0}
 
   hud.fillStyle='rgba(0,15,30,.3)';hud.fillRect(0,0,130,36);hud.strokeStyle='rgba(0,255,200,.08)';hud.strokeRect(0,0,130,36);

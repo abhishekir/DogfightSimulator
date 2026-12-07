@@ -123,8 +123,10 @@ before/after comparison is done.
   checks the direction indicators round the gun sight: one arc per enemy not
   already in the sight, at its bearing on screen and without mirroring behind
   the camera, coloured and sized by range, and, from what the HUD drew, none
-  touching another, a warning's text box, the wave banner or the gun ring's
-  ticks unless the game reports no room (a sweep of bearings behind the
+  touching another, a warning's text box or arrow, the wave banner, a kill
+  notification or the gun ring's ticks unless the game reports no room, with
+  each such report checked against the radii it could have used and arcs
+  merged into another counted in its label (a sweep of bearings behind the
   camera, ranges, target distances and warnings counts how often); no
   allocation in the function (a heap profile;
   `--self-test-leak` plants one to prove it is caught); and that the missile

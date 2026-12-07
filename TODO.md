@@ -477,26 +477,47 @@ still passes, and a playtest finds it useful rather than cluttered.
 - **No arc for an enemy already in the sight:** on screen inside the ring, the
   one with the target box (the nearest, on screen) and the one under the lock
   diamond.
-- **Crowding:** arcs that would overlap are stacked outward, 7 px apart,
-  nearest innermost, up to four deep. While INCOMING or the missile warning is
-  up, an arc that would land on its text box is pulled in along its bearing,
-  the tiers keeping their spacing, but never inside the gun ring's ticks; at
-  800×600 with both up there are 64 px between the gun cross and the INCOMING
-  box, so arcs pointing straight down sit just under the gun ring.
+- **Crowding and keep-out (`placeIndicators`):** each arc, nearest first,
+  takes the first radius clear of every arc already placed and of the
+  keep-out rectangles: the warnings' text boxes and, for the 3 s it is up, the
+  wave banner. It tries the ring, then three steps outward 7 px apart, then
+  inward from the ring in 2 px steps to just outside the gun ring's ticks. The
+  bearing never moves. Arcs and boxes are tested as drawn: along the arc's
+  length, round caps included, on both edges of its band. An earlier version
+  stacked arcs in tiers and then pulled them in off the boxes; review found it
+  clipped box corners at oblique bearings (up to 4.3 px) and, once pulled in,
+  merged two arcs it had kept apart.
+- **When there is no room:** an arc that finds no clear radius takes the first
+  one clear of the boxes, over another arc; failing that, the first clear of
+  other arcs, on a box. The game records which (`_ind.over`). In the sweep
+  below this happens only at 800×600 with both warnings up and a target at
+  150 m, whose gun ring leaves nothing between the ticks and the INCOMING box:
+  every arc pointing down, 130°–230°, stays on the box (31 of the 1,836 swept
+  layouts). With six enemies on one bearing, both warnings up, four of the six
+  overlap at 800×600, three at 1366×625 and one at 1280×720.
 - **No allocation:** no objects; everything is in preallocated arrays.
 
 `.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
 1280×720, against enemies placed at set offsets in the jet's frame (ahead,
-beside, behind, near and far, eight with five in nearly one direction, and both
-warnings up), and renders each case to `.github/tools/out/` to look at. It
-checks each on-screen arc against the enemy's screen point as three.js
+beside, behind, near and far, eight with five in nearly one direction, six on
+one bearing, two the review found merging, one low behind with INCOMING up, the
+wave banner with enemies above, and both warnings up), and renders each case
+to `.github/tools/out/` to look at. Then it sweeps one enemy behind the camera
+every 10° from 100° to 260° at 300, 900 and 2,000 m, with no target ahead or
+one at 150, 400 or 1,000 m, under each combination of the warnings, at each
+size. It checks each on-screen arc against the enemy's screen point as three.js
 projects it, each behind-the-camera arc against the camera's frame from
 `worldToLocal`, every off-screen bearing within 35° of its direction in the
-jet's frame, colour, size order, hollowness, that no two arcs overlap, that no
-arc lands on a warning box, and that an enemy passing from in front of the
-camera to behind it keeps its arc's direction (a copy that projected points
-behind the camera as if in front fails 47 checks, the continuity ones among
-them). The allocation check is a sampling heap profile of 20,000 calls, after
+jet's frame, colour, size order, hollowness, and that an enemy passing from in
+front of the camera to behind it keeps its arc's direction. The layout checks
+use what was drawn, recorded from the HUD's context: each arc's band, the
+warning boxes' `fillRect`s and the banner's text measured as drawn. No band may
+touch another, a box, the banner or the gun ring's ticks unless the game said
+it had no room, and the tool prints how many it said that for. The code before
+the rewrite fails 261 checks (75 outside the sweep): arcs on the boxes and
+the banner, merged pairs, and arcs inside the gun ring's ticks. A copy that
+projects points behind the camera as if in front fails 3,808, 136 of them
+outside the sweep (4 continuity, 14 arrows). The allocation check is a sampling heap profile of 20,000 calls, after
 20,000 to warm up: 0 B sampled, against 60 B a call with a Vector3 planted in
 the function (`--self-test-leak`). Without the warm-up the same profile
 charges the function with boxed numbers from its unoptimised runs, which say

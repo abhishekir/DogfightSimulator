@@ -3789,7 +3789,9 @@ const _hudV=new THREE.Vector3();
 // bearing, whether the point is in front of the camera (1 or 0), and its screen position if
 // so, in a Float64Array, which holds numbers unboxed.
 // Reads camera.matrixWorldInverse, which gunSight brings up to date each frame before
-// anything calls this.
+// anything calls this. The dependency is weak: camera.lookAt in updateCamera already
+// refreshes the matrix with this frame's position, so a missing update would leave only the
+// rotation a frame behind (a review measured 0.4 degrees at worst).
 const HB_A=0,HB_FRONT=1,HB_X=2,HB_Y=3,_hb=new Float64Array(4),_hbV=new THREE.Vector3();
 function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/Math.tan(camera.fov*Math.PI/360);
   _hbV.copy(p).applyMatrix4(camera.matrixWorldInverse);
@@ -3801,9 +3803,10 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 // its bearing, so the player can see where they all are without looking down at the radar.
 // Grey beyond missile lock range, yellow inside it, red inside the gun's practical reach
 // (IND_GUN_RANGE: the sight's own inRange is rounds reaching within their 2.5 s life, which
-// holds out to about 2 km, past lock range); each arc grows longer and thicker as its enemy
-// closes, to the radar's 3 km, and beyond that it stays short and dims. An enemy behind the
-// jet gets a hollow arc (two thin lines) instead of a solid one.
+// against a target sat still ahead holds to 1,750 m at no throttle and 2,800 m at full, past
+// lock range); each arc grows longer and thicker as its enemy closes, to the radar's 3 km,
+// and beyond that it stays short and dims. An enemy behind the jet gets a hollow arc (two
+// thin lines) instead of a solid one.
 // Bearing: hudBearing from the gun cross, so the arc points at where the enemy is on screen,
 // and behind the camera does not jump or mirror. With the camera above the jet, one dead
 // astern points down.
@@ -3811,18 +3814,62 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 // target box (nearest, on screen) and the one under the lock diamond.
 // The ring sits outside the gun ring and its ticks, at least IND_RADIUS out. The warnings'
 // arrows (INCOMING's chevron 43-55 px out, the missile arrow 62-78 px) turn about the screen
-// centre, about 45 px below the gun cross at 720p, so pointing down the missile arrow can
-// cross the ring: arcs are a shape neither arrow has. Arcs that would overlap are stacked
-// outward, IND_STEP apart, nearest innermost.
+// centre, below the gun cross by an amount that depends on the target's range (36-45 px at
+// 720p), so pointing down the missile arrow can cross the ring: arcs are a shape neither
+// arrow has. Placing them is placeIndicators, below.
 // No per-frame allocation: everything lives in the preallocated arrays below.
 const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=1000,IND_MAX=32;
+// over: 0 placed clear of everything, 1 overlapping another arc, 2 on a keep-out rectangle.
 const _ind={a:new Float32Array(IND_MAX),len:new Float32Array(IND_MAX),th:new Float32Array(IND_MAX),d:new Float32Array(IND_MAX),
-  rr:new Float32Array(IND_MAX),tier:new Int8Array(IND_MAX),behind:new Uint8Array(IND_MAX),order:new Int16Array(IND_MAX),col:new Array(IND_MAX).fill(''),
-  n:0,R:0,gx:0,gy:0,keepTop:0};
+  rr:new Float32Array(IND_MAX),over:new Uint8Array(IND_MAX),behind:new Uint8Array(IND_MAX),order:new Int16Array(IND_MAX),
+  col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0};
+// Rectangles the arcs keep off, x0,y0,x1,y1 each, set by drawHUD each frame: the warnings'
+// text boxes and the wave banner.
+const IND_KEEP_MAX=4,_indKeep=new Float64Array(IND_KEEP_MAX*4);
 const _indF=new THREE.Vector3();
 function indicatorColour(d){return d<IND_GUN_RANGE?'#ff3b30':d<LOCK_RANGE?'#ffd21f':'#d2d8de'}
-function drawEnemyIndicators(gs,nearest,keepTop,keepHW){
-  const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y,cx=w/2;
+// Half the width of arc i as drawn: its dark band, which is the widest stroke.
+function indHalfWidth(i){return (_ind.th[i]+(_ind.behind[i]?4.5:3))/2}
+// Whether arc i, drawn at radius r about (gx,gy), would touch any of the nk keep-out
+// rectangles: sampled every few pixels along it, round caps included, on both edges of its
+// band and its centre line.
+function indOnKeep(i,r,gx,gy,nk){if(!nk)return false;
+  const I=_ind,W=indHalfWidth(i),half=I.len[i]/(2*r)+W/r,a=I.a[i],steps=Math.max(4,Math.ceil(2*half*r/3));
+  for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,sn=Math.sin(t),cs=Math.cos(t);
+    for(let e=-1;e<=1;e++){const rr=r+e*W,x=gx+rr*sn,y=gy-rr*cs;
+      for(let b=0;b<nk;b++){const o=b*4;
+        if(x>_indKeep[o]-1&&x<_indKeep[o+2]+1&&y>_indKeep[o+1]-1&&y<_indKeep[o+3]+1)return true}}}
+  return false}
+// Whether arc i at radius r would overlap any of the first q arcs in the order, already placed:
+// closer across the ring than their half-widths and along it than 2 px between their caps.
+function indClash(i,r,q){const I=_ind,Wi=indHalfWidth(i);
+  for(let s=0;s<q;s++){const j=I.order[s],rj=I.rr[j],Wj=indHalfWidth(j);
+    if(Math.abs(r-rj)>=Wi+Wj+1)continue;
+    let da=Math.abs(I.a[i]-I.a[j]);if(da>Math.PI)da=Math.PI*2-da;
+    const along=da*Math.min(r,rj)-I.len[i]*Math.min(r,rj)/(2*r)-I.len[j]*Math.min(r,rj)/(2*rj);
+    if(along<Wi+Wj+2)return true}
+  return false}
+// Each arc, nearest first, takes the first radius clear of the keep-out rectangles and of the
+// arcs already placed, trying R and IND_TIERS-1 steps outward, then inward from R in 2 px
+// steps down to just outside the gun ring's ticks, so the bearing always stays true. If none
+// is clear of both, it takes the first clear of the rectangles, over another arc; if none is clear of the
+// rectangles (no room between the gun ring and a box: at 800x600 with both warnings up and a
+// target close enough to widen the gun ring), the first clear of other arcs, on a rectangle;
+// failing both, R. A review found the earlier version, which stacked tiers first and then
+// pulled arcs in off the boxes, merged arcs it had kept apart and clipped box corners.
+// It reads the ring from _ind rather than taking it as arguments: numbers passed to a call
+// that is not inlined are boxed, and that measured 25-37 B a frame.
+function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gx=I.gx,gy=I.gy;
+  for(let q=0;q<n;q++){const i=I.order[q],lo=rMin+indHalfWidth(i);let fK=-1,fC=-1,done=false;
+    for(let k=0;!done;k++){
+      const r=k<IND_TIERS?R+k*IND_STEP:R-(k-IND_TIERS+1)*2;
+      if(r<lo){if(k<IND_TIERS)continue;break}
+      const keep=indOnKeep(i,r,gx,gy,nk),clash=indClash(i,r,q);
+      if(!keep&&!clash){I.rr[i]=r;I.over[i]=0;done=true}
+      else{if(!keep&&fK<0)fK=r;if(keep&&!clash&&fC<0)fC=r}}
+    if(!done){if(fK>=0){I.rr[i]=fK;I.over[i]=1}else if(fC>=0){I.rr[i]=fC;I.over[i]=2}else{I.rr[i]=R;I.over[i]=nk?2:1}}}}
+function drawEnemyIndicators(gs,nearest,nk){
+  const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
   const R=Math.min(Math.max(IND_RADIUS,gs.ring+IND_GAP),h*.42),I=_ind;
   _indF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   let n=0;
@@ -3838,27 +3885,10 @@ function drawEnemyIndicators(gs,nearest,keepTop,keepHW){
     const J=playerJet.position;I.behind[n]=(p.x-J.x)*_indF.x+(p.y-J.y)*_indF.y+(p.z-J.z)*_indF.z<0?1:0;
     // Insertion into the order by distance, nearest first.
     let k=n;while(k>0&&I.d[I.order[k-1]]>d){I.order[k]=I.order[k-1];k--}I.order[k]=n;n++}
-  I.n=n;I.R=R;I.gx=gx;I.gy=gy;I.keepTop=keepTop;
+  // The gun ring's ticks end 16 px outside it (it is drawn at least 3 px).
+  I.n=n;I.R=R;I.gx=gx;I.gy=gy;I.rMin=Math.max(gs.ring,3)+17;
   if(!n)return;
-  // Stack arcs that would overlap: each takes the innermost tier where it clears every arc
-  // already placed there by 3 px along the ring.
-  for(let q=0;q<n;q++){const i=I.order[q];let t=0;
-    for(;t<IND_TIERS-1;t++){const rr=R+t*IND_STEP;let clash=false;
-      for(let s=0;s<q&&!clash;s++){const j=I.order[s];if(I.tier[j]!==t)continue;
-        let da=Math.abs(I.a[i]-I.a[j]);if(da>Math.PI)da=Math.PI*2-da;
-        clash=da*rr<(I.len[i]+I.len[j])/2+3}
-      if(!clash)break}
-    I.tier[i]=t}
-  // While a warning's text box is up below the sight, an arc that would land on it is pulled
-  // in along its bearing, so the bearing stays true: the tiers keep their spacing, counted
-  // back from the box's edge, but none comes inside the gun ring's ticks (in a window too
-  // short for that, the arc stays on the box).
-  const rMin=gs.ring+20;
-  for(let q=0;q<n;q++){const i=I.order[q],ca=Math.cos(I.a[i]),t=I.tier[i];let rr=R+t*IND_STEP;
-    if(ca<0&&keepTop<Infinity){const rMax=(keepTop-6-I.th[i]/2-gy)/-ca;
-      if(rr>rMax&&Math.abs(gx+rMax*Math.sin(I.a[i])-cx)<keepHW+I.len[i]/2+4)
-        rr=Math.max(rMin+t*IND_STEP,Math.min(rr,rMax-(IND_TIERS-1-t)*IND_STEP))}
-    I.rr[i]=rr}
+  placeIndicators(nk);
   hud.save();hud.lineCap='round';hud.shadowBlur=0;
   for(let q=n-1;q>=0;q--){const i=I.order[q],rr=I.rr[i],half=I.len[i]/(2*rr),th=I.a[i]-Math.PI/2,hollow=I.behind[i];
     // A dark band under each arc, so a grey one still shows against cloud or the jet.
@@ -3931,9 +3961,15 @@ function drawHUD(){
 
   // The warnings' text boxes stack below the centre, clear of the radar (whose top is h-190):
   // MISSILE (44 px) above the radar, and INCOMING (28 px) above MISSILE when both are up. The
-  // direction indicators keep off whichever is up.
-  const yMsl=Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34):cy+58;
-  drawEnemyIndicators(gs,nearest,incomingThreat?yInc:missileThreat>0?yMsl:Infinity,missileThreat>0?90:65);
+  // direction indicators keep off them and off the wave banner (drawn further down: 36 px
+  // Courier, 0.6 em a character, baseline at cy-140, its second line at cy-110).
+  const yMsl=Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34):cy+58,K=_indKeep;let nk=0;
+  if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1}
+  if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++}
+  if(waveDisplayTimer>0){const sub=waveState==='cleared'?190:waveState==='active'&&waveDisplayTimer>1?90:0,
+      bw=Math.max(waveDisplayText.length*10.8,sub)+6;
+    K[nk*4]=cx-bw;K[nk*4+1]=cy-172;K[nk*4+2]=cx+bw;K[nk*4+3]=sub?cy-104:cy-132;nk++}
+  drawEnemyIndicators(gs,nearest,nk);
 
   hud.fillStyle='rgba(0,15,30,.45)';hud.fillRect(cx-150,8,300,24);hud.strokeStyle='rgba(0,255,200,.2)';hud.strokeRect(cx-150,8,300,24);
   hud.font='10px Courier New';const hds=['N','NE','E','SE','S','SW','W','NW'];

@@ -247,7 +247,7 @@ async function profile(page, fn) {
 // number in it is boxed, which says nothing about the game in play.
 const many = name => p.evaluate(n => { const X = window.__x; for (let i = 0; i < 20000; i++) { X[n](); X.sight(); } }, name);
 // Everything drawEnemyIndicators calls of its own, as well as itself.
-const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indRectOnArcs', 'indLabelOn'];
+const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indRectOnArcs', 'indLabelOn'];
 const sum = (by, f) => [f, ...HELPERS].reduce((t, k) => t + (by[k] || 0), 0);
 // Two layouts: the eight-enemy case, and eight on one bearing below the two boxes, which
 // takes the fallbacks and draws a count.

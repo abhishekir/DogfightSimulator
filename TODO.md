@@ -532,7 +532,8 @@ still passes, and a playtest finds it useful rather than cluttered.
   count labels' strings are made once, and the radius each test tries is
   passed through a `Float64Array`, not as an argument (as an argument it was
   boxed, 1.2–5.5 KB a call, once the screen test stopped the tests being
-  inlined).
+  inlined). Some runs still measure 12.5 B a call with a count drawn; see
+  the allocation check below.
 
 `.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
 1280×720, against enemies placed at set offsets in the jet's frame (ahead,
@@ -573,27 +574,69 @@ the radar's caption measured as drawn, and the count labels.
   random ones) must clear them by 0.75 px; the corner case clears by 1.94 px,
   the closest random one by 1.71 px.
 
-Each check has been seen to fail on a planted breakage: no strokes (933
-checks), the arcs all red (333), hollow arcs solid (958), the placement skipped
-with every arc flagged on a box (1,504), every placement flagged on an arc
-(2,516), the box test disabled with its results flagged (1,280), the ring not
-moved past a wide gun ring (154), the old box sampling (2: the corner case and
-the random placements), and no count label or no count (5 each). 3ff5bf8 fails
-1,618 checks and 43dc9bd 1,337; a copy that projects points behind the camera
-as if in front fails 5,752, 244 of them outside the sweep (4 continuity, 14
-arrows). The allocation check is a sampling heap profile of 20,000 calls after
-20,000 to warm up, in two layouts (eight enemies spread, and eight on one
-bearing, which takes the fallbacks and draws a count): 0 B sampled, against
-60 B a call with a Vector3 planted in the function (`--self-test-leak`). It
-runs before the recorder wraps the context; with the recorder installed the
-function measured 25 B a call, and about 470 B once it was removed, probably
-from call-site feedback left megamorphic (not shown directly). Without the
-warm-up the same profile charges the function with boxed numbers from its
-unoptimised runs, which say nothing about play; it was first misread that way.
-Two allocations were found and removed this way: the ring's numbers passed as
-arguments to `placeIndicators` (37 B a call; a review confirmed it is the
-boxing of non-integer arguments), and the count label drawn at fractional
-coordinates (25 B a call).
+Each check has been seen to fail on a planted breakage in the code as of
+6569c30. The counts are failed checks over a whole run: the three window
+sizes, the 1280×1400 case and the fixtures. (An earlier version of this
+paragraph quoted runs at 800×600 alone without saying so.)
+
+- Drawing: no strokes (3,283), the arcs all red (1,154), hollow arcs solid
+  (3,441), no count label or no count (45 each).
+- Placement: every placement flagged on an arc (8,683), the box test
+  disabled with its results flagged (4,924), the ring not moved past a wide
+  gun ring (25), the old box sampling (5, among them the corner case).
+- No-room oracle: the box test asking 3 px instead of 1 (33), the clash test
+  3 px wider (15).
+- Screen and keep-outs: no screen-edge test (647), no radii inside the gun
+  ring (653), no tape and radar keep-outs (16,721), no fold of the extra
+  notifications (9).
+- Labels: always outside and reported clear (21), always outside and
+  reported as what it is on (27), the ticks ignored (2).
+
+One plant passes. A label takes any place on the screen once all four
+touch the sight or the edge, and removing that fallback changes nothing,
+because no case reaches it. A probe of 1,296 piled layouts at each size did
+not reach it either, so that fallback is untested. 9bf396d, 3ff5bf8 and
+43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes
+from checks that read the keep-out rectangles through fields those versions
+do not have, so the counts do not compare with the figures above. 9bf396d's
+failures include 620 arcs reaching past the screen's edge. A copy that
+projects points behind the camera as if in front fails 6,886.
+
+The allocation check is a sampling heap profile of 20,000 calls after
+20,000 to warm up, in two layouts: eight enemies spread, and eight on one
+bearing, which takes the fallbacks and draws a count. With a Vector3 planted
+in the function it measures 60 B a call (`--self-test-leak`). Most runs
+sample 0–0.13 B a call.
+
+Some runs, though, measure 12.5 B a call in the second layout: about
+250 KB, one heap number a call, in the drawing part, and steady across
+repeats within the run. That fails the check. It came in two of three runs
+when three ran at once during one stretch, then in none of nine later runs
+under the same conditions, and in none under busy-loop load. The cause was
+not found:
+- Removing the label's `indLabelOn` call removed it in three runs of three.
+- Passing the label's coordinates through a typed array did not: one run of
+  four still had it.
+- Keeping each arc's half width in an array, rather than returning it from a
+  function, made no difference with Turbofan inlining switched off.
+
+So whether this function allocates depends on how V8 compiles it on the
+day. A review saw the same with an unrelated 3 px change (37 B a call). Read
+a failure of this check as "look again", not as proof.
+
+The profile runs before the recorder wraps the context. With the recorder
+installed the function measured 25 B a call, and about 470 B once it was
+removed, probably from call-site feedback left megamorphic (not shown
+directly). Without the warm-up, the same profile charges the function with
+boxed numbers from its unoptimised runs, which say nothing about play; it was
+first misread that way.
+
+Three allocations were found and removed this way:
+- the ring's numbers passed as arguments to `placeIndicators` (37 B a call;
+  a review confirmed it is the boxing of non-integer arguments);
+- the count label drawn at fractional coordinates (25 B a call);
+- the radius each placement test tries, passed as an argument (1.2–5.5 KB a
+  call once the screen test stopped those tests being inlined).
 
 **The warning arrows point at the threat on screen now.** The missile
 warning's arrow and INCOMING's chevron took their angle from the jet's own

@@ -504,10 +504,16 @@ still passes, and a playtest finds it useful rather than cluttered.
   screen's edge is tested the same way. The banner and the kill notifications
   are measured with `measureText` in the fonts they are drawn in, once when
   their text changes, so another font standing in for Courier New does not
-  leave them short. There are 24 rectangles: both warnings, the banner, the
-  tape, the radar and nine notifications; a tenth on the screen, which needs a
-  screen over about 850 px tall, and any after it are folded into the last
-  rectangle,
+  leave them short. There are 32 rectangles: both warnings and an arrow, the
+  banner, the tape, the radar (with its outer range label, "3000m", which
+  reaches past the disc), the two corner panels (by their outlines, scaled as
+  they are drawn), the title and timer boxes, HULL CRITICAL, PULL UP and the
+  volume toast while they are up (measured once each time their text
+  changes), and two for each kill notification. Everything the HUD paints
+  after the arcs is in one of them: a review found the COMBAT DATA panel's
+  hull bar painted over an arc when the panels were not. Notifications past
+  the last slot, which needs a screen over about 850 px tall, are folded into
+  the last rectangle,
   which grows to cover them, so none is left out.
 - **When there is no room:** an arc that finds no clear radius takes the first
   one on the screen and clear of the boxes, over another arc; failing that,
@@ -517,11 +523,12 @@ still passes, and a playtest finds it useful rather than cluttered.
   on another arc is merged into it: the arc it lands on shows a count (×2,
   ×3, …) beside it, so contacts sharing a radius are counted, not hidden. No
   room happens when the gun ring is wide enough and an arc points at a box: in
-  the sweep below, 384 of 3,213 layouts, all on a box, at every window size
+  the sweep below, 473 of 3,213 layouts, all on a box, at every window size
   and with INCOMING alone as well as with both warnings. 175 of them have a
-  target at 100 m and 49 at 150 m; the other 160, with a target at 20 or 30 m,
-  point down at INCOMING's box and the radar (270 before the inner radii went
-  down to 40 px). Such an arc is drawn last in `drawHUD`
+  target at 100 m and 49 at 150 m; the other 249, with a target at 20 or 30 m,
+  point down at INCOMING's box, the radar and, at 800×600 and 1366×625, the
+  corner panels (160 before the panels were keep-outs, 270 before the inner
+  radii went down to 40 px). Such an arc is drawn last in `drawHUD`
   (`drawIndicatorsOnTop`), on top of the boxes: under them it was hidden or
   faint. It crosses a few letters of a warning, which stay readable, except
   where several merge on one box: in the `labelbox` case at 800×600 four
@@ -595,8 +602,19 @@ the radar's caption measured as drawn, and the count labels.
   by a margin), and where the arc was put it must be near what it says it is
   on. Two layouts a review built, which an earlier version of this check
   passed, must be caught.
-- An arc the game reports on a box must be drawn after every box, and every
-  other arc before the first, from the order the recorder saw them in.
+- Draw order, from every paint operation the HUD makes, each recorded with
+  the box in device space it can touch (through the transform in force):
+  everything painted after the first arc, other than the indicators, must lie
+  inside one of the game's keep-out rectangles, so a HUD element added after
+  the arcs fails until it is one; nothing but indicators may be painted after
+  an arc the game reports on a box; and every other arc is drawn whole before
+  the first box. Shadows are not counted.
+- The keep-outs' padding is measured against a text's advance box and
+  baseline as well as its ink, the banner's and notifications' about the
+  screen's centre (the game centres them), and the radar's bottom from its
+  caption's baseline, so the caps hold whatever font stands in for Courier
+  New: a review saw them fail on macOS, and they pass here with Courier New
+  mapped to FreeMono and to DejaVu Sans Mono.
 - Every arc merged into another must be counted in the label beside that one,
   and the label must touch nothing the game does not report, the counts placed
   before it included, and only where none of its four places is surely
@@ -669,10 +687,17 @@ failures include 620 arcs reaching past the screen's edge. A copy that
 projects points behind the camera as if in front fails 6,886.
 
 The allocation check is a sampling heap profile of 20,000 calls after
-20,000 to warm up, in two layouts: eight enemies spread, and eight on one
-bearing, which takes the fallbacks and draws a count. With a Vector3 planted
-in the function it measures 60 B a call (`--self-test-leak`). Most runs
-sample 0–0.13 B a call.
+20,000 to warm up, in three layouts: eight enemies spread; eight on one
+bearing, which takes the fallbacks and draws a count; and the `labelbox`
+contacts, four arcs on a box, drawn on top. Each loop calls nothing but the
+indicators (the sight is worked out once beforehand), and everything in its
+profile is counted, whichever function V8 charges it to: a leak planted in
+`drawIndicatorsOnTop` was charged to the loop it had been inlined into, and a
+sum over the indicators' own functions read 1.8–4.5 B a call of its 60 (a
+review). With a Vector3 planted in the function it measures 60 B a call
+(`--self-test-leak`), and in the arcs drawn on top 60 B a call too
+(`--self-test-leak-top`). Most runs sample about 0.24 B a call, the
+evaluation's own overhead.
 
 Some runs, though, measure 12.5 B a call in the second layout: about
 250 KB, one heap number a call, in the drawing part, and steady across
@@ -732,9 +757,7 @@ on the world's horizon, which in this view stays level.
 the colour steps are useful rather than cluttered, and whether a hollow arc
 reads as "behind", and whether arcs drawn over the player's own jet (a target
 within about 30 m and contacts below) read better than faint under the radar.
-None of it has been seen by a person yet. Not keep-outs, and so drawn over:
-the corner panels (FLIGHT DATA with a target within about 30 m, at
-1280×720) and the mission timer's panel at the top right.
+None of it has been seen by a person yet.
 
 ### 4. GPU cost is unmeasured — P2 (needs real hardware)
 

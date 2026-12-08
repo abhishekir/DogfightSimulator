@@ -144,8 +144,11 @@ const transform = html => {
   keepBoxes(){ if(typeof _indKeep==='undefined') return; const K=_indKeep, cx=innerWidth/2, cy=innerHeight/2;
     K.set([cx-65,cy+58,cx+65,cy+86, cx-90,cy+94,cx+90,cy+138]); },
   placeInd: typeof placeIndicators==='function'?placeIndicators:null,
-  drawInd(){ drawEnemyIndicators(gunSight(), findNearestEnemy(), 2); if(typeof drawIndicatorsOnTop==='function') drawIndicatorsOnTop(); },
-  noDraw(){ __indNoDraw(gunSight(), findNearestEnemy(), 2); },
+  // The sight and the nearest enemy, worked out once, so that the profiled loops call nothing
+  // but the indicators' own code (gunSight allocates).
+  fixSight(){ this.gs=gunSight(); this.nn=findNearestEnemy(); },
+  drawInd(){ drawEnemyIndicators(this.gs, this.nn, 2); if(typeof drawIndicatorsOnTop==='function') drawIndicatorsOnTop(); },
+  noDraw(){ __indNoDraw(this.gs, this.nn, 2); },
   // The sight's inRange for a target sat still at d metres straight ahead.
   reachAt(d){ const e=enemies[0], p=e.mesh.position.clone(), v=e.velocity.clone();
     e.mesh.position.set(0,0,-d).applyQuaternion(playerJet.quaternion).add(playerJet.position); e.velocity.set(0,0,0);
@@ -285,9 +288,12 @@ async function read() { return p.evaluate(() => { const X = window.__x, I = X.in
 // eight enemies placed, garbage included, after 20,000 calls to warm it up (until it is
 // optimised, every number in it is boxed on the heap, which says nothing about play). It
 // fails over 1 B a call on average, against 24 B or more for any object made each call. It
-// profiles the whole function and a copy that stops before it draws, with two keep-out boxes
-// set so that the placement tests them, and is checked on gunSight, which builds objects
-// every call; --self-test-leak plants a Vector3 a call in both, which must fail.
+// profiles the whole function (and the arcs drawn on top) and a copy that stops before it
+// draws, with two keep-out boxes set so that the placement tests them, each in a loop that
+// calls nothing else, and counts everything in the profile; the instrument is checked on
+// gunSight, which builds objects every call, in a profile of its own. --self-test-leak plants
+// a Vector3 a call in both, and --self-test-leak-top one in the arcs drawn on top: each must
+// fail.
 // It runs first, before the recorder below wraps the HUD's context: with the recorder in
 // place the indicators measured 25 B a call, and about 470 B a call once it had been removed
 // again (measured; probably the call sites' feedback left megamorphic, which a review found
@@ -307,19 +313,25 @@ async function profile(page, fn) {
 }
 // Each profiled after 20,000 unprofiled calls, so that it runs optimised: before that every
 // number in it is boxed, which says nothing about the game in play.
-const many = name => p.evaluate(n => { const X = window.__x; for (let i = 0; i < 20000; i++) { X[n](); X.sight(); } }, name);
-// Everything drawEnemyIndicators calls of its own, as well as itself.
-const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indRectOnArcs', 'indLabelOn', 'drawIndArc', 'drawIndicatorsOnTop'];
-const sum = (by, f) => [f, ...HELPERS].reduce((t, k) => t + (by[k] || 0), 0);
+const many = name => p.evaluate(n => { const X = window.__x; for (let i = 0; i < 20000; i++) X[n](); }, name);
+// Everything in the profile, whichever function it is charged to: the loop calls only the
+// indicators' code, and V8 charges what an inlined function allocates to the function it was
+// inlined into (a leak planted in drawIndicatorsOnTop was charged to the loop itself, so a sum
+// over the indicators' own functions missed most of it). The pseudo-entries, in parentheses,
+// are not code, except "(anon)".
+const sum = by => Object.entries(by).reduce((t, [k, v]) => t + (k[0] !== '(' || k === '(anon)' ? v : 0), 0);
 // Three layouts: the eight-enemy case; eight on one bearing below the two boxes, which takes
 // the fallbacks and draws a count; and four on a box (below).
 async function measure(list) {
   await place(list);
   await p.evaluate(() => window.__x.keepBoxes());
-  for (const n of ['drawInd', 'noDraw']) await many(n);
-  const real = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) { X.drawInd(); X.sight(); } });
-  const nd = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) { X.noDraw(); X.sight(); } });
-  return { own: sum(nd, '__indNoDraw'), sight: nd.gunSight || 0, drawn: sum(real, 'drawEnemyIndicators') };
+  await p.evaluate(() => window.__x.fixSight());
+  for (const n of ['drawInd', 'noDraw', 'sight']) await many(n);
+  const real = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) X.drawInd(); });
+  const nd = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) X.noDraw(); });
+  // The instrument check, on its own: gunSight builds objects every call.
+  const sg = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) X.sight(); });
+  return { own: sum(nd), sight: sg.gunSight || 0, drawn: sum(real) };
 }
 // Some runs read 12.5 B a call in the second layout, steady within the page, on this code and
 // on code before it alike (TODO.md); its cause is not known. So a reading over the limit is
@@ -376,7 +388,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
   const textBox = (t, x, y) => { const m = c.measureText(t), al = c.textAlign, ax = al === 'center' ? x - m.width / 2 : al === 'right' || al === 'end' ? x - m.width : x;
     const ink = rectBox(x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent, m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent);
     const adv = rectBox(ax, y, m.width, 0);
-    return { ...ink, rx0: Math.min(ink.x0, adv.x0), rx1: Math.max(ink.x1, adv.x1), ry1: Math.max(ink.y1, adv.y1) }; };
+    return { ...ink, rx0: Math.min(ink.x0, adv.x0), rx1: Math.max(ink.x1, adv.x1), ry1: Math.max(ink.y1, adv.y1), base: adv.y1 }; };
   c.lineTo = (x, y) => { if (window.__rec) { pb = grow(pb, x, y); lines = true; } lt(x, y); };
   c.rect = (x, y, w, h) => { if (window.__rec) { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); lines = true; } rc(x, y, w, h); };
   c.strokeRect = (x, y, w, h) => { const R = window.__rec;
@@ -649,8 +661,11 @@ function verify(name, list, r, size) {
   // than the padding the game gives that kind of thing (KEEP_PAD, measured).
   for (const k of r.keeps) { const held = r.boxes.filter(x => x.x0 >= k.x0 - .5 && x.y0 >= k.y0 - .5 && x.x1 <= k.x1 + .5 && x.y1 <= k.y1 + .5);
     if (!check(held.length, `${tag}: the keep-out rectangle (${k.x0.toFixed(0)}, ${k.y0.toFixed(0)})-(${k.x1.toFixed(0)}, ${k.y1.toFixed(0)}) holds nothing drawn`)) continue;
-    const bb = { x0: Math.min(...held.map(x => x.rx0 ?? x.x0)), y0: Math.min(...held.map(x => x.y0)), x1: Math.max(...held.map(x => x.rx1 ?? x.x1)), y1: Math.max(...held.map(x => x.ry1 ?? x.y1)) };
     const kind = keepKind(held), pad = KEEP_PAD[kind];
+    // The radar's rectangle is fixed, 3 px below its caption's baseline: measured from the
+    // baseline, not from the ink, whose descent varies by font.
+    const below = kind === 'radar' ? (x => x.base ?? x.y1) : (x => x.ry1 ?? x.y1);
+    const bb = { x0: Math.min(...held.map(x => x.rx0 ?? x.x0)), y0: Math.min(...held.map(x => x.y0)), x1: Math.max(...held.map(x => x.rx1 ?? x.x1)), y1: Math.max(...held.map(below)) };
     if (CENTRED.has(kind)) { const cx = r.w / 2, hw = Math.max(cx - bb.x0, bb.x1 - cx); bb.x0 = cx - hw; bb.x1 = cx + hw; }
     const ex = [bb.x0 - k.x0, bb.y0 - k.y0, k.x1 - bb.x1, k.y1 - bb.y1];
     keepSeen[kind] = ex.map((e, i) => Math.max(e, (keepSeen[kind] || [-1e9, -1e9, -1e9, -1e9])[i]));

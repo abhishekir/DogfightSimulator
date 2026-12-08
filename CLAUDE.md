@@ -137,8 +137,9 @@ before/after comparison is done.
   on screen with the jet banked or inverted. Renders every case at 800×600,
   1366×625 and 1280×720 (and two at 1280×1400 and 640×360) to
   `.github/tools/out/`; look at them after touching the HUD. Its heap check
-  sometimes reads 12.5 B a call in the count layout, on the code before the
-  latest changes too (TODO.md): run it again before reading that as a leak.
+  sometimes reads 12.5 B a call in the count layout, on older code as well
+  (TODO.md), so it takes an over-limit reading again on a fresh page and
+  fails only if both are over.
 
 Everything below is still on you.
 

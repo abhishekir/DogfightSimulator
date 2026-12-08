@@ -489,8 +489,12 @@ still passes, and a playtest finds it useful rather than cluttered.
   arc's own half-width, is past `R`, the radii outside the ticks can all be
   off the screen (with a target 25 m ahead the gun ring is 415–497
   px at the three sizes tested, more than half the screen's height), so it
-  then also tries just inside the gun ring's line and three steps
-  inward from there, down to 40 px. (That guard once tested the ticks' edge
+  then also tries just inside the gun ring's line and every 7 px inward
+  from there, down to 40 px. (It once stopped after three steps, about 21 px
+  in, which left every arc pointing at the radar with a target that close on
+  the radar, with 50–130 px below the cross clear; a review found it. Such
+  arcs are now drawn between the cross and the radar, over the player's own
+  jet.) (That guard once tested the ticks' edge
   alone, without the arc's width; a review found a frame at 640×360 where
   every outer radius clipped the top and the inner ones were never tried.) A
   rectangle is tested against the arc's
@@ -513,10 +517,11 @@ still passes, and a playtest finds it useful rather than cluttered.
   on another arc is merged into it: the arc it lands on shows a count (×2,
   ×3, …) beside it, so contacts sharing a radius are counted, not hidden. No
   room happens when the gun ring is wide enough and an arc points at a box: in
-  the sweep below, 494 of 3,213 layouts, all on a box, at every window size
+  the sweep below, 384 of 3,213 layouts, all on a box, at every window size
   and with INCOMING alone as well as with both warnings. 175 of them have a
-  target at 100 m and 49 at 150 m; the other 270, with a target at 20 or 30 m,
-  point down at the radar. The arc then sits under the box, which is drawn
+  target at 100 m and 49 at 150 m; the other 160, with a target at 20 or 30 m,
+  point down at INCOMING's box and the radar (270 before the inner radii went
+  down to 40 px). The arc then sits under the box, which is drawn
   after it. Whether such an arc should go beyond the box instead is a design
   call not yet made (a review suggests beyond, clamped to the screen). Two kill
   notifications up at once leave no room for most arcs above the sight. Six
@@ -524,7 +529,10 @@ still passes, and a playtest finds it useful rather than cluttered.
   800×600 and three at the other sizes; eight on one bearing with the banner
   up as well merge seven, six and four.
 - **The count's label** is tried in four places, each 3 px clear of its arc:
-  outside it, inside it, and past either end along the ring. It takes the first
+  outside it, inside it, and past either end along the ring (for an arc inside
+  the gun ring, pulled in until the label is 4 px inside the ring's line: at
+  the arc's own radius it grazed the line by about 1 px, and the count went
+  onto the next arc instead, a review found). It takes the first
   that touches no arc, keep-out rectangle, the gun sight (its ring and its four
   ticks; once arcs may be inside the gun ring, only its ring's line), the
   screen's edge or a count already placed (the counts are placed nearest arc
@@ -611,19 +619,38 @@ paragraph quoted runs at 800×600 alone without saying so.)
 
 The label's last fallback (any place on the screen once all four touch the
 sight or the edge) was untested until the fourth review: no case reached it,
-nor a probe of 1,296 piled layouts at each size in level flight. A search of
-banked, pulled poses found one (banked 45° left, pulled for half a second, a
-target 26 m ahead, seven contacts at 90°, both warnings and the banner), now
-the `fallback` case. The tool's poses are undone after each case, field of
-view included, and the field of view is set to its target before each draw:
-it eases towards it in `updateCamera`, and before that the case gave another
-result after other cases than alone.
+nor a probe of 1,296 piled layouts at each size in level flight. Searches
+then found two layouts that did (a banked, pulled pose with seven contacts
+on one bearing; a pile in the top-right corner at 1280×720), but both merged
+only because the inner radii stopped short; with them going down to 40 px,
+seven contacts on a bearing (the game has at most eight enemies) find room,
+and no layout searched reaches the fallback: 1,296 level ones (every 10°,
+targets 20–30 m, with and without both warnings and the banner) and 3,456
+banked and pulled ones, at the three sizes. So the tool reaches it by
+forcing the placement the game made before, in that pose, and checks only
+the count. Believed unreachable in play now, not proven.
 
-Four plants for that review's findings, in the code of the commit that
-fixed them, counted over whole runs like those above:
-- the last fallback removed (2), INCOMING's keep-out grown to cover the
-  screen (2,191), the test against earlier counts removed (4), the inner
-  radii's guard back to the ticks' edge alone (3).
+The tool's poses are undone after each case, field of view included, and the
+field of view is set to its target before each draw: it eases towards it in
+`updateCamera`, and before that a case gave another result after other cases
+than alone.
+
+Plants for the fourth review's findings, in the code of the commit that
+fixed them, counted over whole runs like those above, not counting the
+allocation check (all but the last run before the forced `close0` case was
+added, which none of the others touches):
+- the last fallback removed (1);
+- INCOMING's keep-out grown to cover the screen (2,188); every
+  keep-out grown by 1, 3 and 8 px (14,264, 14,265 and
+  14,270; the review's plants, which the checks before the keep-outs'
+  upper bound let through but for 1 and 5 room-for-all failures);
+- the test against earlier counts removed (4);
+- the inner radii's guard back to the ticks' edge alone (5), and
+  the inner radii stopping after three steps again (150);
+- the count not pulled in inside the gun ring (1). No layout of the game's own
+  is known to need the pull-in now either, so the tool forces the review's
+  `close0` placement from before the inner radii changed, at 800×600, and
+  checks the count takes a place along the ring.
 
 9bf396d, 3ff5bf8 and
 43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes
@@ -650,9 +677,13 @@ not found:
 - Keeping each arc's half width in an array, rather than returning it from a
   function, made no difference with Turbofan inlining switched off.
 
-In the fourth review's round, with the test against earlier counts added
-to `indLabelOn`, it came in 3 of 13 runs; run in pairs with the code before
-that change, 1 of 6 each. So it is not that change.
+In the fourth review's round it came in 10 of 52 runs, across every copy of
+the game, planted ones included. Run in pairs, 67b0140 had it
+in 2 of 10 and the round's code in 0 of 10, and an earlier set of pairs 1 of
+6 each: so it is not that round's changes. Since it made the tool fail at
+random (a review), an over-limit reading is now taken again on a freshly
+loaded page, compiled afresh, and the check fails only if both are over;
+the planted leak is over on both (about 60 B a call each).
 
 So whether this function allocates depends on how V8 compiles it on the
 day. A review saw the same with an unrelated 3 px change (37 B a call). Read
@@ -690,7 +721,11 @@ on the world's horizon, which in this view stays level.
 
 **What is left:** the playtest: whether the ring's radius, the arcs' sizes and
 the colour steps are useful rather than cluttered, and whether a hollow arc
-reads as "behind". None of it has been seen by a person yet.
+reads as "behind", and whether arcs drawn over the player's own jet (a target
+within about 30 m and contacts below) read better than faint under the radar.
+None of it has been seen by a person yet. Not keep-outs, and so drawn over:
+the corner panels (FLIGHT DATA with a target within about 30 m, at
+1280×720) and the mission timer's panel at the top right.
 
 ### 4. GPU cost is unmeasured — P2 (needs real hardware)
 

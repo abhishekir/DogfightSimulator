@@ -3929,7 +3929,9 @@ function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
 // target within about 30 m). Once the arc's band, just outside the ticks, would start past R,
 // and only then, the radii outside the ticks can all be off the screen (on a small screen this
 // happens before the ticks' edge itself reaches R), so it also tries just inside the gun
-// ring's line and IND_TIERS-1 steps inward from there (down to IND_IN_MIN).
+// ring's line and every IND_STEP inward from there down to IND_IN_MIN. (It once stopped after
+// IND_TIERS-1 steps, about 21 px in: a review found every arc pointing at the radar with a
+// target within about 30 m left on the radar, with 50-130 px below the cross clear.)
 // If no radius is clear, it takes the first on the screen and clear of the rectangles, over
 // another arc; failing that, the first on the screen and clear of other arcs, on a rectangle;
 // failing that, the first on the screen; failing all three, the ring. `over` records what it
@@ -3941,7 +3943,7 @@ function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
 // measured 25-37 B a call, believed to be the numbers boxed for a call that is not inlined.
 function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gr=rMin-17;
   for(let q=0;q<n;q++){const i=I.order[q],W=indHalfWidth(i),lo=rMin+W,base=Math.max(R,lo),
-      nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=lo>R?IND_TIERS:0,top=Math.min(R,gr-4-W);
+      top=Math.min(R,gr-4-W),nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=lo>R?Math.max(0,Math.floor((top-IND_IN_MIN)/IND_STEP)+1):0;
     // The fallbacks' tests are kept from the search, not run again: run again after it, they
     // measured 100-120 B a call with eight arcs on one bearing.
     let fK=-1,jK=-1,fC=-1,fS=-1,jS=-1,j0=-1,b0=0,done=false;
@@ -3993,7 +3995,8 @@ function drawEnemyIndicators(gs,nearest,nk){
       hud.beginPath();hud.arc(gx,gy,rr+o,th-half,th+half);hud.stroke()}
     else{hud.lineWidth=I.th[i];hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke()}}
   // The count beside an arc that stands for more than one contact. Four places are tried in
-  // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring.
+  // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring
+  // (for an arc inside the gun ring, pulled in clear of the ring's line).
   // The first on nothing (indLabelOn) is taken; failing that, the first on the screen and
   // clear of the sight and of the labels placed before it; failing that, the first on the
   // screen; failing that, outside. I.lbl records what it is on.
@@ -4002,13 +4005,19 @@ function drawEnemyIndicators(gs,nearest,nk){
     const c=I.cnt[i],L=c*3,t=IND_COUNT_TXT[c];
     if(!_indLbl[L]){const m=hud.measureText(t);_indLbl[L]=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight)+1.5;
       _indLbl[L+1]=m.actualBoundingBoxAscent+1.5;_indLbl[L+2]=m.actualBoundingBoxDescent+1.5}
-    const hw=_indLbl[L],up=_indLbl[L+1],dn=_indLbl[L+2],hv=Math.max(up,dn),W=indHalfWidth(i),rr=I.rr[i],a=I.a[i],sn=Math.sin(a),cs=Math.cos(a);
+    const hw=_indLbl[L],up=_indLbl[L+1],dn=_indLbl[L+2],hv=Math.max(up,dn),W=indHalfWidth(i),rr=I.rr[i],a=I.a[i],sn=Math.sin(a),cs=Math.cos(a),gr=I.rMin-17;
     // The label's reach along the radius and along the ring.
     const er=Math.abs(sn)*hw+Math.abs(cs)*hv,et=Math.abs(cs)*hw+Math.abs(sn)*hv;
     let x=0,y=0,m=-1,fx=0,fy=0,fm=-1,sx=0,sy=0,sm=-1;
     for(let k=0;k<4;k++){let lx,ly;
       if(k<2){const lr=k===0?rr+W+3+er:rr-W-3-er;lx=gx+lr*sn;ly=gy-lr*cs}
-      else{const u=a+(k===2?1:-1)*(I.len[i]/(2*rr)+(W+3+et)/rr);lx=gx+rr*Math.sin(u);ly=gy-rr*Math.cos(u)}
+      else{const u=a+(k===2?1:-1)*(I.len[i]/(2*rr)+(W+3+et)/rr),su=Math.sin(u),cu=Math.cos(u);let lr=rr;
+        // For an arc inside the gun ring, pulled in until the label's far corner is 4 px inside
+        // the ring's line (3 px is the test, and rounding moves it up to 0.71 px): at the arc's
+        // own radius it grazed the line by about 1 px and was refused, so the count went onto
+        // another arc instead (a review, the close0 case).
+        if(rr<gr)for(let z=0;z<3;z++){const fr=Math.hypot(Math.abs(lr*su)+hw,Math.abs(lr*cu)+hv)-(gr-4);if(fr<=0)break;lr-=fr}
+        lx=gx+lr*su;ly=gy-lr*cu}
       // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
       lx=Math.round(lx);ly=Math.round(ly);const on=indLabelOn(i,q,lx,ly,c,nk,w,h);
       if(!on){x=lx;y=ly;m=0;break}

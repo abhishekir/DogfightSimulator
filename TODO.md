@@ -554,7 +554,11 @@ still passes, and a playtest finds it useful rather than cluttered.
   8 for the edge and 16 for another count. (Two counts once came out on top of
   each other, which a review found with eight contacts on two bearings by
   turns.) Its extent is measured with `measureText` the first time each count
-  is drawn.
+  is drawn. The counts are drawn last of all, in `drawIndicatorsOnTop` after
+  the arcs on top: drawn with the arcs, a count on a box (bit 2) was painted
+  over by it while the arcs it counted were on top, and under MISSILE's box
+  it could not be seen at all (a review; in its search of 8,640 layouts,
+  1,015 of 3,492 counts were on a box).
 - **No allocation:** no objects; everything is in preallocated arrays, the
   count labels' strings are made once, and the radius each test tries is
   passed through a `Float64Array`, not as an argument (as an argument it was
@@ -591,7 +595,9 @@ the radar's caption measured as drawn, and the count labels.
 - The game's keep-out rectangles must cover every box drawn on the screen, and
   each must hold something drawn and reach past it by no more than its own
   padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, up to 10 px above
-  the radar for its N). Covering is not enough on its own: a review grew
+  the radar for its N; a rectangle holding several kinds, as the radar's does
+  at 640×360 where it takes in the warnings, may reach as far as the most
+  generous of them on each side). Covering is not enough on its own: a review grew
   INCOMING's rectangle to the whole screen, and the run passed, because the
   no-room check takes the game's rectangles as given.
 - No band may touch another, a box, an arrow, the banner, a notification, the
@@ -653,7 +659,12 @@ and no layout searched reaches the fallback: 1,296 level ones (every 10°,
 targets 20–30 m, with and without both warnings and the banner) and 3,456
 banked and pulled ones, at the three sizes. So the tool reaches it by
 forcing the placement the game made before, in that pose, and checks only
-the count. Believed unreachable in play now, not proven.
+the count. Believed unreachable in play then; once the corner panels were
+keep-outs, the next review found 8 of 8,640 layouts at 800×600 that reach
+it (a target 26 m ahead, five or seven contacts at -90°, both warnings and
+the banner: the count lands on the FLIGHT DATA panel and the gun ring's
+line). The tool now tests it on one of those, the `fallback` case, in place
+of the forced placement.
 
 The tool's poses are undone after each case, field of view included, and the
 field of view is set to its target before each draw: it eases towards it in
@@ -672,10 +683,13 @@ added, which none of the others touches):
 - the test against earlier counts removed (4);
 - the inner radii's guard back to the ticks' edge alone (5), and
   the inner radii stopping after three steps again (150);
-- the count not pulled in inside the gun ring (1). No layout of the game's own
-  is known to need the pull-in now either, so the tool forces the review's
-  `close0` placement from before the inner radii changed, at 800×600, and
-  checks the count takes a place along the ring.
+- the count not pulled in inside the gun ring (1). The tool then forced the
+  review's `close0` placement from before the inner radii changed, at
+  800×600, believing no layout of the game's own needed the pull-in; the next
+  review found 7 of 8,640 at 640×360 that do, and the tool now has one as the
+  `pullin` case. It keeps the forced case, and checks its premise (both places
+  along the ring, not pulled in, would come within 3 px of the gun ring's
+  line), since a 3% larger gun ring made it pass without the pull-in.
 - Arcs on a box drawn in the first pass, under the boxes (417, one for each
   arc the game reports on a box), and every arc drawn last (3,154).
 
@@ -742,7 +756,10 @@ in 2 of 10 and the round's code in 0 of 10, and an earlier set of pairs 1 of
 6 each: so it is not that round's changes. Since it made the tool fail at
 random (a review), an over-limit reading is now taken again on a freshly
 loaded page, compiled afresh, and the check fails only if both are over;
-the planted leak is over on both (about 60 B a call each).
+the planted leak is over on both (about 60 B a call each). When the second
+look is taken the run ends with a NOTE line naming the layouts, so that a
+pattern of them is seen even while the runs pass. The layouts are drawn at
+800×600 whatever `--sizes` asks for.
 
 So whether this function allocates depends on how V8 compiles it on the
 day. A review saw the same with an unrelated 3 px change (37 B a call). Read

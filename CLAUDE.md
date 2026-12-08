@@ -127,7 +127,8 @@ before/after comparison is done.
   another, a warning's text box or arrow, the wave banner, a kill
   notification, the heading tape, the radar, the corner panels, the gun
   ring's ticks or the screen's edge unless the game reports no room (an arc
-  reported on a box is drawn after everything else, on top). Everything the
+  reported on a box, and every count, is drawn after everything else, on
+  top). Everything the
   HUD paints after the arcs must lie inside one of the game's keep-out
   rectangles, so a new HUD element drawn after them fails until it is one.
   Each report of no room is checked
@@ -144,7 +145,7 @@ before/after comparison is done.
   `.github/tools/out/`; look at them after touching the HUD. Its heap check
   sometimes reads 12.5 B a call in the count layout, on older code as well
   (TODO.md), so it takes an over-limit reading again on a fresh page and
-  fails only if both are over.
+  fails only if both are over; a NOTE line at the end says when it did.
 
 Everything below is still on you.
 

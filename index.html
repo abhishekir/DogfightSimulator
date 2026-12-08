@@ -3978,11 +3978,17 @@ function drawIndArc(i){const I=_ind,gx=I.gx,gy=I.gy,rr=I.rr[i],half=I.len[i]/(2*
 // an arc was hidden or faint, and on top it crosses a few letters but stays readable (the
 // repository owner chose this over moving it beyond the box, which at 800x600 often finds no
 // room on the screen either).
+// Then every count label, placed in drawEnemyIndicators, so that a count is over its arcs and
+// over a box it could not keep off (lbl bit 2): drawn in the first pass, a box or panel
+// painted after it hid it while the arcs it counts were on top (a review).
 function drawIndicatorsOnTop(){const I=_ind,n=I.n;let any=false;
-  for(let q=0;q<n;q++)if(I.over[I.order[q]]&2){any=true;break}
+  for(let q=0;q<n;q++){const i=I.order[q];if((I.over[i]&2)||I.cnt[i]>1){any=true;break}}
   if(!any)return;
   hud.save();hud.lineCap='round';hud.shadowBlur=0;
   for(let q=n-1;q>=0;q--){const i=I.order[q];if(I.over[i]&2)drawIndArc(i)}
+  hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.globalAlpha=1;
+  for(let q=0;q<n;q++){const i=I.order[q];if(I.cnt[i]<2)continue;const t=IND_COUNT_TXT[I.cnt[i]],x=I.lx[i],y=I.ly[i];
+    hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
   hud.restore()}
 function drawEnemyIndicators(gs,nearest,nk){
   const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
@@ -4009,7 +4015,8 @@ function drawEnemyIndicators(gs,nearest,nk){
   // Farthest first, so nearer arcs are drawn over farther ones. An arc the placement left on a
   // keep-out rectangle (over bit 2) is drawn later, by drawIndicatorsOnTop, after the boxes.
   for(let q=n-1;q>=0;q--){const i=I.order[q];if(!(I.over[i]&2))drawIndArc(i)}
-  // The count beside an arc that stands for more than one contact. Four places are tried in
+  // The count beside an arc that stands for more than one contact (drawn by
+  // drawIndicatorsOnTop, after everything else). Four places are tried in
   // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring
   // (for an arc inside the gun ring, pulled in clear of the ring's line).
   // The first on nothing (indLabelOn) is taken; failing that, the first on the screen and
@@ -4040,8 +4047,7 @@ function drawEnemyIndicators(gs,nearest,nk){
       if(sm<0&&!(on&8)){sx=lx;sy=ly;sm=on}
       if(m<0&&!(on&28)){x=lx;y=ly;m=on}}
     if(m<0){if(sm>=0){x=sx;y=sy;m=sm}else{x=fx;y=fy;m=fm}}
-    I.lbl[i]=m;I.lx[i]=x;I.ly[i]=y;
-    hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
+    I.lbl[i]=m;I.lx[i]=x;I.ly[i]=y}
   hud.restore();
 }
 

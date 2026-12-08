@@ -679,6 +679,26 @@ added, which none of the others touches):
 - Arcs on a box drawn in the first pass, under the boxes (417, one for each
   arc the game reports on a box), and every arc drawn last (3,154).
 
+Plants for the fifth review's findings, in f75e102's code (whole runs, three
+sizes, no renders):
+- bb2d925's game, before the panels and late texts were keep-outs (115,598;
+  among them the review's case, an arc at 150° placed 4.6 px into the COMBAT
+  DATA panel at 800×600, now placed at 76 px inside the gun ring), and
+  today's game with only the two panels' keep-outs removed (85,346);
+- INCOMING redrawn after the arcs on top, as two 65×28 halves and its text
+  (387), the review's plant; arcs on a box drawn under the boxes again (507,
+  one per arc on a box, now that the panels are boxes too); every arc drawn
+  last (3,067); a clear arc's band drawn in the first pass and its colour at
+  the end (3,407);
+- the banner's, the notifications' and the radar's keep-outs each 1 px
+  larger (25, 64 and 3,296), on the font-proof caps. The radar's was let
+  through when its bottom was measured from the caption's ink, whose
+  descent here is 1 px;
+- `--self-test-leak-top` (60.6 B a call, in the third layout only) and
+  `--self-test-leak` (about 60.5 B a call in every layout, both readings);
+- the no-room oracle judging earlier arcs by distance again (the review's
+  fixture of three contacts at one range, 1).
+
 9bf396d, 3ff5bf8 and
 43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes
 from checks that read the keep-out rectangles through fields those versions
@@ -710,6 +730,11 @@ not found:
   four still had it.
 - Keeping each arc's half width in an array, rather than returning it from a
   function, made no difference with Turbofan inlining switched off.
+
+Counted over the whole profile (since the fifth review), it is charged to
+`indHalfWidth`: 245,016 B of the 249,780 in one such run. That function
+returns a number; why V8 sometimes boxes it on the heap, and only on some
+pages, is still not known.
 
 In the fourth review's round it came in 10 of 52 runs, across every copy of
 the game, planted ones included. Run in pairs, 67b0140 had it

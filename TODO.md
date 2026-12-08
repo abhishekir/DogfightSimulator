@@ -760,6 +760,26 @@ sizes, no renders):
   forced case's premise no longer holds, and the fallback case changes). It
   passed before the premise was checked.
 
+Plants for the seventh review's findings, in b408f3f's game (whole runs,
+three sizes, no renders; the toast's with the late texts' check as
+tightened after it):
+- c3bb296's game, whose banner rectangle kept room for its second line a
+  frame after it went (3: the `bannerend` case's rectangle past what it
+  holds, at each size);
+- an opaque `Path2D` filled over INCOMING's box after the arcs, the review's
+  plant (3,897: the fill painted after the arcs in no keep-out);
+- the counts drawn before the arcs on top (8), and each count's outline drawn
+  in the first pass with its fill at the end (38), the review's two plants;
+- the radar's rectangle 1 px wider on the right, the review's plant (3,307);
+- HULL CRITICAL's, PULL UP's and the volume toast's rectangles each removed
+  (9, 9 and 3: the toast lies inside HULL CRITICAL's rectangle, and passed
+  until each text had to have one of its own);
+- the pull-in removed (4: the `pullin` case's count on an arc where a place is
+  clear, and the case no longer needing the pull-in);
+- a Vector3 allocated in each draw of eight on one bearing, once the page has
+  drawn eight spread, the review's plant (2: 1.2 MB over 20,000 calls; with
+  the fresh-page retry it passed).
+
 With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
 1,441 of them rectangles holding several kinds; it passes now, the cases'
 expectation of room for every arc being held at the three default sizes only.

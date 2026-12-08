@@ -732,7 +732,7 @@ function verify(name, list, r, size) {
     if (kinds.includes('radar')) { const disc = held.find(x => x.what === 'radar'), lab = held.filter(x => /^"[123]000m"$/.test(x.what));
       if (disc) { const want = Math.max(disc.x1 + 3, ...lab.map(x => x.x1 + 1));
         check(k.x1 <= want + .5, `${tag}: the radar's keep-out rectangle reaches ${(k.x1 - want).toFixed(2)} px further right than 3 px past its disc and 1 px past its range labels' ink`); } }
-    (r.keepKinds ||= []).push({ ...k, kind }); }
+  }
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const m = dist(B[i], B[j]);
     if (m < (B[i].lw + B[j].lw) / 2) { tot.onArc++;
@@ -795,10 +795,12 @@ for (const [w, h] of SIZES) {
         'late texts': [/^"(WARNING: HULL CRITICAL|PULL UP|AUDIO MUTED|VOLUME \[.*)"$/, c.late ? 3 : 0] };
       for (const [k, [re, want]] of Object.entries(kinds)) { const n = r.boxes.filter(b => re.test(b.what)).length;
         check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); }
-      // Each late text in a rectangle of its own kind, not covered by chance by another's.
+      // Each late text in a rectangle of its own, its ink and 2 px (to 0.5 px), not covered by
+      // chance by another's: the volume toast lies inside HULL CRITICAL's, and a game without
+      // the toast's own passed a check for any rectangle holding it (a plant).
       if (c.late) for (const x of r.boxes.filter(b => kinds['late texts'][0].test(b.what)))
-        check((r.keepKinds || []).some(k => k.kind === 'text' && x.x0 >= k.x0 - .5 && x.y0 >= k.y0 - .5 && x.x1 <= k.x1 + .5 && x.y1 <= k.y1 + .5),
-          `${name} ${w}x${h}: ${x.what} is in no keep-out rectangle of the late texts' own`); }
+        check(r.keeps.some(k => Math.abs(k.x0 - (x.x0 - 2)) <= .5 && Math.abs(k.y0 - (x.y0 - 2)) <= .5 && Math.abs(k.x1 - (x.x1 + 2)) <= .5 && Math.abs(k.y1 - (x.y1 + 2)) <= .5),
+          `${name} ${w}x${h}: ${x.what} has no keep-out rectangle of its own (its ink and 2 px)`); }
     if (RENDER) { const f = join(OUT, `indicators-${name}-${w}x${h}.png`); await p.screenshot({ path: f }); shots.push(f); }
     console.log(`${w}x${h} ${name.padEnd(11)} ring ${r.R.toFixed(0)} px about (${r.gx.toFixed(0)}, ${r.gy.toFixed(0)}), centre (${w / 2}, ${h / 2}): ` +
       r.arcs.map(a => `${a.a.toFixed(0)}°/${a.d.toFixed(0)}m${a.behind ? 'h' : ''}${Math.abs(a.rr - r.R) > .5 ? '@' + a.rr.toFixed(0) : ''}${a.over ? '!' + a.over : ''}${a.cnt > 1 ? '×' + a.cnt + ` at (${a.lx}, ${a.ly})` + (a.lbl ? '?' + a.lbl : '') : ''}`).join(' ') +

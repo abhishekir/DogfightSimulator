@@ -570,8 +570,10 @@ still passes, and a playtest finds it useful rather than cluttered.
   count labels' strings are made once, and the radius each test tries is
   passed through a `Float64Array`, not as an argument (as an argument it was
   boxed, 1.2–5.5 KB a call, once the screen test stopped the tests being
-  inlined). Some runs still measure 12.5 B a call with a count drawn; see
-  the allocation check below.
+  inlined), and each arc's half-width is kept in an array, `_ind.hw`, not
+  returned from a function (the double it returned was boxed whenever V8 did
+  not inline the call: 12 B a frame for each count, on some page loads; see
+  the allocation check below).
 
 `.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
 1280×720, against enemies placed at set offsets in the jet's frame (ahead,
@@ -804,37 +806,33 @@ review). With a Vector3 planted in the function it measures 60 B a call
 (`--self-test-leak-top`). Most runs sample about 0.24 B a call, the
 evaluation's own overhead.
 
-Some runs, though, measure 12.5 B a call in the second layout: about
-250 KB, one heap number a call, in the drawing part, and steady across
-repeats within the run. That fails the check. It came in two of three runs
-when three ran at once during one stretch, then in none of nine later runs
-under the same conditions, and in none under busy-loop load. The cause was
-not found:
-- Removing the label's `indLabelOn` call removed it in three runs of three.
-- Passing the label's coordinates through a typed array did not: one run of
-  four still had it.
-- Keeping each arc's half width in an array, rather than returning it from a
-  function, made no difference with Turbofan inlining switched off.
+Some runs used to measure 12.5 B a call in the second layout: about
+250 KB, steady within the page, in 10 of 52 runs in the fourth review's
+round and 25 of 61 in the sixth's. Its cause (the seventh review, and
+confirmed here): one heap number a call, returned by `indHalfWidth`. That
+function returned an arc's half-width, a double, and a double returned from
+a call V8 does not inline is boxed on the heap (12 B with pointer
+compression). The label loop calls it once a frame for the count's arc, and
+whether V8 inlines that call into the large `drawEnemyIndicators` is decided
+each time the function is compiled, from its inlining budget and the
+feedback gathered: so it differed from page to page and held within one. A
+player's browser compiles it the same way, so some page loads allocated
+12 B a frame for each count. The profile charged 240–245 KB of the 250 KB to
+`indHalfWidth`, and the copy that stops before drawing read the harness's
+floor. (An earlier test of the same change, with Turbofan's inlining
+switched off, was misread as making no difference.)
 
-Counted over the whole profile (since the fifth review), it is charged to
-`indHalfWidth`: 245,016 B of the 249,780 in one such run. That function
-returns a number; why V8 sometimes boxes it on the heap, and only on some
-pages, is still not known.
-
-In the fourth review's round it came in 10 of 52 runs, across every copy of
-the game, planted ones included. Run in pairs, 67b0140 had it
-in 2 of 10 and the round's code in 0 of 10, and an earlier set of pairs 1 of
-6 each: so it is not that round's changes. Since it made the tool fail at
-random (a review), an over-limit reading is now taken again on a freshly
-loaded page, compiled afresh, and the check fails only if both are over;
-the planted leak is over on both (about 60 B a call each). When the second
-look is taken the run ends with a NOTE line naming the layouts, so that a
-pattern of them is seen even while the runs pass. The layouts are drawn at
-800×600 whatever `--sizes` asks for.
-
-So whether this function allocates depends on how V8 compiles it on the
-day. A review saw the same with an unrelated 3 px change (37 B a call). Read
-a failure of this check as "look again", not as proof.
+The half-widths are now an array, `_ind.hw`, filled by `placeIndicators`.
+Run 20 times each, interleaved, three at a time, the allocation section
+alone went over on c3bb296's page in 7 runs (12.3–12.6 B a call, all in that
+layout) and on today's in none, the highest reading 6,008 B of the 20,000
+limit (were today's still over at c3bb296's rate, 0 of 20 would come about
+twice in 10,000 sets). The fresh-page retry, which took an over-limit
+reading again on a newly loaded page and failed only if both were over, is
+gone: it hid this allocation, and a review planted one that only a page's
+history brings on, which it hid too. Each layout is read once, on the page as
+the layouts before it left it. The layouts are drawn at 800×600 whatever
+`--sizes` asks for.
 
 The profile runs before the recorder wraps the context. With the recorder
 installed the function measured 25 B a call, and about 470 B once it was
@@ -843,12 +841,14 @@ directly). Without the warm-up, the same profile charges the function with
 boxed numbers from its unoptimised runs, which say nothing about play; it was
 first misread that way.
 
-Three allocations were found and removed this way:
+Four allocations were found and removed this way:
 - the ring's numbers passed as arguments to `placeIndicators` (37 B a call;
   a review confirmed it is the boxing of non-integer arguments);
 - the count label drawn at fractional coordinates (25 B a call);
 - the radius each placement test tries, passed as an argument (1.2–5.5 KB a
-  call once the screen test stopped those tests being inlined).
+  call once the screen test stopped those tests being inlined);
+- the arc's half-width returned from `indHalfWidth` (12 B a call on some
+  page loads, above).
 
 **The warning arrows point at the threat on screen now.** The missile
 warning's arrow and INCOMING's chevron took their angle from the jet's own

@@ -3865,9 +3865,6 @@ function indHalfWidth(i){return (_ind.th[i]+(_ind.behind[i]?4.5:3))/2}
 // a double passed to a call that is not inlined is boxed on the heap, and once the screen's
 // edge was tested too these calls stopped being inlined and measured 1.2-5.5 KB a call.
 const _indR=new Float64Array(1);
-// The same for a count label's position (whole pixels), which the label's tests read from
-// _indP: as arguments, the rounded coordinates measured 12.5 B a call in some runs.
-const _indP=new Int32Array(2);
 // Whether arc i, drawn at radius r (_indR[0]) about the cross, would come within 1 px of any
 // of the nk keep-out rectangles. The band, round caps included, is every point within W of the arc's
 // centre line; sampled at a spacing s along it, every point of the line is within s/2 of a
@@ -3889,20 +3886,20 @@ function indOffScreen(i){const I=_ind,r=_indR[0],W=indHalfWidth(i),steps=Math.ma
 // The count labels below take whole-pixel positions and the count, and read the label's
 // extents from _indLbl: doubles passed to a call that is not inlined are boxed on the heap
 // (37 B a call, measured with the extents passed as arguments).
-// Whether count c's label centred at (_indP[0],_indP[1]) comes within 1 px of the band of any of the n arcs
+// Whether count c's label centred at (x,y) comes within 1 px of the band of any of the n arcs
 // as placed, by the sampling rule in indOnKeep.
-function indRectOnArcs(c){const I=_ind,x=_indP[0],y=_indP[1],L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];
+function indRectOnArcs(x,y,c){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];
   for(let i=0;i<I.n;i++){const r=I.rr[i],W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
     for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t),
       dx=Math.max(x0-x,0,x-x1),dy=Math.max(y0-y,0,y-y1);if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
-// What count c's label centred at (_indP[0],_indP[1]) would be on, as bits: 1 an arc, 2 a keep-out
+// What count c's label centred at (x,y) would be on, as bits: 1 an arc, 2 a keep-out
 // rectangle (within 1 px), 4 the gun sight (within 3 px of its ring or inside it, or within
 // 2.5 px of one of its four ticks, which run from 4 to 16 px outside it at the compass
 // points; once the ticks' edge is past R, when arcs may be inside the ring, only within 3 px
 // of the ring or a tick), 8 the edge of the w by h screen.
-function indLabelOn(c,nk,w,h){const I=_ind,x=_indP[0],y=_indP[1],L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];let m=0;
-  if(indRectOnArcs(c))m|=1;
+function indLabelOn(x,y,c,nk,w,h){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];let m=0;
+  if(indRectOnArcs(x,y,c))m|=1;
   for(let b=0;b<nk;b++){const o=b*4;if(x1>_indKeep[o]-1&&x0<_indKeep[o+2]+1&&y1>_indKeep[o+1]-1&&y0<_indKeep[o+3]+1){m|=2;break}}
   const gx=I.gx,gy=I.gy,r=I.rMin-17,dx=Math.max(x0-gx,0,gx-x1),dy=Math.max(y0-gy,0,gy-y1);
   // The farthest point of the label from the cross, for the ring's line when inside it.
@@ -4009,7 +4006,7 @@ function drawEnemyIndicators(gs,nearest,nk){
       if(k<2){const lr=k===0?rr+W+3+er:rr-W-3-er;lx=gx+lr*sn;ly=gy-lr*cs}
       else{const u=a+(k===2?1:-1)*(I.len[i]/(2*rr)+(W+3+et)/rr);lx=gx+rr*Math.sin(u);ly=gy-rr*Math.cos(u)}
       // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
-      lx=Math.round(lx);ly=Math.round(ly);_indP[0]=lx;_indP[1]=ly;const on=indLabelOn(c,nk,w,h);
+      lx=Math.round(lx);ly=Math.round(ly);const on=indLabelOn(lx,ly,c,nk,w,h);
       if(!on){x=lx;y=ly;m=0;break}
       if(fm<0){fx=lx;fy=ly;fm=on}
       if(sm<0&&!(on&8)){sx=lx;sy=ly;sm=on}

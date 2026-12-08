@@ -83,6 +83,7 @@ import { join } from 'node:path';
 import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 
 const SIZES = arg('sizes', '800x600,1366x625,1280x720').split(',').map(s => s.split('x').map(Number));
+const DEFAULT_SIZES = new Set(['800x600', '1366x625', '1280x720']);
 const RENDER = !flag('no-render');
 const OUT = await outDir();
 
@@ -206,6 +207,10 @@ const CASES = {
   // A target 32 m ahead and a contact at 150 degrees: at 800x600 the arc was placed on the
   // COMBAT DATA panel, which was not a keep-out, and its hull bar painted over it (review).
   panel: { list: [{ at: [32, 0, 3] }, { cam: [150, 300] }] },
+  // Seven contacts at 135 degrees, banked 60 degrees, both warnings and the banner up: at
+  // 800x600 six arcs are on the warnings' boxes and a count on MISSILE's, which was drawn under
+  // it and could not be seen (review).
+  countbox: { pose: { bank: -60, pull: 0 }, warn: 'im', banner: ['WAVE 9', 'active'], list: [0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [135, 300 + 20 * k] })) },
   // Two kill notifications up, with enemies above to either side, where they sit (review).
   kills: { kills: 2, list: [-70, -60, -50, -40, 40, 50, 60, 70].map((b, k) => ({ cam: [b < 0 ? b + 360 : b, 300 + 200 * k] })) },
   // Five kill notifications, both warnings and the banner, and a target 34 m ahead, so the
@@ -236,7 +241,7 @@ const CASES = {
 };
 // The cases where no room is expected: every other case must place every arc clear. ('near'
 // at 800x600 points its arc at the COMBAT DATA panel, a keep-out since a review.)
-const CROWDED = new Set(['near', 'fallback', 'pullin', 'pile', 'stack', 'kills', 'kills5', 'kills12', 'stacklow', 'stack175', 't25', 't12', 'close180', 'close0', 'labelbox', 'labels14', 'labels18', 'labels46']);
+const CROWDED = new Set(['near', 'fallback', 'pullin', 'countbox', 'pile', 'stack', 'kills', 'kills5', 'kills12', 'stacklow', 'stack175', 't25', 't12', 'close180', 'close0', 'labelbox', 'labels14', 'labels18', 'labels46']);
 
 const fails = [];
 const check = (ok, what) => { if (!ok) fails.push(what); return ok; };
@@ -642,7 +647,10 @@ function verify(name, list, r, size) {
     else check(b.fg.length === 1 && same(b.fg[0]) && Math.abs(b.fg[0].r - b.r) < 1e-6 && b.fg[0].lw >= 2 && b.fg[0].lw < b.lw,
       `${tag}: enemy ${k} is in front of the jet but its arc is not one solid line on its band`); });
   tot.arcs += B.length; for (const b of B) { if (b.over & 1) tot.over1++; if (b.over & 2) tot.over2++; }
-  if (!CROWDED.has(name.split(' ')[0]) && !name.startsWith('sweep')) check(B.every(b => !b.over), `${tag}: an arc reports no room in a case with room for all: ${B.filter(b => b.over).map(b => b.mid.toFixed(0) + '°!' + b.over).join(' ')}`);
+  // (Only at the three default sizes, which the cases were written for: on a smaller screen,
+  // 640x360 above all, most of them run out of room, and noRoom judges those reports as it
+  // does any other.)
+  if (!CROWDED.has(name.split(' ')[0]) && !name.startsWith('sweep') && DEFAULT_SIZES.has(size)) check(B.every(b => !b.over), `${tag}: an arc reports no room in a case with room for all: ${B.filter(b => b.over).map(b => b.mid.toFixed(0) + '°!' + b.over).join(' ')}`);
   const ticks = Math.max(r.ring, 3) + 16;
   const dist = (P, Q) => { let m = Infinity; for (const [px, py] of along(P)) m = Math.min(m, toArc(Q, px, py)); return m; };
   for (const b of B) {

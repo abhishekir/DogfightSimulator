@@ -532,7 +532,9 @@ still passes, and a playtest finds it useful rather than cluttered.
   (`drawIndicatorsOnTop`), on top of the boxes: under them it was hidden or
   faint. It crosses a few letters of a warning, which stay readable, except
   where several merge on one box: in the `labelbox` case at 800×600 four
-  cover the last two letters of INCOMING. The repository owner chose this
+  cover the last two letters of INCOMING, and in `countbox` (banked 60°, seven
+  contacts at 135°, both warnings and the banner) six cover INCOMING's "ING"
+  and part of MISSILE's range, the worst seen. The repository owner chose this
   over moving the arc beyond the box, which was prototyped: it helped at
   1280×720 but at 800×600 usually found no room on the screen past the box
   either. Two kill
@@ -712,6 +714,22 @@ sizes, no renders):
   `--self-test-leak` (about 60.5 B a call in every layout, both readings);
 - the no-room oracle judging earlier arcs by distance again (the review's
   fixture of three contacts at one range, 1).
+
+Plants for the sixth review's findings, in d64cb89's code (whole runs, three
+sizes, no renders):
+- 51ef8ae's game, with the counts drawn with the arcs (35: each count drawn
+  before something else the HUD paints);
+- the pull-in removed (4: the `pullin` case's count on a box where a place is
+  clear, and the forced `close0` case's count on an arc);
+- the label's last fallback removed (2, the `fallback` case's count off the
+  screen);
+- the review's plant, a 3% larger gun ring with the pull-in removed (2: the
+  forced case's premise no longer holds, and the fallback case changes). It
+  passed before the premise was checked.
+
+With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
+1,441 of them rectangles holding several kinds; it passes now, the cases'
+expectation of room for every arc being held at the three default sizes only.
 
 9bf396d, 3ff5bf8 and
 43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes

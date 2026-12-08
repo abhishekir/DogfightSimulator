@@ -485,11 +485,15 @@ still passes, and a playtest finds it useful rather than cluttered.
   then three steps outward 7 px apart, then inward in 2 px steps to just
   outside the gun ring's ticks. The bearing never moves. The ring is `R`, or
   the ticks' edge when the gun ring has grown past it (a target within about
-  30 m). Once the ticks' edge is itself past `R`, the radii outside the ticks
-  can all be off the screen (with a target 25 m ahead the gun ring is 415–497
+  30 m). Once an arc's first radius outside the ticks, which allows for the
+  arc's own half-width, is past `R`, the radii outside the ticks can all be
+  off the screen (with a target 25 m ahead the gun ring is 415–497
   px at the three sizes tested, more than half the screen's height), so it
   then also tries just inside the gun ring's line and three steps
-  inward from there, down to 40 px. A rectangle is tested against the arc's
+  inward from there, down to 40 px. (That guard once tested the ticks' edge
+  alone, without the arc's width; a review found a frame at 640×360 where
+  every outer radius clipped the top and the inner ones were never tried.) A
+  rectangle is tested against the arc's
   whole band, round caps included: centre-line samples at most 1.5 px apart,
   each at least the half-width plus 1 px plus half the spacing from the
   rectangle, which proves the band clear by 1 px between samples too. The
@@ -522,11 +526,14 @@ still passes, and a playtest finds it useful rather than cluttered.
 - **The count's label** is tried in four places, each 3 px clear of its arc:
   outside it, inside it, and past either end along the ring. It takes the first
   that touches no arc, keep-out rectangle, the gun sight (its ring and its four
-  ticks; once arcs may be inside the gun ring, only its ring's line) or the
-  screen's edge; failing that, the first on the screen and clear of the sight;
-  failing that, the first on the screen; failing all, outside. `_ind.lbl`
-  records what it touches, with the same bits plus 4 for the sight and 8 for
-  the edge. Its extent is measured with `measureText` the first time each count
+  ticks; once arcs may be inside the gun ring, only its ring's line), the
+  screen's edge or a count already placed (the counts are placed nearest arc
+  first); failing that, the first on the screen and clear of the sight and the
+  other counts; failing that, the first on the screen; failing all, outside.
+  `_ind.lbl` records what it touches, with the same bits plus 4 for the sight,
+  8 for the edge and 16 for another count. (Two counts once came out on top of
+  each other, which a review found with eight contacts on two bearings by
+  turns.) Its extent is measured with `measureText` the first time each count
   is drawn.
 - **No allocation:** no objects; everything is in preallocated arrays, the
   count labels' strings are made once, and the radius each test tries is
@@ -541,8 +548,11 @@ beside, behind, near and far, eight with five in nearly one direction, six,
 seven and eight on one bearing, two the review found merging, one low behind
 with INCOMING up, the wave banner with enemies above, two and five kill
 notifications, a target 12, 25, 32 and 45 m ahead, a pile low behind and one
-dead ahead with the gun ring past the screen's edge, and both warnings up),
-plus twelve kill notifications on a 1280×1400 screen for the fold, and
+dead ahead with the gun ring past the screen's edge, both warnings up, two
+counts the review found on top of each other, and a banked, pulled pose whose
+count takes its last fallback), plus twelve kill notifications on a 1280×1400
+screen for the fold and, at 640×360, an arc that needs the inner radii
+because of its own width, and
 renders each case to `.github/tools/out/` to look at. Then it sweeps one enemy
 behind the camera every 10° from 100° to 260° at 300, 900 and 2,000 m, with no
 target ahead or one at 20, 30, 100, 150, 400 or 1,000 m, under each
@@ -558,7 +568,12 @@ disc, the arrows' triangles, the text of the banner, the notifications and
 the radar's caption measured as drawn, and the count labels.
 
 - Colour and hollowness come from the strokes, not the game's arrays.
-- The game's keep-out rectangles must cover every box drawn on the screen.
+- The game's keep-out rectangles must cover every box drawn on the screen, and
+  each must hold something drawn and reach past it by no more than its own
+  padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, up to 10 px above
+  the radar for its N). Covering is not enough on its own: a review grew
+  INCOMING's rectangle to the whole screen, and the run passed, because the
+  no-room check takes the game's rectangles as given.
 - No band may touch another, a box, an arrow, the banner, a notification, the
   tape, the radar, the gun ring's ticks or the screen's edge unless the game
   reports no room. A report of no room is checked both ways: no radius the game
@@ -568,8 +583,9 @@ the radar's caption measured as drawn, and the count labels.
   on. Two layouts a review built, which an earlier version of this check
   passed, must be caught.
 - Every arc merged into another must be counted in the label beside that one,
-  and the label must touch nothing the game does not report, and only where
-  none of its four places is surely better.
+  and the label must touch nothing the game does not report, the counts placed
+  before it included, and only where none of its four places is surely
+  better.
 - 3,001 placements beside the boxes (the review's corner case, then seeded
   random ones) must clear them by 0.75 px; the corner case clears by 1.94 px,
   the closest random one by 1.71 px.
@@ -593,10 +609,23 @@ paragraph quoted runs at 800×600 alone without saying so.)
 - Labels: always outside and reported clear (21), always outside and
   reported as what it is on (27), the ticks ignored (2).
 
-One plant passes. A label takes any place on the screen once all four
-touch the sight or the edge, and removing that fallback changes nothing,
-because no case reaches it. A probe of 1,296 piled layouts at each size did
-not reach it either, so that fallback is untested. 9bf396d, 3ff5bf8 and
+The label's last fallback (any place on the screen once all four touch the
+sight or the edge) was untested until the fourth review: no case reached it,
+nor a probe of 1,296 piled layouts at each size in level flight. A search of
+banked, pulled poses found one (banked 45° left, pulled for half a second, a
+target 26 m ahead, seven contacts at 90°, both warnings and the banner), now
+the `fallback` case. The tool's poses are undone after each case, field of
+view included, and the field of view is set to its target before each draw:
+it eases towards it in `updateCamera`, and before that the case gave another
+result after other cases than alone.
+
+Four plants for that review's findings, in the code of the commit that
+fixed them, counted over whole runs like those above:
+- the last fallback removed (2), INCOMING's keep-out grown to cover the
+  screen (2,191), the test against earlier counts removed (4), the inner
+  radii's guard back to the ticks' edge alone (3).
+
+9bf396d, 3ff5bf8 and
 43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes
 from checks that read the keep-out rectangles through fields those versions
 do not have, so the counts do not compare with the figures above. 9bf396d's
@@ -620,6 +649,10 @@ not found:
   four still had it.
 - Keeping each arc's half width in an array, rather than returning it from a
   function, made no difference with Turbofan inlining switched off.
+
+In the fourth review's round, with the test against earlier counts added
+to `indLabelOn`, it came in 3 of 13 runs; run in pairs with the code before
+that change, 1 of 6 each. So it is not that change.
 
 So whether this function allocates depends on how V8 compiles it on the
 day. A review saw the same with an unrelated 3 px change (37 B a call). Read

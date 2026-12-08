@@ -3893,21 +3893,24 @@ function indRectOnArcs(x,y,c){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+
     for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t),
       dx=Math.max(x0-x,0,x-x1),dy=Math.max(y0-y,0,y-y1);if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
-// What count c's label centred at (x,y) would be on, as bits: 1 an arc, 2 a keep-out
-// rectangle (within 1 px), 4 the gun sight (within 3 px of its ring or inside it, or within
-// 2.5 px of one of its four ticks, which run from 4 to 16 px outside it at the compass
-// points; once the ticks' edge is past R, when arcs may be inside the ring, only within 3 px
-// of the ring or a tick), 8 the edge of the w by h screen.
-function indLabelOn(x,y,c,nk,w,h){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];let m=0;
+// What the label of arc i (the q-th in the order), showing count c and centred at (x,y), would
+// be on, as bits: 1 an arc, 2 a keep-out rectangle (within 1 px), 4 the gun sight (within 3 px
+// of its ring or inside it, or within 2.5 px of one of its four ticks, which run from 4 to 16
+// px outside it at the compass points; for an arc drawn inside the gun ring, only within 3 px
+// of the ring or a tick), 8 the edge of the w by h screen, 16 the label of an arc earlier in
+// the order (within 1 px).
+function indLabelOn(i,q,x,y,c,nk,w,h){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];let m=0;
   if(indRectOnArcs(x,y,c))m|=1;
   for(let b=0;b<nk;b++){const o=b*4;if(x1>_indKeep[o]-1&&x0<_indKeep[o+2]+1&&y1>_indKeep[o+1]-1&&y0<_indKeep[o+3]+1){m|=2;break}}
   const gx=I.gx,gy=I.gy,r=I.rMin-17,dx=Math.max(x0-gx,0,gx-x1),dy=Math.max(y0-gy,0,gy-y1);
   // The farthest point of the label from the cross, for the ring's line when inside it.
   const fx=Math.max(Math.abs(x0-gx),Math.abs(x1-gx)),fy=Math.max(Math.abs(y0-gy),Math.abs(y1-gy));
-  if(dx*dx+dy*dy<(r+3)*(r+3)&&(I.rMin<=I.R||fx*fx+fy*fy>(r-3)*(r-3)))m|=4;
+  if(dx*dx+dy*dy<(r+3)*(r+3)&&(I.rr[i]>=r||fx*fx+fy*fy>(r-3)*(r-3)))m|=4;
   else{const a=r+4-2.5,b=r+16+2.5;
     if((y1>gy-2.5&&y0<gy+2.5&&((x1>gx+a&&x0<gx+b)||(x0<gx-a&&x1>gx-b)))||(x1>gx-2.5&&x0<gx+2.5&&((y1>gy+a&&y0<gy+b)||(y0<gy-a&&y1>gy-b))))m|=4}
   if(x0<0||y0<0||x1>w||y1>h)m|=8;
+  for(let s=0;s<q;s++){const j=I.order[s];if(I.cnt[j]<2)continue;const Lj=I.cnt[j]*3,xj=I.lx[j],yj=I.ly[j];
+    if(x1>xj-_indLbl[Lj]-1&&x0<xj+_indLbl[Lj]+1&&y1>yj-_indLbl[Lj+1]-1&&y0<yj+_indLbl[Lj+2]+1){m|=16;break}}
   return m}
 // The first of the first q arcs in the order, already placed, that arc i at radius r (_indR[0]) would
 // overlap (closer across the ring than their half-widths and along it than 2 px between
@@ -3923,9 +3926,10 @@ function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
 // rectangles and of the arcs already placed. It tries the ring and IND_TIERS-1 steps outward,
 // then inward in 2 px steps down to just outside the gun ring's ticks, so the bearing always
 // stays true. The ring here is R, or the ticks' edge if the gun ring has grown past R (a
-// target within about 30 m). Once the ticks' edge itself is past R, and only then, the radii
-// outside the ticks can all be off the screen, so it also tries just inside the gun ring's
-// line and IND_TIERS-1 steps inward from there (down to IND_IN_MIN).
+// target within about 30 m). Once the arc's band, just outside the ticks, would start past R,
+// and only then, the radii outside the ticks can all be off the screen (on a small screen this
+// happens before the ticks' edge itself reaches R), so it also tries just inside the gun
+// ring's line and IND_TIERS-1 steps inward from there (down to IND_IN_MIN).
 // If no radius is clear, it takes the first on the screen and clear of the rectangles, over
 // another arc; failing that, the first on the screen and clear of other arcs, on a rectangle;
 // failing that, the first on the screen; failing all three, the ring. `over` records what it
@@ -3937,7 +3941,7 @@ function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
 // measured 25-37 B a call, believed to be the numbers boxed for a call that is not inlined.
 function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gr=rMin-17;
   for(let q=0;q<n;q++){const i=I.order[q],W=indHalfWidth(i),lo=rMin+W,base=Math.max(R,lo),
-      nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=rMin>R?IND_TIERS:0,top=Math.min(R,gr-4-W);
+      nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=lo>R?IND_TIERS:0,top=Math.min(R,gr-4-W);
     // The fallbacks' tests are kept from the search, not run again: run again after it, they
     // measured 100-120 B a call with eight arcs on one bearing.
     let fK=-1,jK=-1,fC=-1,fS=-1,jS=-1,j0=-1,b0=0,done=false;
@@ -3991,8 +3995,8 @@ function drawEnemyIndicators(gs,nearest,nk){
   // The count beside an arc that stands for more than one contact. Four places are tried in
   // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring.
   // The first on nothing (indLabelOn) is taken; failing that, the first on the screen and
-  // clear of the sight; failing that, the first on the screen; failing that, outside. I.lbl
-  // records what it is on.
+  // clear of the sight and of the labels placed before it; failing that, the first on the
+  // screen; failing that, outside. I.lbl records what it is on.
   hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.globalAlpha=1;
   for(let q=0;q<n;q++){const i=I.order[q];I.lbl[i]=0;if(I.cnt[i]<2)continue;
     const c=I.cnt[i],L=c*3,t=IND_COUNT_TXT[c];
@@ -4006,11 +4010,11 @@ function drawEnemyIndicators(gs,nearest,nk){
       if(k<2){const lr=k===0?rr+W+3+er:rr-W-3-er;lx=gx+lr*sn;ly=gy-lr*cs}
       else{const u=a+(k===2?1:-1)*(I.len[i]/(2*rr)+(W+3+et)/rr);lx=gx+rr*Math.sin(u);ly=gy-rr*Math.cos(u)}
       // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
-      lx=Math.round(lx);ly=Math.round(ly);const on=indLabelOn(lx,ly,c,nk,w,h);
+      lx=Math.round(lx);ly=Math.round(ly);const on=indLabelOn(i,q,lx,ly,c,nk,w,h);
       if(!on){x=lx;y=ly;m=0;break}
       if(fm<0){fx=lx;fy=ly;fm=on}
       if(sm<0&&!(on&8)){sx=lx;sy=ly;sm=on}
-      if(m<0&&!(on&12)){x=lx;y=ly;m=on}}
+      if(m<0&&!(on&28)){x=lx;y=ly;m=on}}
     if(m<0){if(sm>=0){x=sx;y=sy;m=sm}else{x=fx;y=fy;m=fm}}
     I.lbl[i]=m;I.lx[i]=x;I.ly[i]=y;
     hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}

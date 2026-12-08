@@ -128,15 +128,17 @@ before/after comparison is done.
   notification, the heading tape, the radar, the gun ring's ticks or the
   screen's edge unless the game reports no room. Each such report is checked
   against the radii it could have used, the game's keep-out rectangles must
-  cover what they stand for, and arcs merged into another are counted in a
-  label that is itself checked clear of arcs, boxes, the sight and the edge
-  (a sweep of bearings behind the camera, ranges, target distances and
+  cover what they stand for and reach no further past it than their padding,
+  and arcs merged into another are counted in a label that is itself checked
+  clear of arcs, boxes, the sight, the edge and the other labels (a sweep of bearings behind the camera, ranges, target distances and
   warnings counts how often there is no room); no allocation in the function
   (a heap profile; `--self-test-leak` plants one to prove it is caught); and
   that the missile warning's arrow and INCOMING's chevron point at the threat
   on screen with the jet banked or inverted. Renders every case at 800×600,
-  1366×625 and 1280×720 to `.github/tools/out/`; look at them after touching
-  the HUD.
+  1366×625 and 1280×720 (and two at 1280×1400 and 640×360) to
+  `.github/tools/out/`; look at them after touching the HUD. Its heap check
+  sometimes reads 12.5 B a call in the count layout, on the code before the
+  latest changes too (TODO.md): run it again before reading that as a leak.
 
 Everything below is still on you.
 

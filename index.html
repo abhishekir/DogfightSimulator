@@ -3847,7 +3847,7 @@ const IND_COUNT_TXT=Array.from({length:IND_MAX+1},(_,k)=>'\u00d7'+k),_indLbl=new
 // text boxes and arrows, the wave banner and the kill notifications (24 is room for both
 // warnings, the banner, the heading tape, the radar and nine notifications; drawHUD folds
 // any more into the last one).
-const IND_KEEP_MAX=24,_indKeep=new Float64Array(IND_KEEP_MAX*4);
+const IND_KEEP_MAX=32,_indKeep=new Float64Array(IND_KEEP_MAX*4);
 // Adds the box round a warning's arrow (drawn as translate(cx,cy); rotate(a); tip at
 // (0,-tip), base corners at (+-half,-base), stroked p px wide) as keep-out rectangle nk, and
 // returns the new count.
@@ -4045,6 +4045,30 @@ function drawEnemyIndicators(gs,nearest,nk){
   hud.restore();
 }
 
+// The corner panels' scale. They are laid out at 720p and scaled up from their outer bottom
+// corner: 1.375x up to a 900 px window, growing with its height to 2.2x at 1440. At their old
+// size the text was 9-12 px, too small to read at a glance on a desktop screen; 1.25x was
+// playtested and found still a little small. A narrow or short window gets less: never so
+// wide that a panel reaches the radar in the middle (85 px either side of centre, with a
+// 16 px gap), nor so tall that the left one reaches the compass strip. Below about 540 px
+// wide nothing fits, and the scale stops at 0.75.
+function hudPanelScale(w,h){return Math.max(.75,Math.min(1.375*THREE.MathUtils.clamp(h/900,1,1.6),(w/2-119)/200,(h-72)/238))}
+// The texts drawn after the indicators, for their keep-out rectangles: HULL CRITICAL, PULL UP,
+// the volume toast and the radar's outer range label. _hudTx holds each one's ink (left,
+// right, ascent, descent from where it is drawn), measured when its text changes, so not each
+// frame.
+const HUD_LATE_TXT=['WARNING: HULL CRITICAL','PULL UP','','3000m'],HUD_LATE_FONT=['bold 16px Courier New','bold 14px Courier New','12px Courier New','8px Courier New'],
+  HUD_LATE_ALIGN=['left','left','center','left'],_hudTx=new Float64Array(16),_hudTxOf=['','','',''];
+function hudToastText(){const n=Math.round(snd.volume*10),k=snd.muted?-1:n;
+  if(_hudToastK!==k){_hudToastK=k;HUD_LATE_TXT[2]=snd.muted?'AUDIO MUTED':`VOLUME [${'|'.repeat(n)}${'.'.repeat(10-n)}] ${n*10}%`}
+  return HUD_LATE_TXT[2]}
+let _hudToastK=-2;
+function hudTextExt(o){const k=o/4,t=k===2?hudToastText():HUD_LATE_TXT[k];if(_hudTxOf[k]===t)return;_hudTxOf[k]=t;
+  hud.save();hud.font=HUD_LATE_FONT[k];hud.textAlign=HUD_LATE_ALIGN[k];const m=hud.measureText(t);
+  _hudTx[o]=m.actualBoundingBoxLeft;_hudTx[o+1]=m.actualBoundingBoxRight;_hudTx[o+2]=m.actualBoundingBoxAscent;_hudTx[o+3]=m.actualBoundingBoxDescent;hud.restore()}
+function indKeepText(nk,o,x,y){if(nk>=IND_KEEP_MAX)return nk;const b=nk*4;
+  _indKeep[b]=x-_hudTx[o]-2;_indKeep[b+1]=y-_hudTx[o+2]-2;_indKeep[b+2]=x+_hudTx[o+1]+2;_indKeep[b+3]=y+_hudTx[o+3]+2;return nk+1}
+
 // The wave banner's extent, measured in the fonts it is drawn in (not assumed from Courier's
 // metrics, in case another font stands in), once each time its text changes: half-widths
 // about the centre, the title's ascent and descent, and each second line's descent.
@@ -4131,7 +4155,21 @@ function drawHUD(){
   // The heading tape (its box and the caret under it) and the radar (its disc, the N and S
   // above and below it, and the caption line), both drawn after the indicators.
   K[nk*4]=cx-151;K[nk*4+1]=7;K[nk*4+2]=cx+151;K[nk*4+3]=39;nk++;
-  K[nk*4]=cx-90;K[nk*4+1]=h-202;K[nk*4+2]=cx+90;K[nk*4+3]=h-5;nk++;
+  // Its outer range label, "3000m", starts 67 px right of centre and can reach past 90.
+  hudTextExt(12);K[nk*4]=cx-90;K[nk*4+1]=h-202;K[nk*4+2]=Math.max(cx+90,cx+67+_hudTx[13]+1);K[nk*4+3]=h-5;nk++;
+  // The two corner panels (scaled by hk about their outer bottom corners; see there) and the
+  // title and timer boxes in the top corners, each with its 1 px outline: all drawn after the
+  // indicators, and opaque enough in places (the bars, the text) to hide an arc (a review).
+  const hk=hudPanelScale(w,h),ho=hk/2;
+  K[nk*4]=17-ho;K[nk*4+1]=h-28-238*hk-ho;K[nk*4+2]=17+190*hk+ho;K[nk*4+3]=h-28+ho;nk++;
+  K[nk*4]=w-18-200*hk-ho;K[nk*4+1]=h-23-125*hk-ho;K[nk*4+2]=w-18+ho;K[nk*4+3]=h-23+ho;nk++;
+  K[nk*4]=-.5;K[nk*4+1]=-.5;K[nk*4+2]=130.5;K[nk*4+3]=36.5;nk++;
+  K[nk*4]=w-90.5;K[nk*4+1]=-.5;K[nk*4+2]=w+.5;K[nk*4+3]=36.5;nk++;
+  // The texts drawn after them while they are up: HULL CRITICAL and PULL UP, which blink, and
+  // the volume toast. Each by its ink, measured once (hudTextExt), and 2 px.
+  if(player.hp<30){hudTextExt(0);nk=indKeepText(nk,0,cx-100,60)}
+  if(playerJet.position.y<60){hudTextExt(4);nk=indKeepText(nk,4,cx-30,80)}
+  if(performance.now()<audioToastUntil){hudTextExt(8);nk=indKeepText(nk,8,cx,58)}
   // Each kill notification on screen, a rectangle a line. When the slots run out, the rest
   // are folded into the last rectangle, which grows to cover them: none is left out.
   for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,cy),
@@ -4149,14 +4187,7 @@ function drawHUD(){
     else{hud.fillStyle='#0fc6';hud.fillText(`${nd}`,cx+xO-8,25)}}
   hud.strokeStyle='#0ff';hud.lineWidth=1;hud.beginPath();hud.moveTo(cx,32);hud.lineTo(cx-4,38);hud.lineTo(cx+4,38);hud.closePath();hud.stroke();
 
-  // The two corner panels are laid out at 720p and scaled up from their outer bottom corner:
-  // 1.375x up to a 900 px window, growing with its height to 2.2x at 1440. At their old size
-  // the text was 9-12 px, too small to read at a glance on a desktop screen; 1.25x was
-  // playtested and found still a little small. A narrow or short window gets less: never so
-  // wide that a panel reaches the radar in the middle (85 px either side of centre, with a
-  // 16 px gap), nor so tall that the left one reaches the compass strip. Below about 540 px
-  // wide nothing fits, and the scale stops at 0.75.
-  const hk=Math.max(.75,Math.min(1.375*THREE.MathUtils.clamp(h/900,1,1.6),(w/2-119)/200,(h-72)/238));
+  // The two corner panels, scaled by hk (hudPanelScale) from their outer bottom corners.
   const lpX=25,lpY=h-258;hud.save();hud.translate(lpX-8,h-28);hud.scale(hk,hk);hud.translate(-(lpX-8),-(h-28));
   hud.fillStyle='rgba(0,15,30,.5)';hud.fillRect(lpX-8,lpY-8,190,238);hud.strokeStyle='rgba(0,255,200,.12)';hud.strokeRect(lpX-8,lpY-8,190,238);
   hud.font='10px Courier New';hud.fillStyle='#0aa';hud.fillText('FLIGHT DATA',lpX+45,lpY+5);
@@ -4245,8 +4276,8 @@ function drawHUD(){
   hud.fillStyle='#f44';hud.fillText('\u25B2 JET',rX-rR,rY+rR+12);
   hud.fillStyle='#ff0';hud.fillText('\u25C6 MSL',rX+rR-28,rY+rR+12)
 
-  if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font='bold 16px Courier New';hud.fillText('WARNING: HULL CRITICAL',cx-100,60)}
-  if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font='bold 14px Courier New';hud.fillText('PULL UP',cx-30,80)}
+  if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.fillText(HUD_LATE_TXT[0],cx-100,60)}
+  if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.fillText(HUD_LATE_TXT[1],cx-30,80)}
   // The two warnings' text boxes, at yInc and yMsl (worked out above, before the indicators).
   if(incomingThreat){
     hud.fillStyle='rgba(0,0,0,.5)';hud.fillRect(cx-65,yInc,130,28);
@@ -4296,9 +4327,8 @@ function drawHUD(){
   const elapsed=Math.floor(gameTime),mins=Math.floor(elapsed/60),secs=elapsed%60;
   hud.fillStyle='rgba(0,15,30,.3)';hud.fillRect(w-90,0,90,36);hud.strokeStyle='rgba(0,255,200,.08)';hud.strokeRect(w-90,0,90,36);
   hud.fillStyle='#8ac';hud.font='12px Courier New';hud.fillText(`T+${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`,w-78,23);
-  if(performance.now()<audioToastUntil){const n=Math.round(snd.volume*10);
-    const txt=snd.muted?'AUDIO MUTED':`VOLUME [${'|'.repeat(n)}${'.'.repeat(10-n)}] ${n*10}%`;
-    hud.font='12px Courier New';hud.fillStyle=snd.muted?'#fa0':'#0ff';hud.textAlign='center';hud.fillText(txt,cx,58);hud.textAlign='left'}
+  if(performance.now()<audioToastUntil){
+    hud.font=HUD_LATE_FONT[2];hud.fillStyle=snd.muted?'#fa0':'#0ff';hud.textAlign='center';hud.fillText(hudToastText(),cx,58);hud.textAlign='left'}
   drawIndicatorsOnTop();
 }
 

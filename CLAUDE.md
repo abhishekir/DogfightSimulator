@@ -125,15 +125,19 @@ before/after comparison is done.
   the sight, at its bearing on screen and without mirroring behind the camera,
   coloured and sized by range, and, from what the HUD drew, none touching
   another, a warning's text box or arrow, the wave banner, a kill
-  notification, the heading tape, the radar, the gun ring's ticks or the
-  screen's edge unless the game reports no room (an arc reported on a box is
-  drawn after the boxes, on top of them). Each such report is checked
+  notification, the heading tape, the radar, the corner panels, the gun
+  ring's ticks or the screen's edge unless the game reports no room (an arc
+  reported on a box is drawn after everything else, on top). Everything the
+  HUD paints after the arcs must lie inside one of the game's keep-out
+  rectangles, so a new HUD element drawn after them fails until it is one.
+  Each report of no room is checked
   against the radii it could have used, the game's keep-out rectangles must
   cover what they stand for and reach no further past it than their padding,
   and arcs merged into another are counted in a label that is itself checked
   clear of arcs, boxes, the sight, the edge and the other labels (a sweep of bearings behind the camera, ranges, target distances and
   warnings counts how often there is no room); no allocation in the function
-  (a heap profile; `--self-test-leak` plants one to prove it is caught); and
+  (a heap profile; `--self-test-leak` plants one to prove it is caught, and
+  `--self-test-leak-top` one in the drawing of the arcs on top); and
   that the missile warning's arrow and INCOMING's chevron point at the threat
   on screen with the jet banked or inverted. Renders every case at 800×600,
   1366×625 and 1280×720 (and two at 1280×1400 and 640×360) to

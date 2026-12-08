@@ -9,12 +9,14 @@
  * frame (ahead, right, up, in metres), the camera is snapped onto the jet, and drawHUD and
  * the composer are called directly, so every frame shows exactly the geometry asked for.
  * The game's own arrays (`_ind`: angle, range, radius, hollow, colour and placement state per
- * arc, and the ring's radius and centre) are read back after each draw. What the layout
- * checks test is what was drawn, recorded from the HUD's context during the draw: every
- * stroke with round caps as it reaches the canvas (the arcs in the path when stroke() is
- * called, with the width, colour and alpha in force), the warnings' text boxes (fillRect at
- * their sizes), the wave banner's text (fillText, measured with measureText as drawn) and
- * the count labels, so they do not depend on the game's own sums for any of these.
+ * arc, the ring's radius and centre, and its keep-out rectangles, `_indKeep`) are read back
+ * after each draw. What the layout checks test is what was drawn, recorded from the HUD's
+ * context during the draw: every stroke with round caps as it reaches the canvas (the arcs in
+ * the path when stroke() is called, with the width, colour and alpha in force), the warnings'
+ * text boxes and the heading tape (fillRect at their sizes), the radar's disc (its fill), the
+ * warnings' arrows, the text of the banner, the kill notifications and the radar's caption
+ * (fillText, measured with measureText as drawn) and the count labels, so they do not depend
+ * on the game's own sums for any of these.
  *
  * Checks, at every window size:
  *  - every live enemy has an arc, except one in the sight (on screen inside the ring, or
@@ -31,26 +33,32 @@
  *    exactly for enemies behind the jet, both from the strokes drawn; arcs longer for nearer
  *    enemies;
  *  - the ring clears the gun ring and its ticks, at every range the sight can show, and every
- *    arc's band stays outside the ticks;
- *  - no arc's band, round caps included, touches a warning's text box or the wave banner's
- *    text, and no two arcs' bands touch, unless the game reports it found no room (`over`
- *    bits: 1 on another arc, 2 on a box), and how many did is printed. A report of no room
- *    is checked too, against the radii the game may use (the ring or the ticks' edge, three
- *    7 px steps out, 2 px steps in to the ticks): none of them may be clear by a margin the
- *    game's own test must accept; and where it was put, it must be near what it says it is
- *    on. The boxes are the warnings' text boxes and arrows, the banner's lines and the kill
- *    notifications' lines. Arcs merged onto another must be counted in the label
- *    beside it. Cases with both warnings up,
- *    INCOMING alone with an enemy low behind, the banner with an enemy above, eight enemies
- *    five of them within a few degrees, six on one bearing, eight on one bearing with
- *    everything up (merged, with a count), a target so close that the gun ring passes the
- *    indicators' ring, two kill notifications with enemies beside them; then a sweep: one enemy
- *    behind the camera at every 10 degrees from 100 to 260 at 300, 900 and 2,000 m, with no
- *    target ahead or one at 30, 100, 150, 400 or 1,000 m (which sets the gun ring's size), under each
- *    combination of the warnings, at every window size;
+ *    arc's band stays outside the ticks, or, once the ticks' edge is past the ring (a target
+ *    within about 30 m), inside the gun ring's line;
+ *  - the game's keep-out rectangles cover everything they stand for that was drawn on screen;
+ *  - no arc's band, round caps included, touches a box (a warning's text box or arrow, a line
+ *    of the banner or of a kill notification, the heading tape, the radar) or the screen's
+ *    edge, and no two arcs' bands touch, unless the game reports it found no room (`over`
+ *    bits: 1 on another arc, 2 on a box, 4 past the edge), and how many did is printed. A
+ *    report of no room is checked against the radii the game may use and its own
+ *    rectangles: no radius may surely do better than what the game reports, and where the arc
+ *    was put it must be on what it says (see noRoom). Two layouts a review built, which an
+ *    earlier version of that check passed, are run through it and must be caught;
+ *  - arcs merged onto another are counted in the label beside it, and the label touches no
+ *    arc, box, the gun sight (its ring and ticks) or the screen's edge unless the game says
+ *    so, which it may only when none of the four places it documents is surely better;
+ *  - cases with both warnings up, INCOMING alone with an enemy low behind, the banner with an
+ *    enemy above, eight enemies five of them within a few degrees, six, seven and eight on one
+ *    bearing, targets 12, 25, 32 and 45 m ahead (the gun ring past the indicators' ring and
+ *    then the screen's edge), two, five and (on a 1280x1400 screen) twelve kill
+ *    notifications; then a sweep: one enemy behind the camera at every 10 degrees from 100 to
+ *    260 at 300, 900 and 2,000 m, with no target ahead or one at 20, 30, 100, 150, 400 or
+ *    1,000 m (which sets the gun ring's size), under each combination of the warnings, at
+ *    every window size;
  *  - no allocation: a sampling heap profile over 20,000 calls of drawEnemyIndicators, once
- *    it is optimised, finds nothing allocated in it (and, as a check of the instrument, does
- *    find gunSight's; --self-test-leak plants one, and must fail).
+ *    it is optimised, finds under 1 B a call in it, where one object made each call would be
+ *    16 B or more (and, as a check of the instrument, does find gunSight's; --self-test-leak
+ *    plants one, and must fail).
  *
  * Renders go to .github/tools/out/indicators-<case>-<w>x<h>.png. Exits 1 on a failed
  * check or a page error.
@@ -141,17 +149,32 @@ const CASES = {
   stack: { warn: 'im', banner: ['WAVE 3', 'active'], list: [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ cam: [165, 300 + 20 * k] })) },
   // A target 32 m ahead: the gun ring passes the indicators' ring and every step out from it
   // (review), so the one arc must go outside the ticks. And one at 45 m, where it is closer.
-  close: { list: [{ at: [32, 0, 3] }, { cam: [180, 300] }] },
-  near: { list: [{ at: [45, 0, 3] }, { cam: [180, 300] }] },
+  // (At 135 degrees: straight down, it would point at the radar, which is kept clear of.)
+  close: { list: [{ at: [32, 0, 3] }, { cam: [135, 300] }] },
+  near: { list: [{ at: [45, 0, 3] }, { cam: [135, 300] }] },
   // Two kill notifications up, with enemies above to either side, where they sit (review).
   kills: { kills: 2, list: [-70, -60, -50, -40, 40, 50, 60, 70].map((b, k) => ({ cam: [b < 0 ? b + 360 : b, 300 + 200 * k] })) },
+  // Five kill notifications, both warnings and the banner, and a target 34 m ahead, so the
+  // ring reaches the top of the screen: the fifth notification once lost its keep-out (review).
+  kills5: { warn: 'im', banner: ['WAVE 9', 'active'], kills: 5, list: [{ at: [34, 0, 3] }, { cam: [0, 900] }] },
+  // Counts the review found unreadable: seven on one bearing behind a target 32 m ahead, whose
+  // count was put off the bottom of the screen; and seven at 175 degrees with both warnings and
+  // the banner up, whose count was put on the gun ring's ticks.
+  stacklow: { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [180, 300 + 20 * k] }))] },
+  stack175: { warn: 'im', banner: ['WAVE 3', 'active'], list: [0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [175, 300 + 20 * k] })) },
+  // Targets close enough that the gun ring passes the screen's edge (review): every arc once
+  // went off screen. Four enemies at the compass points behind the camera.
+  t25: { list: [{ at: [25, 0, 3] }, { cam: [180, 300] }, { cam: [90, 500] }, { cam: [0, 700] }, { cam: [270, 900] }] },
+  t12: { list: [{ at: [12, 0, 3] }, { cam: [180, 300] }, { cam: [90, 500] }, { cam: [0, 700] }, { cam: [270, 900] }] },
+  // Four on one bearing behind a target 32 m ahead, below (onto the radar) and above (onto
+  // the heading tape): the second arc out once stepped off the screen (review).
+  close180: { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [180, 300 + 20 * k] }))] },
+  close0: { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [0, 300 + 20 * k] }))] },
+  // A count whose arc is on INCOMING's box, with a target at 100 m (review).
+  labelbox: { warn: 'i', list: [{ at: [100, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [150, 300 + 20 * k] }))] },
 };
 // The cases where no room is expected: every other case must place every arc clear.
-const CROWDED = new Set(['pile', 'stack', 'kills']);
-// How far the game's keep-out rectangles may reach past the ink this tool measures: they are
-// padded 2-3 px and span a line's advance width, not its ink, and the arrows' are the boxes
-// round their triangles. Used by the checks of a report of no room, both ways.
-const KEEP_SLACK = 6;
+const CROWDED = new Set(['pile', 'stack', 'kills', 'kills5', 'kills12', 'stacklow', 'stack175', 't25', 't12', 'close180', 'close0', 'labelbox']);
 
 const fails = [];
 const check = (ok, what) => { if (!ok) fails.push(what); return ok; };
@@ -172,11 +195,14 @@ await p.evaluate(() => { window.__x.snap = (list, warn, banner, render, kills) =
   X.threat((warn || '').includes('i'), (warn || '').includes('m') ? 1400 : 0);
   X.banner(...(banner || [])); X.kills(kills || 0);
   window.__rec = { strokes: [], boxes: [], labels: [] }; X.draw(render); const rec = window.__rec; window.__rec = null;
+  // The game's own keep-out rectangles from that frame.
+  const keeps = []; for (let b = 0; b < (I.nk || 0); b++) keeps.push({ x0: X.keep[4 * b], y0: X.keep[4 * b + 1], x1: X.keep[4 * b + 2], y1: X.keep[4 * b + 3] });
   X.threat(false, 0); X.banner(''); X.kills(0);
   const w = innerWidth, h = innerHeight, gs = X.sight(), nearest = X.nearest();
   const arcs = [];
   for (let i = 0; i < I.n; i++) arcs.push({ a: I.a[i] * 180 / Math.PI, d: I.d[i], len: I.len[i], th: I.th[i], rr: I.rr[i], over: I.over ? I.over[i] : 0,
-    host: I.host ? I.host[i] : -1, cnt: I.cnt ? I.cnt[i] : 1, behind: I.behind[i], col: I.col[i] });
+    host: I.host ? I.host[i] : -1, cnt: I.cnt ? I.cnt[i] : 1, behind: I.behind[i], col: I.col[i],
+    lbl: I.lbl ? I.lbl[i] : 0, lx: I.lx ? I.lx[i] : NaN, ly: I.ly ? I.ly[i] : NaN });
   // Each enemy's screen point by three.js's own projection, and whether it is behind the jet.
   const fwd = new T.Vector3(0, 0, -1).applyQuaternion(j.quaternion);
   // Behind the camera, the direction in its frame, by worldToLocal (which inverts matrixWorld
@@ -185,7 +211,7 @@ await p.evaluate(() => { window.__x.snap = (list, warn, banner, render, kills) =
     const loc = cam.worldToLocal(e.mesh.position.clone());
     return { d: rel.length(), front: loc.z < -1, sx: (v.x * .5 + .5) * w, sy: (-v.y * .5 + .5) * h, camDir: Math.atan2(loc.x, loc.y) * 180 / Math.PI,
       behindJet: rel.dot(fwd) < 0, nearest: e === nearest }; });
-  return { arcs, en, strokes: rec.strokes, boxes: rec.boxes, labels: rec.labels, R: I.R, gx: I.gx, gy: I.gy, ring: gs.ring, w, h, IND_GUN_RANGE: X.IND_GUN_RANGE, LOCK_RANGE: X.LOCK_RANGE };
+  return { arcs, en, strokes: rec.strokes, boxes: rec.boxes, labels: rec.labels, keeps, R: I.R, gx: I.gx, gy: I.gy, ring: gs.ring, w, h, IND_GUN_RANGE: X.IND_GUN_RANGE, LOCK_RANGE: X.LOCK_RANGE };
 }; });
 const snap = (c, render = false) => p.evaluate(([l, w, b, r, k]) => window.__x.snap(l, w, b, r, k), [c.list, c.warn, c.banner, render, c.kills]);
 async function place(list) { await snap({ list }); }
@@ -221,7 +247,7 @@ async function profile(page, fn) {
 // number in it is boxed, which says nothing about the game in play.
 const many = name => p.evaluate(n => { const X = window.__x; for (let i = 0; i < 20000; i++) { X[n](); X.sight(); } }, name);
 // Everything drawEnemyIndicators calls of its own, as well as itself.
-const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indPtOnKeep'];
+const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indRectOnArcs', 'indLabelOn'];
 const sum = (by, f) => [f, ...HELPERS].reduce((t, k) => t + (by[k] || 0), 0);
 // Two layouts: the eight-enemy case, and eight on one bearing below the two boxes, which
 // takes the fallbacks and draws a count.
@@ -272,16 +298,26 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
+  // The heading tape, 300x24 with a 1 px outline and a caret below it to 6 px under its box.
   c.fillRect = (x, y, w, h) => { const R = window.__rec;
     if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
+    if (R && w === 300 && h === 24) R.boxes.push({ x0: x - .5, y0: y - .5, x1: x + w + .5, y1: y + h + 6.5, what: 'heading tape' });
     fr(x, y, w, h); };
+  // The radar's disc: the HUD's only filled circle of radius 87.
+  const fl = c.fill.bind(c);
+  c.fill = (...a) => { const R = window.__rec;
+    if (R) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
+    fl(...a); };
   // Text to keep clear of, as measured in the font it is drawn in and where it is drawn.
   c.fillText = (t, x, y, mw) => { const R = window.__rec;
     // The count beside an arc that stands for more than one contact.
-    if (R && /^\u00d7\d+$/.test(t)) R.labels.push({ n: +t.slice(1), x, y });
+    // Its extent is its ink, measured as drawn, and the 3 px outline stroked round it.
+    if (R && /^\u00d7\d+$/.test(t)) { const m = c.measureText(t);
+      R.labels.push({ n: +t.slice(1), x, y, x0: x - m.actualBoundingBoxLeft - 1.5, y0: y - m.actualBoundingBoxAscent - 1.5,
+        x1: x + m.actualBoundingBoxRight + 1.5, y1: y + m.actualBoundingBoxDescent + 1.5 }); }
     // The banner's lines, by their font (its title is the HUD's only 36 px text) or their
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
-    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$/.test(t))) { const m = c.measureText(t);
+    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^(RADAR|\u25B2 JET|\u25C6 MSL)$/.test(t))) { const m = c.measureText(t);
       R.boxes.push({ x0: x - m.actualBoundingBoxLeft, y0: y - m.actualBoundingBoxAscent, x1: x + m.actualBoundingBoxRight, y1: y + m.actualBoundingBoxDescent, what: `"${t}"` }); }
     ft(t, x, y, mw); }; });
 
@@ -298,6 +334,73 @@ function toArc(B, x, y) {
 function* along(B) { const n = Math.max(2, Math.ceil((B.a1 - B.a0) * B.r * 2));
   for (let k = 0; k <= n; k++) { const t = B.a0 + (B.a1 - B.a0) * k / n; yield [B.x + B.r * Math.cos(t), B.y + B.r * Math.sin(t)]; } }
 const toRect = (b, x, y) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.y0 - y, 0, y - b.y1));
+// How far a band's edge is from the nearest of some rectangles (negative: inside one). Its
+// centre line is sampled every half pixel, so this reads at most 0.25 px over the truth.
+const rectGap = (P, rects) => { let m = Infinity; for (const x of rects) for (const [px, py] of along(P)) m = Math.min(m, toRect(x, px, py)); return m - P.lw / 2; };
+
+// The game's clash rule, as a contract on what was drawn: two bands clash only if they are
+// closer across the ring than their half-widths plus 1 px, and closer along it, at the
+// smaller radius, than their half-widths plus 2 px between their ends. `slack` widens it, so
+// that rounding cannot tip a comparison either way.
+function clashes(P, Q, slack) {
+  const S = P.lw / 2 + Q.lw / 2;
+  if (Math.abs(P.r - Q.r) >= S + 1 + slack) return false;
+  let da = Math.abs((P.a0 + P.a1) / 2 - (Q.a0 + Q.a1) / 2) % (2 * Math.PI); if (da > Math.PI) da = 2 * Math.PI - da;
+  return (da - (P.a1 - P.a0) / 2 - (Q.a1 - Q.a0) / 2) * Math.min(P.r, Q.r) < S + 2 + slack;
+}
+
+// How far a band is inside the w by h screen (negative: past its edge), by the same sampling.
+const edgeGap = (P, w, h) => { let m = Infinity; for (const [px, py] of along(P)) m = Math.min(m, px, py, w - px, h - py); return m - P.lw / 2; };
+
+// A report of no room, checked against the radii the game may use: outside the gun ring of
+// radius gr and its ticks, the ring or the ticks' edge, three steps out 7 px apart, then in
+// 2 px steps to the ticks; and when the ticks' edge has grown past R, just inside its line and
+// three steps in 7 px apart, down to 40 px. The game takes the first on the screen and clear
+// of the boxes and the nearer arcs (which are placed first); failing that, the first on the
+// screen and clear of the boxes; then the first on the screen and clear of the arcs; then the
+// first on the screen; then the ring. So no radius may be surely in a better tier than the
+// one the game reports. Surely, by these margins: a band 2 px clear of every one of the game's
+// own keep-out rectangles, which its box test must accept (it asks for 1 px plus at most
+// 0.75 px for its sampling, and this measure errs by at most 0.25 px); no clash with a nearer
+// arc under the rule above by 0.01 px; 0.25 px inside the screen. And the other way: where the
+// arc was put, it must be on what it says by the same margins. Returns what is wrong.
+function noRoom(b, B, keeps, gr, R, w, h) {
+  const out = [], W = b.lw / 2, lo = gr + 17 + W, base = Math.max(R, lo), cands = [];
+  for (let k = 0; k < 4; k++) cands.push(base + 7 * k); for (let m = 1; m <= Math.floor((base - lo) / 2); m++) cands.push(base - 2 * m);
+  if (gr + 17 > R) { const top = Math.min(R, gr - 4 - W); for (let k = 0; k < 4 && top - 7 * k >= 40; k++) cands.push(top - 7 * k); }
+  const half = (b.a1 - b.a0) / 2, mid = (b.a0 + b.a1) / 2, at = rc => ({ ...b, r: rc, a0: mid - half * b.r / rc, a1: mid + half * b.r / rc });
+  const nearer = B.filter(o => o.d < b.d);
+  const tier = P => { const onS = edgeGap(P, w, h) >= .25, boxF = rectGap(P, keeps) >= 2, arcF = nearer.every(o => !clashes(P, o, .01));
+    return onS && boxF && arcF ? 0 : onS && boxF ? 1 : onS && arcF ? 2 : onS ? 3 : 4; };
+  const told = b.over & 4 ? 4 : b.over;
+  const better = cands.find(rc => tier(at(rc)) < told);
+  if (better !== undefined) out.push(`reports ${['', 'no room clear of the arcs', 'no room clear of the boxes', 'no room clear of either', 'no room on the screen'][told]}, but ${better.toFixed(1)} px is surely ${['clear of everything', 'on the screen and clear of the boxes', 'on the screen and clear of the arcs', 'on the screen'][tier(at(better))]}`);
+  if ((b.over & 2) && !(rectGap(b, keeps) < 2)) out.push(`says it is on a box, but is ${rectGap(b, keeps).toFixed(2)} px from the nearest`);
+  if ((b.over & 1) && !nearer.some(o => clashes(b, o, .01))) out.push('says it is on another arc, but clashes with none placed before it');
+  if ((b.over & 4) && !(edgeGap(b, w, h) < .25)) out.push(`says it reaches past the screen's edge, but is ${edgeGap(b, w, h).toFixed(2)} px inside it`);
+  return out;
+}
+
+// What a count label's rectangle L is on, as the game's bits: 1 an arc's band (within arcM
+// px), 2 one of rects (closer than rectM px both ways), 4 the gun sight (closer than ringM to
+// its ring of radius gr about (cx,cy), or inside it unless `inner`, when arcs may be drawn
+// inside it; or closer than tickM to one of its four ticks, which run from gr+4 to gr+16 px
+// out at the compass points), 8 the edge of the w by h screen.
+function labelOn(L, B, rects, rectM, arcM, gr, ringM, tickM, cx, cy, w, h, inner) {
+  let m = 0;
+  if (B.some(b => { for (const [px, py] of along(b)) if (toRect(L, px, py) < b.lw / 2 + arcM) return true; return false; })) m |= 1;
+  if (rects.some(k => L.x1 > k.x0 - rectM && L.x0 < k.x1 + rectM && L.y1 > k.y0 - rectM && L.y0 < k.y1 + rectM)) m |= 2;
+  const ticks = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => { const a = gr + 4, b = gr + 16;
+    return { x0: cx + Math.min(dx * a, dx * b), x1: cx + Math.max(dx * a, dx * b), y0: cy + Math.min(dy * a, dy * b), y1: cy + Math.max(dy * a, dy * b) }; });
+  // The gap between two rectangles, the larger of the two axes' (as the game tests a tick: a
+  // segment, as a flat rectangle, grown by the margin each way).
+  const rr = (P, Q) => Math.max(P.x0 - Q.x1, 0, Q.x0 - P.x1, P.y0 - Q.y1, Q.y0 - P.y1);
+  const far = Math.hypot(Math.max(Math.abs(L.x0 - cx), Math.abs(L.x1 - cx)), Math.max(Math.abs(L.y0 - cy), Math.abs(L.y1 - cy)));
+  if ((toRect(L, cx, cy) < gr + ringM && (!inner || far > gr - ringM)) || ticks.some(t => rr(L, t) < tickM)) m |= 4;
+  if (L.x0 < 0 || L.y0 < 0 || L.x1 > w || L.y1 > h) m |= 8;
+  return m;
+}
+const ON = m => ['an arc', 'a box', 'the gun sight', 'the screen edge'].filter((_, k) => m & (1 << k)).join(' and ');
 
 // Layout totals across every case and the sweep: arcs drawn, and of them how many the game
 // said had no room (on another arc, on a box) and how many were found touching.
@@ -358,49 +461,58 @@ function verify(name, list, r, size) {
   if (!CROWDED.has(name.split(' ')[0]) && !name.startsWith('sweep')) check(B.every(b => !b.over), `${tag}: an arc reports no room in a case with room for all: ${B.filter(b => b.over).map(b => b.mid.toFixed(0) + '°!' + b.over).join(' ')}`);
   const ticks = Math.max(r.ring, 3) + 16;
   const dist = (P, Q) => { let m = Infinity; for (const [px, py] of along(P)) m = Math.min(m, toArc(Q, px, py)); return m; };
-  const boxDist = P => { let m = Infinity; for (const x of r.boxes) for (const [px, py] of along(P)) m = Math.min(m, toRect(x, px, py)); return m; };
   for (const b of B) {
-    // Outside the gun ring's ticks, which end 16 px out (the ring is drawn at least 3 px).
-    check(b.r - b.lw / 2 > ticks, `${tag}: the arc at ${b.mid.toFixed(0)}° (${(b.r - b.lw / 2).toFixed(1)} px inner edge) reaches the gun ring's ticks (${ticks.toFixed(1)} px)`);
+    // Outside the gun ring's ticks, which end 16 px out (the ring is drawn at least 3 px); or,
+    // once the gun ring has grown past the indicators' ring, inside its line (1.25 px wide).
+    const gr = Math.max(r.ring, 3), inside = b.r + b.lw / 2 < gr - 1.25 && gr + 17 > r.R;
+    check(b.r - b.lw / 2 > ticks || inside, `${tag}: the arc at ${b.mid.toFixed(0)}° (${(b.r - b.lw / 2).toFixed(1)} to ${(b.r + b.lw / 2).toFixed(1)} px) reaches the gun ring or its ticks (${gr.toFixed(1)} to ${ticks.toFixed(1)} px)`);
+    // On the screen, unless the game says it is not.
+    if (edgeGap(b, r.w, r.h) < 0) check(b.over & 4, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px reaches past the screen's edge (${(-edgeGap(b, r.w, r.h)).toFixed(1)} px)`);
     let on = false;
     for (const x of r.boxes) { let m = Infinity; for (const [px, py] of along(b)) m = Math.min(m, toRect(x, px, py));
       if (m < b.lw / 2) { on = true;
         check(b.over & 2, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px is on ${x.what}'s box (${(b.lw / 2 - m).toFixed(1)} px in)`); } }
     if (on) tot.onBox++;
-    // A report of no room, checked against the radii the game may use. A radius whose band
-    // clears every box by W+2.75 px, plus KEEP_SLACK, is one the game's box test must accept
-    // (it asks for 1 px and spends at most 0.75 px more on its sampling; this sampling errs by
-    // 0.25, and 1 px is spare), and one
-    // whose centre line is 1.7 times the sum of the half-widths plus 2 px from every nearer
-    // arc's is one its clash test must accept (closer than 2 px between caps along the ring
-    // and 1 px across it is at most 1.61 times that, for radii at least 25 px).
-    if (b.over) { const W = b.lw / 2, lo = ticks + 1 + W, base = Math.max(r.R, lo), cands = [];
-      for (let k = 0; k < 4; k++) cands.push(base + 7 * k); for (let x = base - 2; x >= lo; x -= 2) cands.push(x);
-      const half = (b.a1 - b.a0) / 2, mid = (b.a0 + b.a1) / 2, at = rc => ({ x: b.x, y: b.y, r: rc, a0: mid - half * b.r / rc, a1: mid + half * b.r / rc });
-      const nearer = B.filter(o => o.d < b.d);
-      const boxFree = rc => boxDist(at(rc)) >= W + 2.75 + KEEP_SLACK, arcFree = rc => nearer.every(o => dist(at(rc), o) >= 1.7 * (W + o.lw / 2 + 2));
-      if (b.over & 2) { const f = cands.find(boxFree); check(f === undefined, `${tag}: the arc at ${b.mid.toFixed(0)}° reports no room clear of the boxes, but ${f?.toFixed(0)} px is clear`); }
-      if (b.over & 1) { const f = cands.find(rc => boxFree(rc) && arcFree(rc)); check(f === undefined, `${tag}: the arc at ${b.mid.toFixed(0)}° reports no room clear of the boxes and other arcs, but ${f?.toFixed(0)} px is clear of both`); }
-      // And the other way: where it was put, it must be near what it says it is on. The game
-      // flags a box within 1 px plus at most 0.75 px of its sampling, and an arc by a test
-      // that is at most 1.61 times the half-widths plus 2 px away (above).
-      if (b.over & 2) check(boxDist(b) < W + 2.5 + KEEP_SLACK, `${tag}: the arc at ${b.mid.toFixed(0)}° says it is on a box, but is ${(boxDist(b) - W).toFixed(1)} px from the nearest`);
-      if (b.over & 1) check(nearer.some(o => dist(b, o) < 1.7 * (W + o.lw / 2 + 2)), `${tag}: the arc at ${b.mid.toFixed(0)}° says it is on another arc, but is near none placed before it`);
-    } }
+    if (b.over) for (const f of noRoom(b, B, r.keeps, Math.max(r.ring, 3), r.R, r.w, r.h)) check(false, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px ${f}`);
+  }
+  // The game's keep-out rectangles must cover what they stand for: every warning box, arrow
+  // and line of text drawn on screen, as recorded.
+  for (const x of r.boxes) { if (x.y1 < 0 || x.y0 > r.h || x.x1 < 0 || x.x0 > r.w) continue;
+    check(r.keeps.some(k => x.x0 >= k.x0 - .5 && x.y0 >= k.y0 - .5 && x.x1 <= k.x1 + .5 && x.y1 <= k.y1 + .5),
+      `${tag}: ${x.what} at (${x.x0.toFixed(0)}, ${x.y0.toFixed(0)})-(${x.x1.toFixed(0)}, ${x.y1.toFixed(0)}) is in no keep-out rectangle`); }
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const m = dist(B[i], B[j]);
     if (m < (B[i].lw + B[j].lw) / 2) { tot.onArc++;
       check((B[i].over & 1) || (B[j].over & 1), `${tag}: arcs at ${B[i].mid.toFixed(0)}° and ${B[j].mid.toFixed(0)}° touch (${((B[i].lw + B[j].lw) / 2 - m).toFixed(1)} px)`); } }
-  // Merged arcs: each arc on another is counted on one arc (its host), whose label, beside it
-  // and clear of the boxes, gives the number of contacts it stands for.
+  // Merged arcs: each arc on another is counted on one arc (its host), whose label gives the
+  // number of contacts it stands for. The label, as drawn, may touch an arc, a box, the gun
+  // ring's ticks or the screen's edge only where the game says so (its lbl bits); and the game
+  // may say so only if none of the four places it documents for a label (outside the arc,
+  // inside it, past either end along the ring, each 3 px clear) is clear of all four; where
+  // it puts the label in the sight or off the screen, only if none is on the screen and clear
+  // of the sight; and where it puts it off the screen, only if none is on the screen.
   for (const b of B) if (b.over & 1) check(b.host >= 0 && B.some(o => o.k === b.host), `${tag}: the arc at ${b.mid.toFixed(0)}° is on another arc but counted on none`);
   const hosts = B.filter(b => B.some(o => o.host === b.k));
-  for (const L of r.labels) { const nb = B.reduce((m, b) => { const d = toArc(b, L.x, L.y) - b.lw / 2; return d < m.d ? { d, b } : m; }, { d: Infinity, b: null });
-    check(nb.b && nb.d < 20, `${tag}: a count label ×${L.n} is not beside an arc`);
-    check(r.boxes.every(x => toRect(x, L.x, L.y) > 6), `${tag}: the count label ×${L.n} is on a box`); }
   check(r.labels.length === hosts.length, `${tag}: ${r.labels.length} count labels for ${hosts.length} arcs with others counted on them`);
-  for (const h of hosts) { const n = 1 + B.filter(o => o.host === h.k).length, L = r.labels.find(L => toArc(h, L.x, L.y) - h.lw / 2 < 20);
-    check(L && L.n === n, `${tag}: the arc at ${h.mid.toFixed(0)}° stands for ${n} contacts, labelled ${L ? '×' + L.n : 'nothing'}`); }
+  for (const hb of hosts) { const a = r.arcs[hb.k], n = 1 + B.filter(o => o.host === hb.k).length, L = r.labels.find(L => L.x === a.lx && L.y === a.ly);
+    if (!check(L, `${tag}: the arc at ${hb.mid.toFixed(0)}° stands for ${n} contacts, and no label is drawn where the game put it`)) continue;
+    check(L.n === n, `${tag}: the arc at ${hb.mid.toFixed(0)}° stands for ${n} contacts, labelled ×${L.n}`);
+    check(toArc(hb, L.x, L.y) - hb.lw / 2 < 30, `${tag}: the count ×${L.n} is not beside its arc`);
+    const gr = Math.max(r.ring, 3), inner = gr + 17 > r.R, drawn = labelOn(L, B, r.boxes, 0, 0, gr, 1.25, 1.25, r.gx, r.gy, r.w, r.h, inner);
+    check(!(drawn & ~a.lbl), `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) is on ${ON(drawn & ~a.lbl)}, and the game does not say so`);
+    if (!a.lbl) continue;
+    const contract = Q => labelOn(Q, B, r.keeps, 1.01, 2, gr, 3.01, 2.51, r.gx, r.gy, r.w, r.h, inner);
+    check(!(a.lbl & ~contract(L)), `${tag}: the count ×${L.n} says it is on ${ON(a.lbl & ~contract(L))}, and is not`);
+    const hw = Math.max(L.x - L.x0, L.x1 - L.x), up = L.y - L.y0, dn = L.y1 - L.y, hv = Math.max(up, dn), W = hb.lw / 2, rr = hb.r, ab = hb.mid * Math.PI / 180,
+      sn = Math.sin(ab), cs = Math.cos(ab), er = Math.abs(sn) * hw + Math.abs(cs) * hv, et = Math.abs(cs) * hw + Math.abs(sn) * hv, halfA = (hb.a1 - hb.a0) / 2;
+    const spots = [rr + W + 3 + er, rr - W - 3 - er].map(lr => [r.gx + lr * sn, r.gy - lr * cs])
+      .concat([1, -1].map(sg => { const u = ab + sg * (halfA + (W + 3 + et) / rr); return [r.gx + rr * Math.sin(u), r.gy - rr * Math.cos(u)]; }))
+      .map(([x, y]) => { x = Math.round(x); y = Math.round(y); return { x, y, x0: x - hw, y0: y - up, x1: x + hw, y1: y + dn }; });
+    const free = spots.find(Q => !contract(Q));
+    check(!free, `${tag}: the count ×${L.n} is on ${ON(a.lbl)}, but (${free?.x}, ${free?.y}) is clear`);
+    const clearOfSight = spots.find(Q => !(contract(Q) & 12)), onScreen = spots.find(Q => !(contract(Q) & 8));
+    check(!(a.lbl & 12) || !clearOfSight, `${tag}: the count ×${L.n} is on ${ON(a.lbl)}, but (${clearOfSight?.x}, ${clearOfSight?.y}) is on the screen and clear of the sight`);
+    check(!(a.lbl & 8) || !onScreen, `${tag}: the count ×${L.n} is off the screen, but (${onScreen?.x}, ${onScreen?.y}) is on it`); }
 }
 
 const shots = [];
@@ -412,20 +524,22 @@ for (const [w, h] of SIZES) {
     verify(name, c.list, r, `${w}x${h}`);
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
-        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.banner ? 2 : 0], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)] };
+        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.banner ? 2 : 0], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
+        'heading tapes': [/^heading tape$/, 1], 'radar discs': [/^radar$/, 1], 'radar captions': [/^"(RADAR|\u25B2 JET|\u25C6 MSL)"$/, 3] };
       for (const [k, [re, want]] of Object.entries(kinds)) { const n = r.boxes.filter(b => re.test(b.what)).length;
         check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); } }
     if (RENDER) { const f = join(OUT, `indicators-${name}-${w}x${h}.png`); await p.screenshot({ path: f }); shots.push(f); }
     console.log(`${w}x${h} ${name.padEnd(11)} ring ${r.R.toFixed(0)} px about (${r.gx.toFixed(0)}, ${r.gy.toFixed(0)}), centre (${w / 2}, ${h / 2}): ` +
-      r.arcs.map(a => `${a.a.toFixed(0)}°/${a.d.toFixed(0)}m${a.behind ? 'h' : ''}${Math.abs(a.rr - r.R) > .5 ? '@' + a.rr.toFixed(0) : ''}${a.over ? '!' + a.over : ''}${a.cnt > 1 ? '×' + a.cnt : ''}`).join(' ') +
+      r.arcs.map(a => `${a.a.toFixed(0)}°/${a.d.toFixed(0)}m${a.behind ? 'h' : ''}${Math.abs(a.rr - r.R) > .5 ? '@' + a.rr.toFixed(0) : ''}${a.over ? '!' + a.over : ''}${a.cnt > 1 ? '×' + a.cnt + ` at (${a.lx}, ${a.ly})` + (a.lbl ? '?' + a.lbl : '') : ''}`).join(' ') +
       (name === 'close' || name === 'near' ? `; gun ring ${r.ring.toFixed(0)} px, ticks end ${(Math.max(r.ring, 3) + 16).toFixed(0)}, the ring's last step out ${(r.R + 21).toFixed(0)}` : ''));
     if (name === 'stack') check(r.labels.length > 0 || r.arcs.every(a => !a.over), `${w}x${h}: the stacked case merged arcs without a count`);
   }
   // The sweep: one enemy behind the camera, every 10° from 100° to 260°, at 300, 900 and
-  // 2,000 m; no target ahead, or one at 30, 100, 150, 400 or 1,000 m (at 30 m the gun ring
-  // passes the indicators' ring); each combination of warnings.
+  // 2,000 m; no target ahead, or one at 20, 30, 100, 150, 400 or 1,000 m (at 30 m the gun
+  // ring passes the indicators' ring, and at 20 m the screen's edge); each combination of
+  // warnings.
   let n = 0; const before = fails.length, noRoom = new Map();
-  for (const warn of ['i', 'm', 'im']) for (const ahead of [0, 30, 100, 150, 400, 1000]) for (const d of [300, 900, 2000]) for (let b = 100; b <= 260; b += 10) {
+  for (const warn of ['i', 'm', 'im']) for (const ahead of [0, 20, 30, 100, 150, 400, 1000]) for (const d of [300, 900, 2000]) for (let b = 100; b <= 260; b += 10) {
     const list = [{ cam: [b, d] }]; if (ahead) list.push({ at: [ahead, 0, 3] });
     const r = await snap({ list, warn });
     const tag = `sweep ${b}°/${d}m warn ${warn} ahead ${ahead || 'none'}`;
@@ -438,17 +552,30 @@ for (const [w, h] of SIZES) {
   console.log(`${w}x${h} sweep: ${n} layouts, ${fails.length - before} failed checks; no room for ` + (noRoom.size ? [...noRoom].map(([k, g]) =>
     `${g.n} arcs ${k} (${g.lo}-${g.hi}°, ${[...g.d].join('/')} m)`).join('; ') : 'none'));
 }
+// Twelve kill notifications on a screen tall enough to show them all, with both warnings and
+// the banner up: more rectangles than the game has slots for, so the last notifications are
+// folded into one rectangle, which must still cover all of them (checked in verify).
+{ await p.setViewportSize({ width: 1280, height: 1400 }); await p.waitForTimeout(200);
+  const c = { warn: 'im', banner: ['WAVE 9', 'active'], kills: 12, list: [{ at: [34, 0, 3] }, { cam: [0, 900] }, { cam: [20, 1200] }, { cam: [-20, 1500] }] };
+  const r = await snap(c, RENDER); verify('kills12', c.list, r, '1280x1400');
+  const lines = r.boxes.filter(b => /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(b.what) && b.y1 >= 0).length;
+  console.log(`1280x1400 kills12: ${lines} notification lines on screen, ${r.keeps.length} keep-out rectangles`);
+  check(lines === 36 && r.keeps.length === 24, `1280x1400 kills12: expected 36 notification lines on screen and all 24 keep-out slots in use, got ${lines} and ${r.keeps.length}`);
+  if (RENDER) { const f = join(OUT, 'indicators-kills12-1280x1400.png'); await p.screenshot({ path: f }); shots.push(f); } }
+
 // Placement next to a box's corner, off the centred layouts above: the review's fixture
-// (an arc at -135 degrees by INCOMING's corner, which the game once placed 0.3 px onto it),
+// (an arc at -135 degrees by INCOMING's corner, which the game once placed 0.3 px onto it;
+// its cross moved 3 px right and up, away from the corner, so that there is room and it must
+// be placed),
 // then 3,000 seeded random arcs, crosses and gun rings beside the two warning boxes.
 // placeIndicators is called directly, and every arc it says is clear (over 0) must clear
 // both boxes by 1 px less this tool's sampling error (0.25 px).
 { const res = await p.evaluate(() => { const X = window.__x, I = X.ind, K = X.keep; if (!X.placeInd) return null;
     const rects = [335, 328, 465, 356, 310, 362, 490, 406], out = [];
     const run = (gx, gy, rMin, a, len, th, behind) => { K.fill(0); K.set(rects); I.n = 1; I.order[0] = 0; I.a[0] = a; I.len[0] = len; I.th[0] = th;
-      I.behind[0] = behind; I.d[0] = 500; I.R = 100; I.rMin = rMin; I.gx = gx; I.gy = gy; X.placeInd(2);
+      I.behind[0] = behind; I.d[0] = 500; I.R = 100; I.rMin = rMin; I.gx = gx; I.gy = gy; I.w = 800; I.h = 600; X.placeInd(2);
       out.push({ gx, gy, a, len, th, behind, rr: I.rr[0], over: I.over[0] }); };
-    run(490.2886954, 302.7113046, 27, -135 * Math.PI / 180, 24.625, 3.627232, 1);
+    run(490.2886954 + 3, 302.7113046 - 3, 27, -135 * Math.PI / 180, 24.625, 3.627232, 1);
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     for (let k = 0; k < 3000; k++) run(330 + rnd() * 140, 250 + rnd() * 80, 20 + rnd() * 20, (rnd() * 2 - 1) * Math.PI, 12 + rnd() * 28, 2.5 + rnd() * 2.5, rnd() < .5 ? 1 : 0);
     return { out, rects }; });
@@ -461,8 +588,35 @@ for (const [w, h] of SIZES) {
       const g = m - W; if (k === 0) first = g; worst = Math.min(worst, g); if (g < .75) bad++; });
     console.log(`beside the boxes: the review's fixture placed at ${res.out[0].rr.toFixed(0)} px, ${first === null ? 'reported no room' : `clear by ${first.toFixed(2)} px`}; ` +
       `${clear} of 3,001 placed clear, the closest ${worst.toFixed(2)} px from a box`);
-    check(first === null || first >= .75, `the review's corner fixture is placed ${first?.toFixed(2)} px from INCOMING's box`);
+    check(first !== null && first >= .75, `the review's corner fixture is ${first === null ? 'not placed' : `placed ${first.toFixed(2)} px from INCOMING's box`}`);
     check(!bad, `${bad} arcs placed beside the boxes and reported clear are within 0.75 px of one`); } }
+
+// The no-room checks themselves, on two layouts a review built that an earlier version of
+// them passed: the game's own placement of each (run here, so the fixture is the game's), and
+// a false report of no room made from it, which noRoom must catch. One arc at 180 degrees
+// above INCOMING's box: the game puts it at 98 px; reported on the box at 100 px, 96 px is
+// clear. Two at 180 degrees above a box: the game puts them at 100 and 114 px; the second
+// reported on the first at 100 px, 114 px is clear of both.
+{ const band = (x, y, r, bearing, len, th, behind, d, over) => { const m = (bearing - 90) * Math.PI / 180, half = len / (2 * r);
+    return { x, y, r, a0: m - half, a1: m + half, lw: th + (behind ? 4.5 : 3), d, over, mid: bearing }; };
+  const fx = [
+    { g: [400, 253.75], ring: 73, keep: [335, 358, 465, 386], arcs: [[34.4, 4.5]], want: [98], lie: [100, 2] },
+    { g: [400, 250], ring: 74, keep: [335, 377.5, 465, 405.5], arcs: [[39, 4.9], [35, 4.55]], want: [100, 114], lie: [100, 1] }];
+  for (const [k, f] of fx.entries()) {
+    const got = await p.evaluate(f => { const X = window.__x, I = X.ind, K = X.keep; if (!X.placeInd) return null;
+      K.fill(0); K.set(f.keep); I.n = f.arcs.length; I.R = 100; I.w = 800; I.h = 600; I.rMin = Math.max(f.ring, 3) + 17; I.gx = f.g[0]; I.gy = f.g[1];
+      f.arcs.forEach(([len, th], i) => { I.order[i] = i; I.a[i] = Math.PI; I.len[i] = len; I.th[i] = th; I.behind[i] = 1; I.d[i] = 300 + 20 * i; });
+      X.placeInd(1); return f.arcs.map((_, i) => [I.rr[i], I.over[i]]); }, f);
+    if (!check(got, 'placeIndicators is not reachable for the no-room fixtures')) break;
+    const keeps = [{ x0: f.keep[0], y0: f.keep[1], x1: f.keep[2], y1: f.keep[3] }];
+    const B = got.map(([rr, over], i) => band(...f.g, rr, 180, ...f.arcs[i], 1, 300 + 20 * i, over));
+    check(got.every(([rr, over], i) => Math.abs(rr - f.want[i]) < .01 && !over), `no-room fixture ${k + 1}: the game placed ${got.map(g => g[0].toFixed(1) + (g[1] ? '!' + g[1] : '')).join(', ')} px, expected ${f.want.join(', ')} clear`);
+    const stock = B.flatMap(b => b.over ? noRoom(b, B, keeps, Math.max(f.ring, 3), 100, 800, 600) : []);
+    const last = B.length - 1, L = B.map((b, i) => i === last ? band(...f.g, f.lie[0], 180, ...f.arcs[i], 1, b.d, f.lie[1]) : b);
+    const lie = noRoom(L[last], L, keeps, Math.max(f.ring, 3), 100, 800, 600);
+    console.log(`no-room fixture ${k + 1}: the game places ${got.map(g => g[0].toFixed(0)).join(' and ')} px; reported at ${f.lie[0]} px with over ${f.lie[1]}: ${lie[0] || 'not caught'}`);
+    check(!stock.length, `no-room fixture ${k + 1}: the game's own placement fails the check: ${stock.join('; ')}`);
+    check(lie.length > 0, `no-room fixture ${k + 1}: a false report of no room at ${f.lie[0]} px is not caught`); } }
 
 console.log(`layout: ${tot.arcs} arcs drawn; the game found no room for ${tot.over1} (on another arc) and ${tot.over2} (on a box); ` +
   `found touching: ${tot.onArc} pairs of arcs, ${tot.onBox} arcs on a box`);

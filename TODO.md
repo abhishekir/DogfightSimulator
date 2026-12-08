@@ -478,66 +478,100 @@ still passes, and a playtest finds it useful rather than cluttered.
   one with the target box (the nearest, on screen) and the one under the lock
   diamond.
 - **Crowding and keep-out (`placeIndicators`):** each arc, nearest first,
-  takes the first radius clear of every arc already placed and of the
-  keep-out rectangles: the warnings' text boxes and their arrows, the wave
-  banner for the 3 s it is up, and each kill notification's two lines for the
-  2.5 s they are up. It tries the ring, then three steps outward 7 px apart,
-  then inward in 2 px steps to just outside the gun ring's ticks. The bearing
-  never moves. The ring is `R`, or the ticks' edge when the gun ring has grown
-  past it (a target within about 30 m): no arc is drawn inside the ticks, even
-  if that puts it off screen. A rectangle is tested against the arc's whole
-  band, round caps included: centre-line samples at most 1.5 px apart, each at
-  least the half-width plus 1 px plus half the spacing from the rectangle,
-  which proves the band clear by 1 px between samples too. The banner and the
-  kill notifications are measured with `measureText` in the fonts they are
-  drawn in, once when their text changes, so another font standing in for
-  Courier New does not leave them short.
+  takes the first radius on the screen and clear of every arc already placed
+  and of the keep-out rectangles: the warnings' text boxes and their arrows,
+  the wave banner for the 3 s it is up, the heading tape, the radar, and each
+  kill notification's two lines for the 2.5 s they are up. It tries the ring,
+  then three steps outward 7 px apart, then inward in 2 px steps to just
+  outside the gun ring's ticks. The bearing never moves. The ring is `R`, or
+  the ticks' edge when the gun ring has grown past it (a target within about
+  30 m). Once the ticks' edge is itself past `R`, the radii outside the ticks
+  can all be off the screen (with a target 25 m ahead the gun ring is 415–497
+  px at the three sizes tested, more than half the screen's height), so it
+  then also tries just inside the gun ring's line and three steps
+  inward from there, down to 40 px. A rectangle is tested against the arc's
+  whole band, round caps included: centre-line samples at most 1.5 px apart,
+  each at least the half-width plus 1 px plus half the spacing from the
+  rectangle, which proves the band clear by 1 px between samples too. The
+  screen's edge is tested the same way. The banner and the kill notifications
+  are measured with `measureText` in the fonts they are drawn in, once when
+  their text changes, so another font standing in for Courier New does not
+  leave them short. There are 24 rectangles: both warnings, the banner, the
+  tape, the radar and nine notifications; a tenth on the screen, which needs a
+  screen over about 850 px tall, and any after it are folded into the last
+  rectangle,
+  which grows to cover them, so none is left out.
 - **When there is no room:** an arc that finds no clear radius takes the first
-  one clear of the boxes, over another arc; failing that, the first clear of
-  other arcs, on a box; failing both, the ring. `_ind.over` records what it
-  lands on, as bits (1 on an arc, 2 on a box). An arc on another arc is merged
-  into it: the arc it lands on shows a count (×2, ×3, …) beside it, so contacts
-  sharing a radius are counted, not hidden. No room happens whenever the gun
-  ring is wide enough, which means a target within about 150 m, and an arc
-  points at a box: in the sweep below, 210 of 2,754 layouts, 161 of them with a
-  target at 100 m, at every window size and with INCOMING alone as well as with
-  both warnings. The arc then sits under the box, which is drawn after it at
-  50–55% black. Whether such an arc should go beyond the box instead is a design
-  call not yet made. Two kill notifications up at once leave no room for most
-  arcs above the sight. Six enemies on one bearing with both warnings up merge
-  four into one arc at 800×600 and three at the other sizes; eight on one
-  bearing with the banner up as well merge seven, six and four.
-- **No allocation:** no objects; everything is in preallocated arrays, and the
-  count labels' strings are made once.
+  one on the screen and clear of the boxes, over another arc; failing that,
+  the first on the screen and clear of other arcs, on a box; failing that, the
+  first on the screen; failing all three, the ring. `_ind.over` records what it
+  lands on, as bits (1 on an arc, 2 on a box, 4 past the screen's edge). An arc
+  on another arc is merged into it: the arc it lands on shows a count (×2,
+  ×3, …) beside it, so contacts sharing a radius are counted, not hidden. No
+  room happens when the gun ring is wide enough and an arc points at a box: in
+  the sweep below, 494 of 3,213 layouts, all on a box, at every window size
+  and with INCOMING alone as well as with both warnings. 175 of them have a
+  target at 100 m and 49 at 150 m; the other 270, with a target at 20 or 30 m,
+  point down at the radar. The arc then sits under the box, which is drawn
+  after it. Whether such an arc should go beyond the box instead is a design
+  call not yet made (a review suggests beyond, clamped to the screen). Two kill
+  notifications up at once leave no room for most arcs above the sight. Six
+  enemies on one bearing with both warnings up merge four into one arc at
+  800×600 and three at the other sizes; eight on one bearing with the banner
+  up as well merge seven, six and four.
+- **The count's label** is tried in four places, each 3 px clear of its arc:
+  outside it, inside it, and past either end along the ring. It takes the first
+  that touches no arc, keep-out rectangle, the gun sight (its ring and its four
+  ticks; once arcs may be inside the gun ring, only its ring's line) or the
+  screen's edge; failing that, the first on the screen and clear of the sight;
+  failing that, the first on the screen; failing all, outside. `_ind.lbl`
+  records what it touches, with the same bits plus 4 for the sight and 8 for
+  the edge. Its extent is measured with `measureText` the first time each count
+  is drawn.
+- **No allocation:** no objects; everything is in preallocated arrays, the
+  count labels' strings are made once, and the radius each test tries is
+  passed through a `Float64Array`, not as an argument (as an argument it was
+  boxed, 1.2–5.5 KB a call, once the screen test stopped the tests being
+  inlined).
 
 `.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
 1280×720, against enemies placed at set offsets in the jet's frame (ahead,
-beside, behind, near and far, eight with five in nearly one direction, six and
-eight on one bearing, two the review found merging, one low behind with INCOMING
-up, the wave banner with enemies above, two kill notifications, a target 32 and
-45 m ahead, and both warnings up), and renders each case to
-`.github/tools/out/` to look at. Then it sweeps one enemy behind the camera
-every 10° from 100° to 260° at 300, 900 and 2,000 m, with no target ahead or
-one at 30, 100, 150, 400 or 1,000 m, under each combination of the warnings, at
-each size. It checks each on-screen arc against the enemy's screen point as
-three.js projects it, each behind-the-camera arc against the camera's frame
-from `worldToLocal`, every off-screen bearing within 35° of its direction in
-the jet's frame, size order, and that an enemy passing from in front of the
-camera to behind it keeps its arc's direction. Everything else is checked
-against what was drawn, recorded from the HUD's context: every round-capped
-stroke as it reaches the canvas, the warning boxes' `fillRect`s, the arrows'
-triangles, the banner's and the notifications' text measured as drawn, and the
-count labels.
+beside, behind, near and far, eight with five in nearly one direction, six,
+seven and eight on one bearing, two the review found merging, one low behind
+with INCOMING up, the wave banner with enemies above, two and five kill
+notifications, a target 12, 25, 32 and 45 m ahead, a pile low behind and one
+dead ahead with the gun ring past the screen's edge, and both warnings up),
+plus twelve kill notifications on a 1280×1400 screen for the fold, and
+renders each case to `.github/tools/out/` to look at. Then it sweeps one enemy
+behind the camera every 10° from 100° to 260° at 300, 900 and 2,000 m, with no
+target ahead or one at 20, 30, 100, 150, 400 or 1,000 m, under each
+combination of the warnings, at each size (1,071 layouts a size). It checks
+each on-screen arc against the enemy's screen point as three.js projects it,
+each behind-the-camera arc against the camera's frame from `worldToLocal`,
+every off-screen bearing within 35° of its direction in the jet's frame, size
+order, and that an enemy passing from in front of the camera to behind it
+keeps its arc's direction. Everything else is checked against what was drawn,
+recorded from the HUD's context: every round-capped stroke as it reaches the
+canvas, the warning boxes' and the heading tape's `fillRect`s, the radar's
+disc, the arrows' triangles, the text of the banner, the notifications and
+the radar's caption measured as drawn, and the count labels.
 
 - Colour and hollowness come from the strokes, not the game's arrays.
-- No band may touch another, a box, an arrow, the banner, a notification or
-  the gun ring's ticks unless the game reports no room. A report of no room is
-  checked both ways: none of the radii the game may use can be clear by a
-  margin its own test must accept, and where the arc was put it must be near
-  what it says it is on.
-- Every arc merged into another must be counted in the label beside that one.
+- The game's keep-out rectangles must cover every box drawn on the screen.
+- No band may touch another, a box, an arrow, the banner, a notification, the
+  tape, the radar, the gun ring's ticks or the screen's edge unless the game
+  reports no room. A report of no room is checked both ways: no radius the game
+  may use can be surely in a better tier than the one reported (clear of the
+  screen's edge by 0.25 px and of its own rectangles by 2 px, and of other arcs
+  by a margin), and where the arc was put it must be near what it says it is
+  on. Two layouts a review built, which an earlier version of this check
+  passed, must be caught.
+- Every arc merged into another must be counted in the label beside that one,
+  and the label must touch nothing the game does not report, and only where
+  none of its four places is surely better.
 - 3,001 placements beside the boxes (the review's corner case, then seeded
-  random ones) must clear them by 0.75 px; the closest is 1.71 px.
+  random ones) must clear them by 0.75 px; the corner case clears by 1.94 px,
+  the closest random one by 1.71 px.
 
 Each check has been seen to fail on a planted breakage: no strokes (933
 checks), the arcs all red (333), hollow arcs solid (958), the placement skipped

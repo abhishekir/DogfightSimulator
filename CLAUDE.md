@@ -119,21 +119,24 @@ before/after comparison is done.
   behave differently. No enemy flies in it, so it shows nothing of how they
   fly: render a real fight for that.
 - `indicators.mjs [--no-render]` — places enemies at set offsets from the jet
-  (ahead, beside, behind, near and far, eight at once, both warnings up) and
-  checks the direction indicators round the gun sight: one arc per enemy not
-  already in the sight, at its bearing on screen and without mirroring behind
-  the camera, coloured and sized by range, and, from what the HUD drew, none
-  touching another, a warning's text box or arrow, the wave banner, a kill
-  notification or the gun ring's ticks unless the game reports no room, with
-  each such report checked against the radii it could have used and arcs
-  merged into another counted in its label (a sweep of bearings behind the
-  camera, ranges, target distances and warnings counts how often); no
-  allocation in the function (a heap profile;
-  `--self-test-leak` plants one to prove it is caught); and that the missile
-  warning's arrow and INCOMING's chevron point at the threat on screen with the
-  jet banked or inverted. Renders every case at
-  800×600, 1366×625 and 1280×720 to `.github/tools/out/`; look at them after
-  touching the HUD.
+  (ahead, beside, behind, near and far, eight at once, piles on one bearing,
+  both warnings up, the gun ring past the screen's edge) and checks the
+  direction indicators round the gun sight: one arc per enemy not already in
+  the sight, at its bearing on screen and without mirroring behind the camera,
+  coloured and sized by range, and, from what the HUD drew, none touching
+  another, a warning's text box or arrow, the wave banner, a kill
+  notification, the heading tape, the radar, the gun ring's ticks or the
+  screen's edge unless the game reports no room. Each such report is checked
+  against the radii it could have used, the game's keep-out rectangles must
+  cover what they stand for, and arcs merged into another are counted in a
+  label that is itself checked clear of arcs, boxes, the sight and the edge
+  (a sweep of bearings behind the camera, ranges, target distances and
+  warnings counts how often there is no room); no allocation in the function
+  (a heap profile; `--self-test-leak` plants one to prove it is caught); and
+  that the missile warning's arrow and INCOMING's chevron point at the threat
+  on screen with the jet banked or inverted. Renders every case at 800×600,
+  1366×625 and 1280×720 to `.github/tools/out/`; look at them after touching
+  the HUD.
 
 Everything below is still on you.
 

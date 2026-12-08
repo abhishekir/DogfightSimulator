@@ -3828,18 +3828,26 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 // 720p), so pointing down the missile arrow can cross the ring: arcs are a shape neither
 // arrow has. Placing them is placeIndicators, below.
 // No per-frame allocation: everything lives in the preallocated arrays below.
-const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=1000,IND_MAX=32;
-// over: bits, 0 placed clear of everything, 1 on another arc, 2 on a keep-out rectangle.
+const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=1000,IND_MAX=32,IND_IN_MIN=40;
+// over: bits, 0 placed clear of everything, 1 on another arc, 2 on a keep-out rectangle,
+// 4 reaching past the edge of the screen.
 // host: for an arc on another arc, the arc it is counted on (-1 for none); cnt: how many
-// contacts an arc stands for, itself included, shown beside it when more than one.
+// contacts an arc stands for, itself included, shown beside it when more than one; lbl: bits,
+// what that count's label is on (see indLabelOn), and lx,ly where it is drawn; nk: how many
+// keep-out rectangles the last placement had.
 const _ind={a:new Float32Array(IND_MAX),len:new Float32Array(IND_MAX),th:new Float32Array(IND_MAX),d:new Float32Array(IND_MAX),
   rr:new Float32Array(IND_MAX),over:new Uint8Array(IND_MAX),behind:new Uint8Array(IND_MAX),order:new Int16Array(IND_MAX),
-  host:new Int16Array(IND_MAX),cnt:new Uint8Array(IND_MAX),col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0};
-// The count labels, made once so that drawing one allocates nothing.
-const IND_COUNT_TXT=Array.from({length:IND_MAX+1},(_,k)=>'\u00d7'+k);
+  host:new Int16Array(IND_MAX),cnt:new Uint8Array(IND_MAX),lbl:new Uint8Array(IND_MAX),lx:new Float32Array(IND_MAX),ly:new Float32Array(IND_MAX),
+  col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0,nk:0,w:0,h:0};
+// The count labels, made once so that drawing one allocates nothing, and their extents in the
+// font they are drawn in (half-width, then ascent and descent about the middle baseline, the
+// 3 px outline included), measured the first time each is drawn.
+const IND_COUNT_TXT=Array.from({length:IND_MAX+1},(_,k)=>'\u00d7'+k),_indLbl=new Float32Array((IND_MAX+1)*3);
 // Rectangles the arcs keep off, x0,y0,x1,y1 each, set by drawHUD each frame: the warnings'
-// text boxes and arrows, the wave banner and the kill notifications.
-const IND_KEEP_MAX=12,_indKeep=new Float64Array(IND_KEEP_MAX*4);
+// text boxes and arrows, the wave banner and the kill notifications (24 is room for both
+// warnings, the banner, the heading tape, the radar and nine notifications; drawHUD folds
+// any more into the last one).
+const IND_KEEP_MAX=24,_indKeep=new Float64Array(IND_KEEP_MAX*4);
 // Adds the box round a warning's arrow (drawn as translate(cx,cy); rotate(a); tip at
 // (0,-tip), base corners at (+-half,-base), stroked p px wide) as keep-out rectangle nk, and
 // returns the new count.
@@ -3853,62 +3861,101 @@ const _indF=new THREE.Vector3();
 function indicatorColour(d){return d<IND_GUN_RANGE?'#ff3b30':d<LOCK_RANGE?'#ffd21f':'#d2d8de'}
 // Half the width of arc i as drawn: its dark band, which is the widest stroke.
 function indHalfWidth(i){return (_ind.th[i]+(_ind.behind[i]?4.5:3))/2}
-// Whether arc i, drawn at radius r about (gx,gy), would come within 1 px of any of the nk
-// keep-out rectangles. The band, round caps included, is every point within W of the arc's
+// The placement's tests below take the radius they try from _indR[0], not as an argument:
+// a double passed to a call that is not inlined is boxed on the heap, and once the screen's
+// edge was tested too these calls stopped being inlined and measured 1.2-5.5 KB a call.
+const _indR=new Float64Array(1);
+// Whether arc i, drawn at radius r (_indR[0]) about the cross, would come within 1 px of any
+// of the nk keep-out rectangles. The band, round caps included, is every point within W of the arc's
 // centre line; sampled at a spacing s along it, every point of the line is within s/2 of a
 // sample, so a sample at least W+1+s/2 from a rectangle proves that stretch clear. (Testing
 // the band's edges against the rectangle at each sample, as before, missed a corner that fell
 // between samples: 0.3 px, found in review.)
-function indOnKeep(i,r,gx,gy,nk){if(!nk)return false;
-  const I=_ind,W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
+function indOnKeep(i,nk){if(!nk)return false;
+  const I=_ind,r=_indR[0],gx=I.gx,gy=I.gy,W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
   for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=gx+r*Math.sin(t),y=gy-r*Math.cos(t);
     for(let b=0;b<nk;b++){const o=b*4,dx=Math.max(_indKeep[o]-x,0,x-_indKeep[o+2]),dy=Math.max(_indKeep[o+1]-y,0,y-_indKeep[o+3]);
       if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
-// Whether a point is within m px of any of the nk keep-out rectangles.
-function indPtOnKeep(x,y,m,nk){for(let b=0;b<nk;b++){const o=b*4;
-  if(x>_indKeep[o]-m&&x<_indKeep[o+2]+m&&y>_indKeep[o+1]-m&&y<_indKeep[o+3]+m)return true}return false}
-// The first of the first q arcs in the order, already placed, that arc i at radius r would
+// Whether arc i's band, drawn at radius r (_indR[0]), would reach past the edge of the screen: sampled
+// as in indOnKeep (between samples 1.5 px apart the arc bows out by under 0.01 px).
+function indOffScreen(i){const I=_ind,r=_indR[0],W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),half=I.len[i]/(2*r),a=I.a[i];
+  for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t);
+    if(x<W||y<W||x>I.w-W||y>I.h-W)return true}
+  return false}
+// The count labels below take whole-pixel positions and the count, and read the label's
+// extents from _indLbl: doubles passed to a call that is not inlined are boxed on the heap
+// (37 B a call, measured with the extents passed as arguments).
+// Whether count c's label centred at (x,y) comes within 1 px of the band of any of the n arcs
+// as placed, by the sampling rule in indOnKeep.
+function indRectOnArcs(x,y,c){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];
+  for(let i=0;i<I.n;i++){const r=I.rr[i],W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
+    for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t),
+      dx=Math.max(x0-x,0,x-x1),dy=Math.max(y0-y,0,y-y1);if(dx*dx+dy*dy<lim*lim)return true}}
+  return false}
+// What count c's label centred at (x,y) would be on, as bits: 1 an arc, 2 a keep-out
+// rectangle (within 1 px), 4 the gun sight (within 3 px of its ring or inside it, or within
+// 2.5 px of one of its four ticks, which run from 4 to 16 px outside it at the compass
+// points; once the ticks' edge is past R, when arcs may be inside the ring, only within 3 px
+// of the ring or a tick), 8 the edge of the w by h screen.
+function indLabelOn(x,y,c,nk,w,h){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];let m=0;
+  if(indRectOnArcs(x,y,c))m|=1;
+  for(let b=0;b<nk;b++){const o=b*4;if(x1>_indKeep[o]-1&&x0<_indKeep[o+2]+1&&y1>_indKeep[o+1]-1&&y0<_indKeep[o+3]+1){m|=2;break}}
+  const gx=I.gx,gy=I.gy,r=I.rMin-17,dx=Math.max(x0-gx,0,gx-x1),dy=Math.max(y0-gy,0,gy-y1);
+  // The farthest point of the label from the cross, for the ring's line when inside it.
+  const fx=Math.max(Math.abs(x0-gx),Math.abs(x1-gx)),fy=Math.max(Math.abs(y0-gy),Math.abs(y1-gy));
+  if(dx*dx+dy*dy<(r+3)*(r+3)&&(I.rMin<=I.R||fx*fx+fy*fy>(r-3)*(r-3)))m|=4;
+  else{const a=r+4-2.5,b=r+16+2.5;
+    if((y1>gy-2.5&&y0<gy+2.5&&((x1>gx+a&&x0<gx+b)||(x0<gx-a&&x1>gx-b)))||(x1>gx-2.5&&x0<gx+2.5&&((y1>gy+a&&y0<gy+b)||(y0<gy-a&&y1>gy-b))))m|=4}
+  if(x0<0||y0<0||x1>w||y1>h)m|=8;
+  return m}
+// The first of the first q arcs in the order, already placed, that arc i at radius r (_indR[0]) would
 // overlap (closer across the ring than their half-widths and along it than 2 px between
 // their caps), or -1.
-function indClash(i,r,q){const I=_ind,Wi=indHalfWidth(i);
+function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
   for(let s=0;s<q;s++){const j=I.order[s],rj=I.rr[j],Wj=indHalfWidth(j);
     if(Math.abs(r-rj)>=Wi+Wj+1)continue;
     let da=Math.abs(I.a[i]-I.a[j]);if(da>Math.PI)da=Math.PI*2-da;
     const along=da*Math.min(r,rj)-I.len[i]*Math.min(r,rj)/(2*r)-I.len[j]*Math.min(r,rj)/(2*rj);
     if(along<Wi+Wj+2)return j}
   return -1}
-// Each arc, nearest first, takes the first radius clear of the keep-out rectangles and of the
-// arcs already placed, trying the ring and IND_TIERS-1 steps outward, then inward in 2 px
-// steps down to just outside the gun ring's ticks, so the bearing always stays true. The ring
-// here is R, or the ticks' edge if the gun ring has grown past R (a target a few tens of
-// metres ahead): no arc is ever drawn inside the ticks, even if that puts it off screen.
-// If no radius is clear of both, it takes the first clear of the rectangles, over another arc;
-// if none is clear of the rectangles (no room between the gun ring and a box: at 800x600 with
-// both warnings up and a target close enough to widen the gun ring), the first clear of
-// other arcs, on a rectangle; failing both, the ring. `over` records what it lands on. An arc
-// on another arc is counted on it (host, cnt), and the arc it is counted on shows the count,
-// so contacts that must share a radius are merged, not hidden.
+// Each arc, nearest first, takes the first radius on the screen and clear of the keep-out
+// rectangles and of the arcs already placed. It tries the ring and IND_TIERS-1 steps outward,
+// then inward in 2 px steps down to just outside the gun ring's ticks, so the bearing always
+// stays true. The ring here is R, or the ticks' edge if the gun ring has grown past R (a
+// target within about 30 m). Once the ticks' edge itself is past R, and only then, the radii
+// outside the ticks can all be off the screen, so it also tries just inside the gun ring's
+// line and IND_TIERS-1 steps inward from there (down to IND_IN_MIN).
+// If no radius is clear, it takes the first on the screen and clear of the rectangles, over
+// another arc; failing that, the first on the screen and clear of other arcs, on a rectangle;
+// failing that, the first on the screen; failing all three, the ring. `over` records what it
+// lands on. An arc on another arc is counted on it (host, cnt), and the arc it is counted on
+// shows the count, so contacts that must share a radius are merged, not hidden.
 // A review found the earlier version, which stacked tiers first and then pulled arcs in off
 // the boxes, merged arcs it had kept apart and clipped box corners.
 // It reads the ring from _ind rather than taking it as arguments: with them as arguments it
 // measured 25-37 B a call, believed to be the numbers boxed for a call that is not inlined.
-function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gx=I.gx,gy=I.gy;
-  for(let q=0;q<n;q++){const i=I.order[q],lo=rMin+indHalfWidth(i),base=Math.max(R,lo);
+function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gr=rMin-17;
+  for(let q=0;q<n;q++){const i=I.order[q],W=indHalfWidth(i),lo=rMin+W,base=Math.max(R,lo),
+      nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=rMin>R?IND_TIERS:0,top=Math.min(R,gr-4-W);
     // The fallbacks' tests are kept from the search, not run again: run again after it, they
     // measured 100-120 B a call with eight arcs on one bearing.
-    let fK=-1,jK=-1,fC=-1,j0=-1,keep0=false,done=false;
+    let fK=-1,jK=-1,fC=-1,fS=-1,jS=-1,j0=-1,b0=0,done=false;
     I.host[i]=-1;I.cnt[i]=1;
-    for(let k=0;!done;k++){
-      const r=k<IND_TIERS?base+k*IND_STEP:base-(k-IND_TIERS+1)*2;
-      if(r<lo)break;
-      const keep=indOnKeep(i,r,gx,gy,nk),j=indClash(i,r,q);
-      if(k===0){keep0=keep;j0=j}
+    for(let k=0;k<nOut+nIn&&!done;k++){
+      const r=k<IND_TIERS?base+k*IND_STEP:k<nOut?base-(k-IND_TIERS+1)*2:top-(k-nOut)*IND_STEP;
+      if(k>=nOut&&r<IND_IN_MIN)break;
+      _indR[0]=r;const off=indOffScreen(i),keep=indOnKeep(i,nk),j=indClash(i,q);
+      if(k===0){j0=j;b0=(off?4:0)|(keep?2:0)|(j>=0?1:0)}
+      if(off)continue;
       if(!keep&&j<0){I.rr[i]=r;I.over[i]=0;done=true}
-      else{if(!keep&&fK<0){fK=r;jK=j}if(keep&&j<0&&fC<0)fC=r}}
+      else if(!keep){if(fK<0){fK=r;jK=j}}
+      else if(j<0){if(fC<0)fC=r}
+      else if(fS<0){fS=r;jS=j}}
     if(!done){let j;
       if(fK>=0){I.rr[i]=fK;I.over[i]=1;j=jK}else if(fC>=0){I.rr[i]=fC;I.over[i]=2;j=-1}
-      else{I.rr[i]=base;I.over[i]=(j0>=0?1:0)|(keep0?2:0);j=j0}
+      else if(fS>=0){I.rr[i]=fS;I.over[i]=3;j=jS}
+      else{I.rr[i]=base;I.over[i]=b0;j=j0}
       if(j>=0){const root=I.host[j]>=0?I.host[j]:j;I.host[i]=root;I.cnt[root]++}}}}
 function drawEnemyIndicators(gs,nearest,nk){
   const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
@@ -3928,7 +3975,7 @@ function drawEnemyIndicators(gs,nearest,nk){
     // Insertion into the order by distance, nearest first.
     let k=n;while(k>0&&I.d[I.order[k-1]]>d){I.order[k]=I.order[k-1];k--}I.order[k]=n;n++}
   // The gun ring's ticks end 16 px outside it (it is drawn at least 3 px).
-  I.n=n;I.R=R;I.gx=gx;I.gy=gy;I.rMin=Math.max(gs.ring,3)+17;
+  I.n=n;I.R=R;I.gx=gx;I.gy=gy;I.rMin=Math.max(gs.ring,3)+17;I.nk=nk;I.w=w;I.h=h;
   if(!n)return;
   placeIndicators(nk);
   hud.save();hud.lineCap='round';hud.shadowBlur=0;
@@ -3941,14 +3988,31 @@ function drawEnemyIndicators(gs,nearest,nk){
       hud.beginPath();hud.arc(gx,gy,rr-o,th-half,th+half);hud.stroke();
       hud.beginPath();hud.arc(gx,gy,rr+o,th-half,th+half);hud.stroke()}
     else{hud.lineWidth=I.th[i];hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke()}}
-  // The count beside an arc that stands for more than one contact: outside it, or inside if
-  // that is on a keep-out rectangle.
+  // The count beside an arc that stands for more than one contact. Four places are tried in
+  // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring.
+  // The first on nothing (indLabelOn) is taken; failing that, the first on the screen and
+  // clear of the sight; failing that, the first on the screen; failing that, outside. I.lbl
+  // records what it is on.
   hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.globalAlpha=1;
-  for(let q=0;q<n;q++){const i=I.order[q];if(I.cnt[i]<2)continue;
-    const W=indHalfWidth(i),sn=Math.sin(I.a[i]),cs=Math.cos(I.a[i]);let lr=I.rr[i]+W+9;
-    if(indPtOnKeep(gx+lr*sn,gy-lr*cs,9,nk))lr=I.rr[i]-W-9;
-    // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
-    const x=Math.round(gx+lr*sn),y=Math.round(gy-lr*cs),t=IND_COUNT_TXT[I.cnt[i]];
+  for(let q=0;q<n;q++){const i=I.order[q];I.lbl[i]=0;if(I.cnt[i]<2)continue;
+    const c=I.cnt[i],L=c*3,t=IND_COUNT_TXT[c];
+    if(!_indLbl[L]){const m=hud.measureText(t);_indLbl[L]=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight)+1.5;
+      _indLbl[L+1]=m.actualBoundingBoxAscent+1.5;_indLbl[L+2]=m.actualBoundingBoxDescent+1.5}
+    const hw=_indLbl[L],up=_indLbl[L+1],dn=_indLbl[L+2],hv=Math.max(up,dn),W=indHalfWidth(i),rr=I.rr[i],a=I.a[i],sn=Math.sin(a),cs=Math.cos(a);
+    // The label's reach along the radius and along the ring.
+    const er=Math.abs(sn)*hw+Math.abs(cs)*hv,et=Math.abs(cs)*hw+Math.abs(sn)*hv;
+    let x=0,y=0,m=-1,fx=0,fy=0,fm=-1,sx=0,sy=0,sm=-1;
+    for(let k=0;k<4;k++){let lx,ly;
+      if(k<2){const lr=k===0?rr+W+3+er:rr-W-3-er;lx=gx+lr*sn;ly=gy-lr*cs}
+      else{const u=a+(k===2?1:-1)*(I.len[i]/(2*rr)+(W+3+et)/rr);lx=gx+rr*Math.sin(u);ly=gy-rr*Math.cos(u)}
+      // Whole pixels: with fractional ones, the two text calls measured 25 B a call.
+      lx=Math.round(lx);ly=Math.round(ly);const on=indLabelOn(lx,ly,c,nk,w,h);
+      if(!on){x=lx;y=ly;m=0;break}
+      if(fm<0){fx=lx;fy=ly;fm=on}
+      if(sm<0&&!(on&8)){sx=lx;sy=ly;sm=on}
+      if(m<0&&!(on&12)){x=lx;y=ly;m=on}}
+    if(m<0){if(sm>=0){x=sx;y=sy;m=sm}else{x=fx;y=fy;m=fm}}
+    I.lbl[i]=m;I.lx[i]=x;I.ly[i]=y;
     hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
   hud.restore();
 }
@@ -4033,12 +4097,21 @@ function drawHUD(){
   if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
     hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);mslA=_hb[HB_A];
     nk=indKeepArrow(nk,cx,cy,mslA,78,62,9,0)}
-  for(let i=0;i<killNotifications.length&&nk<IND_KEEP_MAX-2;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,cy);
-    K[nk*4]=cx-kn.tw-2;K[nk*4+1]=y-kn.ta-2;K[nk*4+2]=cx+kn.tw+2;K[nk*4+3]=y+kn.td+2;nk++;
-    K[nk*4]=cx-kn.sw-2;K[nk*4+1]=y+25-kn.sa-2;K[nk*4+2]=cx+kn.sw+2;K[nk*4+3]=y+25+kn.sd+2;nk++}
   if(waveDisplayTimer>0&&nk<IND_KEEP_MAX){bannerExtent();const sub=waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
     K[nk*4]=cx-bw;K[nk*4+1]=cy-140-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?cy-110+_bn.cd+3:sub===1?cy-110+_bn.ad+3:cy-140+_bn.td+3;nk++}
+  // The heading tape (its box and the caret under it) and the radar (its disc, the N and S
+  // above and below it, and the caption line), both drawn after the indicators.
+  K[nk*4]=cx-151;K[nk*4+1]=7;K[nk*4+2]=cx+151;K[nk*4+3]=39;nk++;
+  K[nk*4]=cx-90;K[nk*4+1]=h-202;K[nk*4+2]=cx+90;K[nk*4+3]=h-5;nk++;
+  // Each kill notification on screen, a rectangle a line. When the slots run out, the rest
+  // are folded into the last rectangle, which grows to cover them: none is left out.
+  for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,cy),
+      tx=kn.tw+2,sx=kn.sw+2,y0=y-kn.ta-2,y1=y+kn.td+2,s0=y+25-kn.sa-2,s1=y+25+kn.sd+2;
+    if(s1<0)continue;
+    if(nk+2<=IND_KEEP_MAX){K[nk*4]=cx-tx;K[nk*4+1]=y0;K[nk*4+2]=cx+tx;K[nk*4+3]=y1;nk++;
+      K[nk*4]=cx-sx;K[nk*4+1]=s0;K[nk*4+2]=cx+sx;K[nk*4+3]=s1;nk++}
+    else{const o=(nk-1)*4,hw=Math.max(tx,sx);K[o]=Math.min(K[o],cx-hw);K[o+1]=Math.min(K[o+1],y0);K[o+2]=Math.max(K[o+2],cx+hw);K[o+3]=Math.max(K[o+3],s1)}}
   drawEnemyIndicators(gs,nearest,nk);
 
   hud.fillStyle='rgba(0,15,30,.45)';hud.fillRect(cx-150,8,300,24);hud.strokeStyle='rgba(0,255,200,.2)';hud.strokeRect(cx-150,8,300,24);

@@ -504,7 +504,12 @@ still passes, and a playtest finds it useful rather than cluttered.
   screen's edge is tested the same way. The banner and the kill notifications
   are measured with `measureText` in the fonts they are drawn in, once when
   their text changes, so another font standing in for Courier New does not
-  leave them short. There are 32 rectangles: both warnings and an arrow, the
+  leave them short. The banner's timer steps once a frame, before its
+  rectangle is made, and whether its second line shows is decided once from
+  it for the rectangle and the painting alike: stepped at the painting, the
+  rectangle kept room for that line one frame after it went, and pushed an arc
+  out for it (a review); the step also no longer paints the banner on a last
+  frame at a negative alpha, which the canvas ignores. There are 32 rectangles: both warnings and an arrow, the
   banner, the tape, the radar (with its outer range label, "3000m", which
   reaches past the disc), the two corner panels (by their outlines, scaled as
   they are drawn), the title and timer boxes, HULL CRITICAL, PULL UP and the
@@ -575,8 +580,9 @@ seven and eight on one bearing, two the review found merging, one low behind
 with INCOMING up, the wave banner with enemies above, two and five kill
 notifications, a target 12, 25, 32 and 45 m ahead, a pile low behind and one
 dead ahead with the gun ring past the screen's edge, both warnings up, two
-counts the review found on top of each other, and a banked, pulled pose whose
-count takes its last fallback), plus twelve kill notifications on a 1280×1400
+counts the review found on top of each other, HULL CRITICAL, PULL UP and the
+volume toast up together, the banner on the frame its second line goes, and a
+banked, pulled pose whose count takes its last fallback), plus twelve kill notifications on a 1280×1400
 screen for the fold and, at 640×360, an arc that needs the inner radii
 because of its own width, and
 renders each case to `.github/tools/out/` to look at. Then it sweeps one enemy
@@ -599,7 +605,10 @@ the radar's caption measured as drawn, and the count labels.
   padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, up to 10 px above
   the radar for its N; a rectangle holding several kinds, as the radar's does
   at 640×360 where it takes in the warnings, may reach as far as the most
-  generous of them on each side). Covering is not enough on its own: a review grew
+  generous of them on each side; the radar's right edge, which is 3 px past
+  its disc or 1 px past its outer range label, whichever is farther, is held
+  to that within 0.5 px, since the 3.5 px cap let a rectangle 1 px too wide
+  through where the label sets it). Covering is not enough on its own: a review grew
   INCOMING's rectangle to the whole screen, and the run passed, because the
   no-room check takes the game's rectangles as given.
 - No band may touch another, a box, an arrow, the banner, a notification, the
@@ -615,8 +624,16 @@ the radar's caption measured as drawn, and the count labels.
   everything painted after the first arc, other than the indicators, must lie
   inside one of the game's keep-out rectangles, so a HUD element added after
   the arcs fails until it is one; nothing but indicators may be painted after
-  an arc the game reports on a box; and every other arc is drawn whole before
-  the first box. Shadows are not counted.
+  an arc the game reports on a box; every other arc is drawn whole before
+  the first box; and each count's outline and fill come after every other
+  paint, the arcs on top included (a review drew the counts before those arcs,
+  and the outline alone early, and the check, on the fill against the HUD's
+  other paints, passed both). Shadows are not counted. Paths are bounded by
+  every path operation (curves by their control points, an ellipse by its
+  larger radius); a paint the recorder does not bound (a passed `Path2D`,
+  `arcTo`, an image, pixels put directly) counts as the whole canvas, so one
+  after the arcs fails rather than going unseen, as a review's `Path2D` fill
+  over the arcs did. `clearRect` counts as a paint.
 - The keep-outs' padding is measured against a text's advance box and
   baseline as well as its ink, the banner's and notifications' about the
   screen's centre (the game centres them), and the radar's bottom from its
@@ -666,7 +683,12 @@ keep-outs, the next review found 8 of 8,640 layouts at 800×600 that reach
 it (a target 26 m ahead, five or seven contacts at -90°, both warnings and
 the banner: the count lands on the FLIGHT DATA panel and the gun ring's
 line). The tool now tests it on one of those, the `fallback` case, in place
-of the forced placement.
+of the forced placement, without the banner: with a missile up the banner is
+not reached in play (the seventh review: a wave's banner shows its second
+line for at most six seconds even at the 50 ms step cap, a new enemy cannot
+launch for eight seconds after it spawns, and the last wave's missiles, with
+seven seconds' life, are spent in the seven seconds between waves). It still
+takes the last fallback without it.
 
 The tool's poses are undone after each case, field of view included, and the
 field of view is set to its target before each draw: it eases towards it in
@@ -688,10 +710,21 @@ added, which none of the others touches):
 - the count not pulled in inside the gun ring (1). The tool then forced the
   review's `close0` placement from before the inner radii changed, at
   800×600, believing no layout of the game's own needed the pull-in; the next
-  review found 7 of 8,640 at 640×360 that do, and the tool now has one as the
-  `pullin` case. It keeps the forced case, and checks its premise (both places
-  along the ring, not pulled in, would come within 3 px of the gun ring's
-  line), since a 3% larger gun ring made it pass without the pull-in.
+  review found 7 of 8,640 at 640×360 that do, and the tool had one as the
+  `pullin` case; the review after found that it needed the pull-in only with
+  the banner's second line and a missile up together, which play does not
+  reach (above), and with the banner reading "0 HOSTILES INBOUND". The case
+  is now one play reaches: level at 640×360, the missile warning, a target
+  32 m ahead and five contacts at 35°, 300–380 m behind the camera (a search
+  of 2,304 layouts without the banner, every 5° with targets 28–34 m, three or
+  five contacts, each set of warnings, none or two kill notifications and the
+  late texts or not, found 22 that need it, every one with the missile
+  warning up). The tool checks that it needs it: the places outside and
+  inside the arc, and both along the ring without the pull-in, are each
+  surely on something by the game's own test. It keeps the forced case, and
+  checks its premise (both places along the ring, not pulled in, would come
+  within 3 px of the gun ring's line), since a 3% larger gun ring made it
+  pass without the pull-in.
 - Arcs on a box drawn in the first pass, under the boxes (417, one for each
   arc the game reports on a box), and every arc drawn last (3,154).
 

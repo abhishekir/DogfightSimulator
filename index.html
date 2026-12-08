@@ -3837,7 +3837,7 @@ const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANG
 // keep-out rectangles the last placement had.
 const _ind={a:new Float32Array(IND_MAX),len:new Float32Array(IND_MAX),th:new Float32Array(IND_MAX),d:new Float32Array(IND_MAX),
   rr:new Float32Array(IND_MAX),over:new Uint8Array(IND_MAX),behind:new Uint8Array(IND_MAX),order:new Int16Array(IND_MAX),
-  host:new Int16Array(IND_MAX),cnt:new Uint8Array(IND_MAX),lbl:new Uint8Array(IND_MAX),lx:new Float32Array(IND_MAX),ly:new Float32Array(IND_MAX),
+  hw:new Float64Array(IND_MAX),host:new Int16Array(IND_MAX),cnt:new Uint8Array(IND_MAX),lbl:new Uint8Array(IND_MAX),lx:new Float32Array(IND_MAX),ly:new Float32Array(IND_MAX),
   col:new Array(IND_MAX).fill(''),n:0,R:0,gx:0,gy:0,rMin:0,nk:0,w:0,h:0};
 // The count labels, made once so that drawing one allocates nothing, and their extents in the
 // font they are drawn in (half-width, then ascent and descent about the middle baseline, the
@@ -3859,8 +3859,10 @@ function indKeepArrow(nk,cx,cy,a,tip,base,half,p){if(nk>=IND_KEEP_MAX)return nk;
   _indKeep[o+2]=cx+Math.max(x0,x1,x2)+p+1;_indKeep[o+3]=cy+Math.max(y0,y1,y2)+p+1;return nk+1}
 const _indF=new THREE.Vector3();
 function indicatorColour(d){return d<IND_GUN_RANGE?'#ff3b30':d<LOCK_RANGE?'#ffd21f':'#d2d8de'}
-// Half the width of arc i as drawn: its dark band, which is the widest stroke.
-function indHalfWidth(i){return (_ind.th[i]+(_ind.behind[i]?4.5:3))/2}
+// hw: half the width of each arc as drawn (its dark band, the widest stroke), set by
+// placeIndicators. It was a function returning it, and a double returned from a call that is
+// not inlined is boxed on the heap: in some runs, on one layout, it measured 12.5 B a call,
+// steady for the life of the page (seen for several review rounds, and once taken for noise).
 // The placement's tests below take the radius they try from _indR[0], not as an argument:
 // a double passed to a call that is not inlined is boxed on the heap, and once the screen's
 // edge was tested too these calls stopped being inlined and measured 1.2-5.5 KB a call.
@@ -3872,14 +3874,14 @@ const _indR=new Float64Array(1);
 // the band's edges against the rectangle at each sample, as before, missed a corner that fell
 // between samples: 0.3 px, found in review.)
 function indOnKeep(i,nk){if(!nk)return false;
-  const I=_ind,r=_indR[0],gx=I.gx,gy=I.gy,W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
+  const I=_ind,r=_indR[0],gx=I.gx,gy=I.gy,W=I.hw[i],steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
   for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=gx+r*Math.sin(t),y=gy-r*Math.cos(t);
     for(let b=0;b<nk;b++){const o=b*4,dx=Math.max(_indKeep[o]-x,0,x-_indKeep[o+2]),dy=Math.max(_indKeep[o+1]-y,0,y-_indKeep[o+3]);
       if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
 // Whether arc i's band, drawn at radius r (_indR[0]), would reach past the edge of the screen: sampled
 // as in indOnKeep (between samples 1.5 px apart the arc bows out by under 0.01 px).
-function indOffScreen(i){const I=_ind,r=_indR[0],W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),half=I.len[i]/(2*r),a=I.a[i];
+function indOffScreen(i){const I=_ind,r=_indR[0],W=I.hw[i],steps=Math.max(2,Math.ceil(I.len[i]/1.5)),half=I.len[i]/(2*r),a=I.a[i];
   for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t);
     if(x<W||y<W||x>I.w-W||y>I.h-W)return true}
   return false}
@@ -3889,7 +3891,7 @@ function indOffScreen(i){const I=_ind,r=_indR[0],W=indHalfWidth(i),steps=Math.ma
 // Whether count c's label centred at (x,y) comes within 1 px of the band of any of the n arcs
 // as placed, by the sampling rule in indOnKeep.
 function indRectOnArcs(x,y,c){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_indLbl[L+1],x1=x+_indLbl[L],y1=y+_indLbl[L+2];
-  for(let i=0;i<I.n;i++){const r=I.rr[i],W=indHalfWidth(i),steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
+  for(let i=0;i<I.n;i++){const r=I.rr[i],W=I.hw[i],steps=Math.max(2,Math.ceil(I.len[i]/1.5)),lim=W+1+I.len[i]/steps/2,half=I.len[i]/(2*r),a=I.a[i];
     for(let k=0;k<=steps;k++){const t=a-half+2*half*k/steps,x=I.gx+r*Math.sin(t),y=I.gy-r*Math.cos(t),
       dx=Math.max(x0-x,0,x-x1),dy=Math.max(y0-y,0,y-y1);if(dx*dx+dy*dy<lim*lim)return true}}
   return false}
@@ -3915,8 +3917,8 @@ function indLabelOn(i,q,x,y,c,nk,w,h){const I=_ind,L=c*3,x0=x-_indLbl[L],y0=y-_i
 // The first of the first q arcs in the order, already placed, that arc i at radius r (_indR[0]) would
 // overlap (closer across the ring than their half-widths and along it than 2 px between
 // their caps), or -1.
-function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
-  for(let s=0;s<q;s++){const j=I.order[s],rj=I.rr[j],Wj=indHalfWidth(j);
+function indClash(i,q){const I=_ind,r=_indR[0],Wi=I.hw[i];
+  for(let s=0;s<q;s++){const j=I.order[s],rj=I.rr[j],Wj=I.hw[j];
     if(Math.abs(r-rj)>=Wi+Wj+1)continue;
     let da=Math.abs(I.a[i]-I.a[j]);if(da>Math.PI)da=Math.PI*2-da;
     const along=da*Math.min(r,rj)-I.len[i]*Math.min(r,rj)/(2*r)-I.len[j]*Math.min(r,rj)/(2*rj);
@@ -3942,7 +3944,8 @@ function indClash(i,q){const I=_ind,r=_indR[0],Wi=indHalfWidth(i);
 // It reads the ring from _ind rather than taking it as arguments: with them as arguments it
 // measured 25-37 B a call, believed to be the numbers boxed for a call that is not inlined.
 function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gr=rMin-17;
-  for(let q=0;q<n;q++){const i=I.order[q],W=indHalfWidth(i),lo=rMin+W,base=Math.max(R,lo),
+  for(let i=0;i<n;i++)I.hw[i]=(I.th[i]+(I.behind[i]?4.5:3))/2;
+  for(let q=0;q<n;q++){const i=I.order[q],W=I.hw[i],lo=rMin+W,base=Math.max(R,lo),
       top=Math.min(R,gr-4-W),nOut=IND_TIERS+Math.max(0,Math.floor((base-lo)/2)),nIn=lo>R?Math.max(0,Math.floor((top-IND_IN_MIN)/IND_STEP)+1):0;
     // The fallbacks' tests are kept from the search, not run again: run again after it, they
     // measured 100-120 B a call with eight arcs on one bearing.
@@ -4027,7 +4030,7 @@ function drawEnemyIndicators(gs,nearest,nk){
     const c=I.cnt[i],L=c*3,t=IND_COUNT_TXT[c];
     if(!_indLbl[L]){const m=hud.measureText(t);_indLbl[L]=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight)+1.5;
       _indLbl[L+1]=m.actualBoundingBoxAscent+1.5;_indLbl[L+2]=m.actualBoundingBoxDescent+1.5}
-    const hw=_indLbl[L],up=_indLbl[L+1],dn=_indLbl[L+2],hv=Math.max(up,dn),W=indHalfWidth(i),rr=I.rr[i],a=I.a[i],sn=Math.sin(a),cs=Math.cos(a),gr=I.rMin-17;
+    const hw=_indLbl[L],up=_indLbl[L+1],dn=_indLbl[L+2],hv=Math.max(up,dn),W=I.hw[i],rr=I.rr[i],a=I.a[i],sn=Math.sin(a),cs=Math.cos(a),gr=I.rMin-17;
     // The label's reach along the radius and along the ring.
     const er=Math.abs(sn)*hw+Math.abs(cs)*hv,et=Math.abs(cs)*hw+Math.abs(sn)*hv;
     let x=0,y=0,m=-1,fx=0,fy=0,fm=-1,sx=0,sy=0,sm=-1;
@@ -4155,7 +4158,12 @@ function drawHUD(){
   if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
     hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);mslA=_hb[HB_A];
     nk=indKeepArrow(nk,cx,cy,mslA,78,62,9,0)}
-  if(waveDisplayTimer>0&&nk<IND_KEEP_MAX){bannerExtent();const sub=waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0,
+  // The banner's timer steps here, once a frame, and whether it and its second line show is
+  // decided once from it, for its keep-out and its painting below alike: stepped at the
+  // painting, the keep-out kept room for a second line one frame after it stopped (a review).
+  if(waveDisplayTimer>0)waveDisplayTimer-=1/60;
+  const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
+  if(bnOn&&nk<IND_KEEP_MAX){bannerExtent();const sub=bnSub,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
     K[nk*4]=cx-bw;K[nk*4+1]=cy-140-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?cy-110+_bn.cd+3:sub===1?cy-110+_bn.ad+3:cy-140+_bn.td+3;nk++}
   // The heading tape (its box and the caret under it) and the radar (its disc, the N and S
@@ -4318,13 +4326,13 @@ function drawHUD(){
     hud.restore();hud.textAlign='left'}
 
   // Wave announcement
-  if(waveDisplayTimer>0){waveDisplayTimer-=1/60;const wa=Math.min(waveDisplayTimer/.3,1);
+  if(bnOn){const wa=Math.min(waveDisplayTimer/.3,1);
     hud.save();hud.globalAlpha=wa;hud.textAlign='center';
     hud.font='bold 36px Courier New';hud.fillStyle='#0ff';hud.shadowColor='#0ff';hud.shadowBlur=25;
     hud.fillText(waveDisplayText,cx,cy-140);
-    if(waveState==='active'&&waveDisplayTimer>1){hud.font='14px Courier New';hud.fillStyle='#8cf';hud.shadowBlur=0;
+    if(bnSub===1){hud.font='14px Courier New';hud.fillStyle='#8cf';hud.shadowBlur=0;
       hud.fillText(_bn.at,cx,cy-110)}
-    if(waveState==='cleared'){hud.font='16px Courier New';hud.fillStyle='#0f0';hud.shadowColor='#0f0';hud.shadowBlur=10;
+    if(bnSub===2){hud.font='16px Courier New';hud.fillStyle='#0f0';hud.shadowColor='#0f0';hud.shadowBlur=10;
       hud.fillText(WAVE_CLEARED_TXT,cx,cy-110)}
     hud.restore();hud.textAlign='left';hud.shadowBlur=0}
 

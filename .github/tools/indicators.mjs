@@ -20,7 +20,8 @@
  * boxes (strokeRect at their sizes, through the transform in force), the late texts (HULL
  * CRITICAL, PULL UP, the volume toast, the radar's range labels) and the count labels, so they
  * do not depend on the game's own sums for any of these. And every paint operation, with the
- * box in device space it can touch.
+ * box in device space it can touch; one whose box it does not work out (a passed Path2D,
+ * arcTo, an image) as the whole canvas.
  *
  * Checks, at every window size:
  *  - every live enemy has an arc, except one in the sight (on screen inside the ring, or
@@ -45,7 +46,8 @@
  *    rectangle that did would let the game report no room it does not lack;
  *  - draw order: everything the HUD paints after the first arc, but the indicators, lies
  *    inside a keep-out rectangle; an arc the game reports on a box has nothing but indicators
- *    painted after it; every other arc is drawn whole before the first box;
+ *    painted after it; every other arc is drawn whole before the first box; each count's
+ *    outline and fill come after every other paint, the arcs included;
  *  - no arc's band, round caps included, touches a box (a warning's text box or arrow, a line
  *    of the banner or of a kill notification, the heading tape, the radar) or the screen's
  *    edge, and no two arcs' bands touch, unless the game reports it found no room (`over`
@@ -62,19 +64,21 @@
  *    enemy above, eight enemies five of them within a few degrees, six, seven and eight on one
  *    bearing, targets 12, 25, 32 and 45 m ahead (the gun ring past the indicators' ring and
  *    then the screen's edge), two, five and (on a 1280x1400 screen) twelve kill
- *    notifications, two counts that came out on top of each other, and (at 640x360) an arc
+ *    notifications, two counts that came out on top of each other, HULL CRITICAL, PULL UP and
+ *    the volume toast up together, the banner on the frame its second line goes, and (at 640x360) an arc
  *    that needs the inner radii because of its own width; then a sweep: one enemy behind the camera at every 10 degrees from 100 to
  *    260 at 300, 900 and 2,000 m, with no target ahead or one at 20, 30, 100, 150, 400 or
  *    1,000 m (which sets the gun ring's size), under each combination of the warnings, at
  *    every window size;
  *  - the count's last fallback and the pull-in inside the gun ring, each on a layout of the
- *    game's own that needs it (a review found them), and the pull-in also on a forced
- *    placement whose premise is checked; every count drawn after everything else;
+ *    game's own that play can reach and that needs it (checked, for the pull-in), and the
+ *    pull-in also on a forced placement whose premise is checked;
  *  - no allocation: a sampling heap profile over 20,000 calls of drawEnemyIndicators, once
  *    it is optimised, finds under 1 B a call in it, where one object made each call would be
  *    16 B or more (and, as a check of the instrument, does find gunSight's; --self-test-leak
  *    plants one, and must fail, and --self-test-leak-top plants one in the drawing of the
- *    arcs on top, which the third layout takes).
+ *    arcs on top, which the third layout takes). One reading a layout, on the page as the
+ *    layouts before it left it.
  *
  * Renders go to .github/tools/out/indicators-<case>-<w>x<h>.png. Exits 1 on a failed
  * check or a page error.
@@ -129,16 +133,23 @@ const transform = html => {
       for(let q=0;q<I.n;q++){ const i=I.order[q]; I.rr[i]=spec[Math.min(q,spec.length-1)][0]; I.host[i]=-1; I.cnt[i]=1; I.over[i]=0; }
       for(let q=0;q<I.n;q++){ const h=spec[Math.min(q,spec.length-1)][1]; if(h>=0){ const i=I.order[q]; I.host[i]=I.order[h]; I.over[i]=1; I.cnt[I.order[h]]++; } } }; },
   mslDir(v){ missileThreatDir.set(...v).normalize(); },
+  // The texts drawn after the indicators that come and go, all up: the hull under 30 (HULL
+  // CRITICAL), the jet under 60 m (PULL UP: the jet and the camera are moved down together, so
+  // the pose is kept) and the volume toast. late(false) puts everything back.
+  late(on){ if(on){ const dy=55-playerJet.position.y; this.lateSaved={dy,hp:player.hp,t:audioToastUntil};
+      playerJet.position.y+=dy;camera.position.y+=dy;playerJet.updateMatrixWorld();camera.updateMatrixWorld();player.hp=25;audioToastUntil=performance.now()+1e6; }
+    else if(this.lateSaved){ const S=this.lateSaved; playerJet.position.y-=S.dy;camera.position.y-=S.dy;playerJet.updateMatrixWorld();camera.updateMatrixWorld();
+      player.hp=S.hp;audioToastUntil=S.t;this.lateSaved=null; } },
   // Threats from world directions, for the warning arrows' check: an enemy round 100 m out
   // (INCOMING) and a missile 1,400 m out, along incDir and mslDir from the jet.
   threatWorld(incDir, mslDir){ incomingThreat=!!incDir; if(incDir) threatPos.set(...incDir).normalize().multiplyScalar(100).add(playerJet.position);
     missileThreat=mslDir?1400:0; if(mslDir) missileThreatDir.set(...mslDir).normalize(); },
   threat(inc, msl){ incomingThreat=!!inc; threatPos.set(.3,-.2,-1).normalize().applyQuaternion(playerJet.quaternion).multiplyScalar(100).add(playerJet.position);
     missileThreat=msl||0; missileThreatDir.set(-.6,-.3,.7).normalize().applyQuaternion(playerJet.quaternion); },
-  // The wave banner, as startWave and the wave's end put it up (state 'active' or 'cleared').
-  // n kill notifications, fresh.
+  // The wave banner, as startWave and the wave's end put it up (state 'active' or 'cleared'),
+  // or with t left on its timer. n kill notifications, fresh.
   kills(n){ killNotifications.length=0; for(let k=0;k<n;k++) addKillNotification(100*(k+1), 2); },
-  banner(text, state){ waveDisplayText=text||''; waveDisplayTimer=text?3:0; if(state) waveState=state; },
+  banner(text, state, t){ waveDisplayText=text||''; waveDisplayTimer=text?t||3:0; if(state) waveState=state; },
   draw(render){ drawHUD(); if(render) composer.render(); },
   sight: gunSight, nearest: findNearestEnemy,
   // For the allocation check, with two keep-out boxes set below the cross so that the
@@ -160,8 +171,7 @@ window.__g = {`);
 };
 
 const [W0, H0] = SIZES[0];
-// The game, started and flown up clear of the ground; boot() is called again for the allocation
-// check's second look, on a fresh page (see there).
+// The game, started and flown up clear of the ground.
 let game, p;
 async function boot() {
   game = await openGame({ transform: h => transform(h), viewport: { width: W0, height: H0 } });
@@ -196,6 +206,10 @@ const CASES = {
   warnoblique: { warn: 'i', list: [{ cam: [140, 300] }, { cam: [128, 900] }] },
   banner: { banner: ['WAVE 3', 'active'], list: [{ at: [30, 0, 1200], dir: 0 }, { at: [30, -300, 900] }, { cam: [8, 700] }] },
   cleared: { banner: ['WAVE 3 CLEARED', 'cleared'], list: [{ at: [30, 0, 1200], dir: 0 }, { at: [30, 500, 700] }] },
+  // The banner on the frame its second line goes: its timer 1.01, a frame's step from under 1.
+  // Its keep-out kept room for that line one frame after it was last painted, and pushed an arc
+  // out for it (a review); the keep-out's padding check sees the excess.
+  bannerend: { banner: ['WAVE 9', 'active', 1.01], bannerLines: 1, list: [{ at: [30, 0, 1200], dir: 0 }, { cam: [305, 300] }, { cam: [20, 500] }] },
   // Eight on one bearing, 300-440 m from the camera, with both warnings and the banner up:
   // at 800x600 there is room for one, and the rest are merged into it with a count (review).
   stack: { warn: 'im', banner: ['WAVE 3', 'active'], list: [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ cam: [165, 300 + 20 * k] })) },
@@ -211,6 +225,10 @@ const CASES = {
   // 800x600 six arcs are on the warnings' boxes and a count on MISSILE's, which was drawn under
   // it and could not be seen (review).
   countbox: { pose: { bank: -60, pull: 0 }, warn: 'im', banner: ['WAVE 9', 'active'], list: [0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [135, 300 + 20 * k] })) },
+  // HULL CRITICAL, PULL UP and the volume toast all up, with contacts above, towards them: no
+  // other case drew them, so their keep-outs went untested (a review removed one, and nothing
+  // failed).
+  late: { late: true, list: [-30, -15, 0, 15, 30].map((b, k) => ({ cam: [b < 0 ? b + 360 : b, 300 + 200 * k] })) },
   // Two kill notifications up, with enemies above to either side, where they sit (review).
   kills: { kills: 2, list: [-70, -60, -50, -40, 40, 50, 60, 70].map((b, k) => ({ cam: [b < 0 ? b + 360 : b, 300 + 200 * k] })) },
   // Five kill notifications, both warnings and the banner, and a target 34 m ahead, so the
@@ -250,9 +268,10 @@ const angDiff = (a, b) => { let d = Math.abs(a - b) % 360; return d > 180 ? 360 
 // Puts the enemies in `list` round the jet, sets the warnings and banner, draws the HUD with
 // the recorder on, and returns what was drawn and the game's state. Runs in the page, so the
 // sweep below can make hundreds of these in one call.
-const installSnap = () => p.evaluate(() => { window.__x.snap = (list, warn, banner, render, kills, pose) => {
+const installSnap = () => p.evaluate(() => { window.__x.snap = (list, warn, banner, render, kills, pose, late) => {
   const X = window.__x, G = window.__g, T = G.THREE, j = G.jet, cam = G.camera, I = X.ind;
   X.clear(); if (pose) X.pose(pose.bank, pose.pull); else X.snapCam();
+  if (late) X.late(true);
   for (const c of list) { const e = X.spawn();
     if (c.cam) { const b = c.cam[0] * Math.PI / 180;
       e.mesh.position.copy(cam.localToWorld(new T.Vector3(Math.sin(b), Math.cos(b), .5).normalize().multiplyScalar(c.cam[1]))); }
@@ -280,11 +299,12 @@ const installSnap = () => p.evaluate(() => { window.__x.snap = (list, warn, bann
     const loc = cam.worldToLocal(e.mesh.position.clone());
     return { d: rel.length(), front: loc.z < -1, sx: (v.x * .5 + .5) * w, sy: (-v.y * .5 + .5) * h, camDir: Math.atan2(loc.x, loc.y) * 180 / Math.PI,
       behindJet: rel.dot(fwd) < 0, nearest: e === nearest }; });
+  if (late) X.late(false);
   if (pose) X.unpose();
   return { arcs, en, strokes: rec.strokes, boxes: rec.boxes, labels: rec.labels, paints: rec.paints, keeps, R: I.R, gx: I.gx, gy: I.gy, ring: gs.ring, w, h, IND_GUN_RANGE: X.IND_GUN_RANGE, LOCK_RANGE: X.LOCK_RANGE };
 }; });
 await installSnap();
-const snap = (c, render = false) => p.evaluate(([l, w, b, r, k, o]) => window.__x.snap(l, w, b, r, k, o), [c.list, c.warn, c.banner, render, c.kills, c.pose || null]);
+const snap = (c, render = false) => p.evaluate(([l, w, b, r, k, o, t]) => window.__x.snap(l, w, b, r, k, o, t), [c.list, c.warn, c.banner, render, c.kills, c.pose || null, !!c.late]);
 async function place(list) { await snap({ list }); }
 async function read() { return p.evaluate(() => { const X = window.__x, I = X.ind, gs = X.sight();
   const arcs = []; for (let i = 0; i < I.n; i++) arcs.push({ a: I.a[i] * 180 / Math.PI, rr: I.rr[i] });
@@ -342,27 +362,19 @@ async function measure(list) {
   const sg = await profile(p, () => { const X = window.__x; for (let i = 0; i < 20000; i++) X.sight(); });
   return { own: sum(nd), sight: sg.gunSight || 0, drawn: sum(real) };
 }
-// Some runs read 12.5 B a call in the second layout, steady within the page, on this code and
-// on code before it alike (TODO.md); its cause is not known. So a reading over the limit is
-// taken again on a freshly loaded page, compiled afresh, and the check fails only if that is
-// over too. A leak planted in the function (--self-test-leak) is over both times.
+// One reading each, on the page as the layouts before it left it: no second look on a fresh
+// page, which would lose an allocation that the page's history brings on (a review planted
+// one). Some runs once read 12.5 B a call in the second layout, steady within the page, charged
+// to indHalfWidth: a double returned from a call that is not inlined, boxed. The half-widths
+// are an array now (TODO.md).
 // The third layout is the labelbox case's contacts, four arcs with no room clear of the boxes,
 // so that the arcs drawn on top are drawn and profiled (a review found the first two never
 // took that branch); --self-test-leak-top plants a leak there, which it must catch.
-const retried = [];
 const MEASURED = [['eight enemies', CASES.eight.list], ['eight on one bearing', CASES.stack.list], ['four on a box', CASES.labelbox.list]];
 for (const [lname, list] of MEASURED) {
-  let m = await measure(list);
-  const say = (m, how) => console.log(`sampled allocations, 20,000 calls, ${lname}${how}: drawEnemyIndicators ${m.drawn} B, up to its drawing ${m.own} B; ` +
+  const m = await measure(list);
+  console.log(`sampled allocations, 20,000 calls, ${lname}: drawEnemyIndicators ${m.drawn} B, up to its drawing ${m.own} B; ` +
     `gunSight ${m.sight} B (instrument check)`);
-  say(m, '');
-  if (m.own >= 20000 || m.drawn >= 20000) {
-    const first = { game, p };
-    await boot(); await installSnap();
-    m = await measure(list); say(m, ', again on a fresh page'); retried.push(lname);
-    for (const [k, v] of game.errors) first.game.errors.set(k, (first.game.errors.get(k) || 0) + v);
-    await game.close(); ({ game, p } = first);
-  }
   check(m.sight > 100000, 'the heap profile found little or no allocation in gunSight: the instrument does not work');
   check(m.own < 20000, `${lname}: drawEnemyIndicators allocates before it draws: ${(m.own / 20000).toFixed(1)} B a call`);
   check(m.drawn < 20000, `${lname}: drawEnemyIndicators allocates: ${(m.drawn / 20000).toFixed(1)} B a call`);
@@ -374,7 +386,7 @@ for (const [lname, list] of MEASURED) {
 
 // What the HUD draws, recorded from its context while window.__rec is set (see the header),
 // and the warning arrows (see their check, below).
-await p.evaluate(() => { const c = document.getElementById('hud-canvas').getContext('2d'); let T = [0, 0], A = 0, path = [], pb = null, lines = false;
+await p.evaluate(() => { const c = document.getElementById('hud-canvas').getContext('2d'); let T = [0, 0], A = 0, path = [], pb = null, lines = false, unb = false;
   window.__arrows = {}; window.__rec = null;
   const tr = c.translate.bind(c), ro = c.rotate.bind(c), mv = c.moveTo.bind(c), arc = c.arc.bind(c), fr = c.fillRect.bind(c), ft = c.fillText.bind(c),
     bp = c.beginPath.bind(c), st = c.stroke.bind(c), lt = c.lineTo.bind(c), rc = c.rect.bind(c), sr = c.strokeRect.bind(c), stx = c.strokeText.bind(c);
@@ -400,6 +412,23 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     const adv = rectBox(ax, y, m.width, 0);
     return { ...ink, rx0: Math.min(ink.x0, adv.x0), rx1: Math.max(ink.x1, adv.x1), ry1: Math.max(ink.y1, adv.y1), base: adv.y1 }; };
   c.lineTo = (x, y) => { if (window.__rec) { pb = grow(pb, x, y); lines = true; } lt(x, y); };
+  // The other path operations, so that no part of a path is left out of its box: the curves by
+  // their control points (a curve lies inside them), an ellipse by its larger radius, a rounded
+  // rectangle by its rectangle. arcTo, a passed Path2D, an image and pixels put directly are not
+  // worked out: each is recorded as covering the whole canvas, so one painted after the arcs
+  // fails the containment check rather than going unseen (a review filled a Path2D over the
+  // arcs, which the recorder did not see). clearRect erases what is under it, an arc included,
+  // so it counts as a paint.
+  const ALL = { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
+  const wrap = (name, f) => { const o = c[name].bind(c); c[name] = (...a) => { if (window.__rec) f(...a); return o(...a); }; };
+  wrap('ellipse', (x, y, rx, ry) => { const m = Math.max(Math.abs(rx), Math.abs(ry)); pb = grow(grow(pb, x - m, y - m), x + m, y + m); });
+  wrap('quadraticCurveTo', (a, b, x, y) => { pb = grow(grow(pb, a, b), x, y); lines = true; });
+  wrap('bezierCurveTo', (a, b, d, e, x, y) => { pb = grow(grow(grow(pb, a, b), d, e), x, y); lines = true; });
+  wrap('roundRect', (x, y, w, h) => { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); lines = true; });
+  wrap('arcTo', () => { unb = true; });
+  wrap('clearRect', (x, y, w, h) => paint('clearRect', rectBox(x, y, w, h), 0));
+  wrap('drawImage', () => paint('drawImage', ALL, 0));
+  wrap('putImageData', () => paint('putImageData', ALL, 0));
   c.rect = (x, y, w, h) => { if (window.__rec) { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); lines = true; } rc(x, y, w, h); };
   c.strokeRect = (x, y, w, h) => { const R = window.__rec;
     if (R) { const b = rectBox(x, y, w, h), e = c.lineWidth / 2 * scale(); paint('strokeRect', b, e);
@@ -428,13 +457,15 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
   // Strokes as they reach the canvas: the arcs in the path when stroke() is called, with the
   // style then in force. Only the indicators stroke with round caps; each is a dark band
   // (#001018, the widest stroke) followed by its arc in colour, one solid or two thin lines.
-  c.beginPath = () => { path = []; pb = null; lines = false; bp(); };
+  c.beginPath = () => { path = []; pb = null; lines = false; unb = false; bp(); };
   c.arc = (x, y, r, a0, a1, ccw) => { path.push({ x, y, r, a0, a1 });
     if (window.__rec) pb = grow(grow(grow(grow(pb, x - r, y - r), x + r, y - r), x - r, y + r), x + r, y + r);
     arc(x, y, r, a0, a1, ccw); };
-  c.stroke = (...a) => { const R = window.__rec;
-    if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ seq: R.seq = (R.seq || 0) + 1, ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
-    if (R) paint('stroke', pb, c.lineWidth / 2 * (lines ? 2 : 1) * scale(), c.lineCap === 'round');
+  c.stroke = (...a) => { const R = window.__rec, P = a[0] instanceof Path2D;
+    if (R && P) paint('stroke(Path2D)', ALL, 0);
+    else if (R && unb) paint('stroke with arcTo', ALL, 0);
+    else { if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ seq: R.seq = (R.seq || 0) + 1, ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
+      if (R) paint('stroke', pb, c.lineWidth / 2 * (lines ? 2 : 1) * scale(), c.lineCap === 'round'); }
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
   // The heading tape, 300x24 with a 1 px outline and a caret below it to 6 px under its box.
@@ -445,9 +476,9 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     fr(x, y, w, h); };
   // The radar's disc: the HUD's only filled circle of radius 87.
   const fl = c.fill.bind(c);
-  c.fill = (...a) => { const R = window.__rec;
-    if (R) paint('fill', pb, 0);
-    if (R) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
+  c.fill = (...a) => { const R = window.__rec, P = a[0] instanceof Path2D;
+    if (R) paint(P ? 'fill(Path2D)' : unb ? 'fill with arcTo' : 'fill', P || unb ? ALL : pb, 0);
+    if (R && !P) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
     fl(...a); };
   // Text to keep clear of, as measured in the font it is drawn in and where it is drawn.
   c.fillText = (t, x, y, mw) => { const R = window.__rec;
@@ -629,9 +660,13 @@ function verify(name, list, r, size) {
         check(!after.length, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px is on a box, and ${after.length} paint operations come after it (${after.slice(0, 3).map(o => o.what).join(', ')})`); }
       else check(last < firstBox, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px is clear of the boxes but drawn (in part) after one`); }
     // The count labels are drawn last of all, over their arcs and over a box they could not
-    // keep off (a review found one under MISSILE's box, invisible, while its arcs were on top).
-    const lastOther = Math.max(0, ...r.paints.filter(o => !o.ind).map(o => o.seq));
-    for (const L of r.labels) check(L.seq > lastOther, `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) is drawn before something else the HUD paints, so under it`);
+    // keep off (a review found one under MISSILE's box, invisible, while its arcs were on top):
+    // both parts of each, its outline and its fill, after every other paint, the arcs' strokes
+    // included (a review drew the counts before the arcs on top, and the outline alone early,
+    // and the check, on the fill against the HUD's other paints, passed both).
+    const isCount = o => /^(strokeText|fillText) \u00d7\d+$/.test(o.what), others = r.paints.filter(o => !isCount(o));
+    const lastOther = others.reduce((m, o) => o.seq > m.seq ? o : m, { seq: 0, what: 'nothing' });
+    for (const o of r.paints) if (isCount(o)) check(o.seq > lastOther.seq, `${tag}: ${o.what} at (${((o.x0 + o.x1) / 2).toFixed(0)}, ${((o.y0 + o.y1) / 2).toFixed(0)}) is painted before ${lastOther.what}, so under it`);
     const start = Math.min(Infinity, ...r.strokes.map(x => x.seq));
     for (const o of r.paints) { if (o.seq < start || o.ind || o.x1 < 0 || o.y1 < 0 || o.x0 > r.w || o.y0 > r.h) continue;
       check(r.keeps.some(k => o.x0 >= k.x0 - .5 && o.y0 >= k.y0 - .5 && o.x1 <= k.x1 + .5 && o.y1 <= k.y1 + .5),
@@ -690,7 +725,14 @@ function verify(name, list, r, size) {
     if (kinds.every(k => CENTRED.has(k))) { const cx = r.w / 2, hw = Math.max(cx - bb.x0, bb.x1 - cx); bb.x0 = cx - hw; bb.x1 = cx + hw; }
     const ex = [bb.x0 - k.x0, bb.y0 - k.y0, k.x1 - bb.x1, k.y1 - bb.y1];
     keepSeen[kind] = ex.map((e, i) => Math.max(e, (keepSeen[kind] || [-1e9, -1e9, -1e9, -1e9])[i]));
-    check(pad && ex.every((e, i) => e <= pad[i]), `${tag}: the keep-out rectangle for ${kind} reaches past what it holds by ${ex.map(e => e.toFixed(1)).join(', ')} px (left, top, right, bottom), more than ${pad ? pad.join(', ') : 'any'}`); }
+    check(pad && ex.every((e, i) => e <= pad[i]), `${tag}: the keep-out rectangle for ${kind} reaches past what it holds by ${ex.map(e => e.toFixed(1)).join(', ')} px (left, top, right, bottom), more than ${pad ? pad.join(', ') : 'any'}`);
+    // The radar's right edge is 3 px past its disc or 1 px past its outer range label's ink,
+    // whichever is farther, and is checked against that to 0.5 px: the cap above, 3.5 px for
+    // the disc, let a rectangle 1 px too wide through where the label sets the edge (a review).
+    if (kinds.includes('radar')) { const disc = held.find(x => x.what === 'radar'), lab = held.filter(x => /^"[123]000m"$/.test(x.what));
+      if (disc) { const want = Math.max(disc.x1 + 3, ...lab.map(x => x.x1 + 1));
+        check(k.x1 <= want + .5, `${tag}: the radar's keep-out rectangle reaches ${(k.x1 - want).toFixed(2)} px further right than 3 px past its disc and 1 px past its range labels' ink`); } }
+    (r.keepKinds ||= []).push({ ...k, kind }); }
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const m = dist(B[i], B[j]);
     if (m < (B[i].lw + B[j].lw) / 2) { tot.onArc++;
@@ -715,17 +757,22 @@ function verify(name, list, r, size) {
     const prior = hosts.filter(o => o.ord < hb.ord).map(o => r.labels.find(P => P.x === r.arcs[o.k].lx && P.y === r.arcs[o.k].ly)).filter(Boolean);
     const gr = Math.max(r.ring, 3), inner = hb.r < gr, drawn = labelOn(L, B, r.boxes, 0, 0, gr, 1.25, 1.25, r.gx, r.gy, r.w, r.h, inner, prior, 0);
     check(!(drawn & ~a.lbl), `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) is on ${ON(drawn & ~a.lbl)}, and the game does not say so`);
-    if (!a.lbl) continue;
     const contract = Q => labelOn(Q, B, r.keeps, 1.01, 2, gr, 3.01, 2.51, r.gx, r.gy, r.w, r.h, inner, prior, 1.01);
     check(!(a.lbl & ~contract(L)), `${tag}: the count ×${L.n} says it is on ${ON(a.lbl & ~contract(L))}, and is not`);
     const hw = Math.max(L.x - L.x0, L.x1 - L.x), up = L.y - L.y0, dn = L.y1 - L.y, hv = Math.max(up, dn), W = hb.lw / 2, rr = hb.r, ab = hb.mid * Math.PI / 180,
       sn = Math.sin(ab), cs = Math.cos(ab), er = Math.abs(sn) * hw + Math.abs(cs) * hv, et = Math.abs(cs) * hw + Math.abs(sn) * hv, halfA = (hb.a1 - hb.a0) / 2;
-    const spots = [rr + W + 3 + er, rr - W - 3 - er].map(lr => [r.gx + lr * sn, r.gy - lr * cs])
-      .concat([1, -1].map(sg => { const u = ab + sg * (halfA + (W + 3 + et) / rr), su = Math.sin(u), cu = Math.cos(u); let lr = rr;
+    const ringPlace = (sg, pull) => { const u = ab + sg * (halfA + (W + 3 + et) / rr), su = Math.sin(u), cu = Math.cos(u); let lr = rr;
         // Inside the gun ring, pulled in until the far corner is 4 px inside its line, as the game does.
-        if (inner) for (let z = 0; z < 3; z++) { const fr = Math.hypot(Math.abs(lr * su) + hw, Math.abs(lr * cu) + hv) - (gr - 4); if (fr <= 0) break; lr -= fr; }
-        return [r.gx + lr * su, r.gy - lr * cu]; }))
-      .map(([x, y]) => { x = Math.round(x); y = Math.round(y); return { x, y, x0: x - hw, y0: y - up, x1: x + hw, y1: y + dn }; });
+        if (pull && inner) for (let z = 0; z < 3; z++) { const fr = Math.hypot(Math.abs(lr * su) + hw, Math.abs(lr * cu) + hv) - (gr - 4); if (fr <= 0) break; lr -= fr; }
+        return [r.gx + lr * su, r.gy - lr * cu]; },
+      box = ([x, y]) => { x = Math.round(x); y = Math.round(y); return { x, y, x0: x - hw, y0: y - up, x1: x + hw, y1: y + dn }; };
+    const spots = [rr + W + 3 + er, rr - W - 3 - er].map(lr => [r.gx + lr * sn, r.gy - lr * cs]).concat([1, -1].map(sg => ringPlace(sg, true))).map(box);
+    // The four places, and the two along the ring not pulled in, with what each is surely on by
+    // the game's own test (margins a hair inside its own), for the pull-in's case below.
+    const surely = Q => labelOn(Q, B, r.keeps, .99, .99, gr, 2.99, 2.49, r.gx, r.gy, r.w, r.h, inner, prior, .99);
+    (r.countPlaces ||= []).push({ k: hb.k, inner, at: spots.findIndex(Q => Q.x === L.x && Q.y === L.y), places: spots.map(surely),
+      unpulled: [1, -1].map(sg => surely(box(ringPlace(sg, false)))) });
+    if (!a.lbl) continue;
     const free = spots.find(Q => !contract(Q));
     check(!free, `${tag}: the count ×${L.n} is on ${ON(a.lbl)}, but (${free?.x}, ${free?.y}) is clear`);
     const clearOfSight = spots.find(Q => !(contract(Q) & 28)), onScreen = spots.find(Q => !(contract(Q) & 8));
@@ -742,11 +789,16 @@ for (const [w, h] of SIZES) {
     verify(name, c.list, r, `${w}x${h}`);
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
-        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.banner ? 2 : 0], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
+        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
         'heading tapes': [/^heading tape$/, 1], 'radar discs': [/^radar$/, 1], 'radar captions': [/^"(RADAR|\u25B2 JET|\u25C6 MSL)"$/, 3],
-        'panels and corner boxes': [/ (panel|box)$/, 4], 'radar range labels': [/^"[123]000m"$/, 3] };
+        'panels and corner boxes': [/ (panel|box)$/, 4], 'radar range labels': [/^"[123]000m"$/, 3],
+        'late texts': [/^"(WARNING: HULL CRITICAL|PULL UP|AUDIO MUTED|VOLUME \[.*)"$/, c.late ? 3 : 0] };
       for (const [k, [re, want]] of Object.entries(kinds)) { const n = r.boxes.filter(b => re.test(b.what)).length;
-        check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); } }
+        check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); }
+      // Each late text in a rectangle of its own kind, not covered by chance by another's.
+      if (c.late) for (const x of r.boxes.filter(b => kinds['late texts'][0].test(b.what)))
+        check((r.keepKinds || []).some(k => k.kind === 'text' && x.x0 >= k.x0 - .5 && x.y0 >= k.y0 - .5 && x.x1 <= k.x1 + .5 && x.y1 <= k.y1 + .5),
+          `${name} ${w}x${h}: ${x.what} is in no keep-out rectangle of the late texts' own`); }
     if (RENDER) { const f = join(OUT, `indicators-${name}-${w}x${h}.png`); await p.screenshot({ path: f }); shots.push(f); }
     console.log(`${w}x${h} ${name.padEnd(11)} ring ${r.R.toFixed(0)} px about (${r.gx.toFixed(0)}, ${r.gy.toFixed(0)}), centre (${w / 2}, ${h / 2}): ` +
       r.arcs.map(a => `${a.a.toFixed(0)}°/${a.d.toFixed(0)}m${a.behind ? 'h' : ''}${Math.abs(a.rr - r.R) > .5 ? '@' + a.rr.toFixed(0) : ''}${a.over ? '!' + a.over : ''}${a.cnt > 1 ? '×' + a.cnt + ` at (${a.lx}, ${a.ly})` + (a.lbl ? '?' + a.lbl : '') : ''}`).join(' ') +
@@ -801,11 +853,13 @@ for (const [w, h] of SIZES) {
 // The count's last fallback: a place on the screen when every place clear of the sight is off
 // it. Since the corner panels are keep-outs the game's own placement reaches it (a review,
 // which found 8 of 8,640 layouts at 800x600): a target 26 m ahead, so a gun ring of about
-// 373 px, seven contacts at -90 degrees, both warnings and the banner, pulled up for 30
-// frames. The count lands on the FLIGHT DATA panel and the gun ring's line, on the screen.
-// (Before that no layout searched reached it, and the tool forced a placement instead.)
+// 373 px, seven contacts at -90 degrees, both warnings, pulled up for 30 frames. The count
+// lands on the FLIGHT DATA panel and the gun ring's line, on the screen. (Before that no layout
+// searched reached it, and the tool forced a placement instead.) Without the banner, which
+// with a missile up is not reached in play (a review: a wave's banner is gone before its
+// enemies may launch, and the last wave's missiles are spent before it goes up).
 { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
-  const c = { pose: { bank: 0, pull: 30 }, warn: 'im', banner: ['WAVE 9', 'active'],
+  const c = { pose: { bank: 0, pull: 30 }, warn: 'im',
     list: [{ at: [26, 0, 3] }, ...[0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [-90, 300 + 20 * k] }))] };
   const r = await snap(c, RENDER); verify('fallback', c.list, r, '800x600');
   const a = r.arcs.find(a => a.cnt > 1), L = a && r.labels.find(L => L.x === a.lx && L.y === a.ly);
@@ -814,17 +868,24 @@ for (const [w, h] of SIZES) {
     `800x600 fallback: the count should be on the screen, on the sight: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}` : 'no count'}`);
   if (RENDER) { const f = join(OUT, 'indicators-fallback-800x600.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
-// The pull-in on the game's own placement (a review found 7 of 8,640 layouts that need it, all
-// at 640x360): a target 32 m ahead, pulled up for 60 frames, five contacts at 45 degrees, both
-// warnings and the banner up. The
-// count goes past the arc's end along the ring, pulled in clear of the gun ring's line; the
-// label check in verify, whose places include the pull-in, fails a game without it.
+// The pull-in on the game's own placement, in a layout play reaches: level at 640x360, a
+// missile warning, a target 32 m ahead and five contacts at 35 degrees, 300-380 m behind the
+// camera (a search of 2,304 layouts without the banner found 22 that need it, all with the
+// missile warning up). The count goes past the arc's end along the ring, pulled in clear of the
+// gun ring's line. The case is checked to need it: the places outside and inside the arc, and
+// both along the ring not pulled in, are each surely on something by the game's own test, so a
+// game without the pull-in cannot put the count clear. (It was a layout with the banner's
+// second line and a missile up together, which play does not reach, and which needed the
+// pull-in only for a banner reading "0 HOSTILES INBOUND": a review.)
 { await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(200);
-  const c = { pose: { bank: 0, pull: 60 }, warn: 'im', banner: ['WAVE 9', 'active'], list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3, 4].map(k => ({ cam: [45, 300 + 20 * k] }))] };
+  const c = { warn: 'm', list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3, 4].map(k => ({ cam: [35, 300 + 20 * k] }))] };
   const r = await snap(c, RENDER); verify('pullin', c.list, r, '640x360');
-  const a = r.arcs.find(a => a.cnt > 1);
-  console.log(`640x360 pullin: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}, its arc at ${a.rr.toFixed(1)} px` : 'no count'}, gun ring ${r.ring.toFixed(1)} px`);
+  const a = r.arcs.find(a => a.cnt > 1), ai = r.arcs.indexOf(a), cp = (r.countPlaces || []).find(x => x.k === ai);
+  console.log(`640x360 pullin: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}, its arc at ${a.rr.toFixed(1)} px` : 'no count'}, gun ring ${r.ring.toFixed(1)} px` +
+    (cp ? `; places (outside, inside, along each way) surely on ${cp.places.join(', ')}, along the ring not pulled in ${cp.unpulled.join(', ')}; taken: ${cp.at}` : ''));
   check(a && a.rr < Math.max(r.ring, 3) && a.lbl === 0, `640x360 pullin: a count for an arc inside the gun ring should be clear: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}, its arc at ${a.rr.toFixed(1)} px` : 'no count'}`);
+  check(cp && cp.at >= 2 && cp.places[0] && cp.places[1] && cp.unpulled.every(m => m),
+    `640x360 pullin: the case no longer needs the pull-in: ${cp ? `places surely on ${cp.places.join(', ')}, not pulled in ${cp.unpulled.join(', ')}, taken ${cp.at}` : 'no count'}`);
   if (RENDER) { const f = join(OUT, 'indicators-pullin-640x360.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
 // A count for an arc inside the gun ring, when its places along the ring would graze the
@@ -997,8 +1058,5 @@ const errors = [...game.errors];
 await game.close();
 if (RENDER) console.log(`renders in ${OUT}`);
 for (const [k, n] of errors) fails.push(`page: ${k} x${n}`);
-// The allocation check's second look, said where it is seen: a pattern of these is worth
-// looking into even while the runs pass (a review).
-if (retried.length) console.log(`NOTE: the allocation check read over the limit and looked again on a fresh page, for ${retried.join(', ')}`);
 if (fails.length) { console.error(`FAIL (${fails.length})`); for (const f of fails) console.error('  ' + f); process.exit(1); }
 console.log('PASS');

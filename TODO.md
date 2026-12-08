@@ -521,9 +521,14 @@ still passes, and a playtest finds it useful rather than cluttered.
   and with INCOMING alone as well as with both warnings. 175 of them have a
   target at 100 m and 49 at 150 m; the other 160, with a target at 20 or 30 m,
   point down at INCOMING's box and the radar (270 before the inner radii went
-  down to 40 px). The arc then sits under the box, which is drawn
-  after it. Whether such an arc should go beyond the box instead is a design
-  call not yet made (a review suggests beyond, clamped to the screen). Two kill
+  down to 40 px). Such an arc is drawn last in `drawHUD`
+  (`drawIndicatorsOnTop`), on top of the boxes: under them it was hidden or
+  faint. It crosses a few letters of a warning, which stay readable, except
+  where several merge on one box: in the `labelbox` case at 800×600 four
+  cover the last two letters of INCOMING. The repository owner chose this
+  over moving the arc beyond the box, which was prototyped: it helped at
+  1280×720 but at 800×600 usually found no room on the screen past the box
+  either. Two kill
   notifications up at once leave no room for most arcs above the sight. Six
   enemies on one bearing with both warnings up merge four into one arc at
   800×600 and three at the other sizes; eight on one bearing with the banner
@@ -590,6 +595,8 @@ the radar's caption measured as drawn, and the count labels.
   by a margin), and where the arc was put it must be near what it says it is
   on. Two layouts a review built, which an earlier version of this check
   passed, must be caught.
+- An arc the game reports on a box must be drawn after every box, and every
+  other arc before the first, from the order the recorder saw them in.
 - Every arc merged into another must be counted in the label beside that one,
   and the label must touch nothing the game does not report, the counts placed
   before it included, and only where none of its four places is surely
@@ -651,6 +658,8 @@ added, which none of the others touches):
   is known to need the pull-in now either, so the tool forces the review's
   `close0` placement from before the inner radii changed, at 800×600, and
   checks the count takes a place along the ring.
+- Arcs on a box drawn in the first pass, under the boxes (417, one for each
+  arc the game reports on a box), and every arc drawn last (3,154).
 
 9bf396d, 3ff5bf8 and
 43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes

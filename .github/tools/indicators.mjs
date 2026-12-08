@@ -133,7 +133,7 @@ const transform = html => {
   keepBoxes(){ if(typeof _indKeep==='undefined') return; const K=_indKeep, cx=innerWidth/2, cy=innerHeight/2;
     K.set([cx-65,cy+58,cx+65,cy+86, cx-90,cy+94,cx+90,cy+138]); },
   placeInd: typeof placeIndicators==='function'?placeIndicators:null,
-  drawInd(){ drawEnemyIndicators(gunSight(), findNearestEnemy(), 2); },
+  drawInd(){ drawEnemyIndicators(gunSight(), findNearestEnemy(), 2); if(typeof drawIndicatorsOnTop==='function') drawIndicatorsOnTop(); },
   noDraw(){ __indNoDraw(gunSight(), findNearestEnemy(), 2); },
   // The sight's inRange for a target sat still at d metres straight ahead.
   reachAt(d){ const e=enemies[0], p=e.mesh.position.clone(), v=e.velocity.clone();
@@ -292,7 +292,7 @@ async function profile(page, fn) {
 // number in it is boxed, which says nothing about the game in play.
 const many = name => p.evaluate(n => { const X = window.__x; for (let i = 0; i < 20000; i++) { X[n](); X.sight(); } }, name);
 // Everything drawEnemyIndicators calls of its own, as well as itself.
-const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indRectOnArcs', 'indLabelOn'];
+const HELPERS = ['indicatorColour', 'hudBearing', 'placeIndicators', 'indOnKeep', 'indClash', 'indHalfWidth', 'indRectOnArcs', 'indLabelOn', 'drawIndArc', 'drawIndicatorsOnTop'];
 const sum = (by, f) => [f, ...HELPERS].reduce((t, k) => t + (by[k] || 0), 0);
 // Two layouts: the eight-enemy case, and eight on one bearing below the two boxes, which
 // takes the fallbacks and draws a count.
@@ -347,7 +347,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
       // (The chevron's two strokes each start at its tip: one box.)
       if (R && !R.boxes.some(b => b.what === what)) { const [half, base, pad] = y === -78 ? [9, 62, 0] : [6, 43, 1.5], sn = Math.sin(A), cs = Math.cos(A);
         const xs = [], ys = []; for (const [px, py] of [[0, y], [-half, -base], [half, -base]]) { xs.push(T[0] + px * cs - py * sn); ys.push(T[1] + px * sn + py * cs); }
-        R.boxes.push({ x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad, what }); } }
+        R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad, what }); } }
     mv(x, y); };
   // Strokes as they reach the canvas: the arcs in the path when stroke() is called, with the
   // style then in force. Only the indicators stroke with round caps; each is a dark band
@@ -355,18 +355,18 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
   c.beginPath = () => { path = []; bp(); };
   c.arc = (x, y, r, a0, a1, ccw) => { path.push({ x, y, r, a0, a1 }); arc(x, y, r, a0, a1, ccw); };
   c.stroke = (...a) => { const R = window.__rec;
-    if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
+    if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ seq: R.seq = (R.seq || 0) + 1, ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
   // The heading tape, 300x24 with a 1 px outline and a caret below it to 6 px under its box.
   c.fillRect = (x, y, w, h) => { const R = window.__rec;
-    if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
-    if (R && w === 300 && h === 24) R.boxes.push({ x0: x - .5, y0: y - .5, x1: x + w + .5, y1: y + h + 6.5, what: 'heading tape' });
+    if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
+    if (R && w === 300 && h === 24) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x - .5, y0: y - .5, x1: x + w + .5, y1: y + h + 6.5, what: 'heading tape' });
     fr(x, y, w, h); };
   // The radar's disc: the HUD's only filled circle of radius 87.
   const fl = c.fill.bind(c);
   c.fill = (...a) => { const R = window.__rec;
-    if (R) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
+    if (R) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
     fl(...a); };
   // Text to keep clear of, as measured in the font it is drawn in and where it is drawn.
   c.fillText = (t, x, y, mw) => { const R = window.__rec;
@@ -378,7 +378,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     // The banner's lines, by their font (its title is the HUD's only 36 px text) or their
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
     if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^(RADAR|\u25B2 JET|\u25C6 MSL)$/.test(t))) { const m = c.measureText(t);
-      R.boxes.push({ x0: x - m.actualBoundingBoxLeft, y0: y - m.actualBoundingBoxAscent, x1: x + m.actualBoundingBoxRight, y1: y + m.actualBoundingBoxDescent, what: `"${t}"` }); }
+      R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x - m.actualBoundingBoxLeft, y0: y - m.actualBoundingBoxAscent, x1: x + m.actualBoundingBoxRight, y1: y + m.actualBoundingBoxDescent, what: `"${t}"` }); }
     ft(t, x, y, mw); }; });
 
 // Geometry of a band: its centre line is an arc of a circle, and the stroke with round caps
@@ -523,6 +523,12 @@ function verify(name, list, r, size) {
     if (k >= 0) taken.add(k);
     check(!!a, `${tag}: a band at ${mid.toFixed(1)}°, ${b.r.toFixed(1)} px matches no arc`);
     return { ...b, mid, k, d: a ? a.d : 0, over: a ? a.over : 0, host: a ? a.host : -1, cnt: a ? a.cnt : 1 }; });
+  // An arc the game reports on a box is drawn on top of it: after every box the HUD records
+  // (the owner's choice; under the box it was hidden or faint). Every other arc is drawn first.
+  { const lastBox = Math.max(0, ...r.boxes.map(x => x.seq)), firstBox = Math.min(Infinity, ...r.boxes.map(x => x.seq));
+    for (const b of B) { const first = Math.min(b.seq, ...b.fg.map(f => f.seq));
+      if (b.over & 2) check(first > lastBox, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px is on a box and drawn before a box, so under it`);
+      else check(first < firstBox, `${tag}: the arc at ${b.mid.toFixed(0)}°, ${b.r.toFixed(0)} px is clear of the boxes but drawn after one`); } }
   // Colour and hollowness from the strokes, for each enemy's arc.
   r.en.forEach((e, k) => { const ai = r.arcs.findIndex(a => Math.abs(a.d - e.d) < 0.5); if (ai < 0) return;
     const b = B.find(b => b.k === ai); if (!b) return;

@@ -126,7 +126,8 @@ before/after comparison is done.
   coloured and sized by range, and, from what the HUD drew, none touching
   another, a warning's text box or arrow, the wave banner, a kill
   notification, the heading tape, the radar, the gun ring's ticks or the
-  screen's edge unless the game reports no room. Each such report is checked
+  screen's edge unless the game reports no room (an arc reported on a box is
+  drawn after the boxes, on top of them). Each such report is checked
   against the radii it could have used, the game's keep-out rectangles must
   cover what they stand for and reach no further past it than their padding,
   and arcs merged into another are counted in a label that is itself checked

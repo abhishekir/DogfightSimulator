@@ -3963,6 +3963,27 @@ function placeIndicators(nk){const I=_ind,n=I.n,R=I.R,rMin=I.rMin,gr=rMin-17;
       else if(fS>=0){I.rr[i]=fS;I.over[i]=3;j=jS}
       else{I.rr[i]=base;I.over[i]=b0;j=j0}
       if(j>=0){const root=I.host[j]>=0?I.host[j]:j;I.host[i]=root;I.cnt[root]++}}}}
+// Arc i of _ind about the cross. The caller sets the round caps and saves the context.
+function drawIndArc(i){const I=_ind,gx=I.gx,gy=I.gy,rr=I.rr[i],half=I.len[i]/(2*rr),th=I.a[i]-Math.PI/2,hollow=I.behind[i];
+  // A dark band under each arc, so a grey one still shows against cloud or the jet.
+  hud.globalAlpha=.5;hud.strokeStyle='#001018';hud.lineWidth=I.th[i]+(hollow?4.5:3);
+  hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke();
+  hud.globalAlpha=I.d[i]>=IND_FAR?.7:1;hud.strokeStyle=I.col[i];
+  if(hollow){hud.lineWidth=1.4;const o=I.th[i]/2+.7;
+    hud.beginPath();hud.arc(gx,gy,rr-o,th-half,th+half);hud.stroke();
+    hud.beginPath();hud.arc(gx,gy,rr+o,th-half,th+half);hud.stroke()}
+  else{hud.lineWidth=I.th[i];hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke()}}
+// The arcs with no room clear of the keep-out rectangles (over bit 2), drawn last in drawHUD,
+// on top of the warnings, the banner, the notifications, the tape and the radar: under them
+// an arc was hidden or faint, and on top it crosses a few letters but stays readable (the
+// repository owner chose this over moving it beyond the box, which at 800x600 often finds no
+// room on the screen either).
+function drawIndicatorsOnTop(){const I=_ind,n=I.n;let any=false;
+  for(let q=0;q<n;q++)if(I.over[I.order[q]]&2){any=true;break}
+  if(!any)return;
+  hud.save();hud.lineCap='round';hud.shadowBlur=0;
+  for(let q=n-1;q>=0;q--){const i=I.order[q];if(I.over[i]&2)drawIndArc(i)}
+  hud.restore()}
 function drawEnemyIndicators(gs,nearest,nk){
   const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
   const R=Math.min(Math.max(IND_RADIUS,gs.ring+IND_GAP),h*.42),I=_ind;
@@ -3985,15 +4006,9 @@ function drawEnemyIndicators(gs,nearest,nk){
   if(!n)return;
   placeIndicators(nk);
   hud.save();hud.lineCap='round';hud.shadowBlur=0;
-  for(let q=n-1;q>=0;q--){const i=I.order[q],rr=I.rr[i],half=I.len[i]/(2*rr),th=I.a[i]-Math.PI/2,hollow=I.behind[i];
-    // A dark band under each arc, so a grey one still shows against cloud or the jet.
-    hud.globalAlpha=.5;hud.strokeStyle='#001018';hud.lineWidth=I.th[i]+(hollow?4.5:3);
-    hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke();
-    hud.globalAlpha=I.d[i]>=IND_FAR?.7:1;hud.strokeStyle=I.col[i];
-    if(hollow){hud.lineWidth=1.4;const o=I.th[i]/2+.7;
-      hud.beginPath();hud.arc(gx,gy,rr-o,th-half,th+half);hud.stroke();
-      hud.beginPath();hud.arc(gx,gy,rr+o,th-half,th+half);hud.stroke()}
-    else{hud.lineWidth=I.th[i];hud.beginPath();hud.arc(gx,gy,rr,th-half,th+half);hud.stroke()}}
+  // Farthest first, so nearer arcs are drawn over farther ones. An arc the placement left on a
+  // keep-out rectangle (over bit 2) is drawn later, by drawIndicatorsOnTop, after the boxes.
+  for(let q=n-1;q>=0;q--){const i=I.order[q];if(!(I.over[i]&2))drawIndArc(i)}
   // The count beside an arc that stands for more than one contact. Four places are tried in
   // turn, 3 px clear of the arc: outside it, inside it, and past either end along the ring
   // (for an arc inside the gun ring, pulled in clear of the ring's line).
@@ -4284,6 +4299,7 @@ function drawHUD(){
   if(performance.now()<audioToastUntil){const n=Math.round(snd.volume*10);
     const txt=snd.muted?'AUDIO MUTED':`VOLUME [${'|'.repeat(n)}${'.'.repeat(10-n)}] ${n*10}%`;
     hud.font='12px Courier New';hud.fillStyle=snd.muted?'#fa0':'#0ff';hud.textAlign='center';hud.fillText(txt,cx,58);hud.textAlign='left'}
+  drawIndicatorsOnTop();
 }
 
 /* ═══════════════════ GAME STATE ═══════════════════ */

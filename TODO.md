@@ -581,7 +581,8 @@ paragraph quoted runs at 800×600 alone without saying so.)
 
 - Drawing: no strokes (3,283), the arcs all red (1,154), hollow arcs solid
   (3,441), no count label or no count (45 each).
-- Placement: every placement flagged on an arc (8,683), the box test
+- Placement: the placement skipped with every arc flagged on a box
+  (6,167), every placement flagged on an arc (8,683), the box test
   disabled with its results flagged (4,924), the ring not moved past a wide
   gun ring (25), the old box sampling (5, among them the corner case).
 - No-room oracle: the box test asking 3 px instead of 1 (33), the clash test

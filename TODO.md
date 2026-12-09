@@ -837,7 +837,10 @@ recorder, before this round, did not see or under-measured:
 Plants for the ninth review's finding, in c88e4eb's game (whole runs, no
 renders): the heading tape's miter V (lw 2, `miterLimit` 50) built of two
 quadratic curves, of two cubic curves, and of one quadratic curve closed by
-`closePath`. Each paints to row 49, ten past the tape's rectangle.
+`closePath`. Each paints to row 49, ten past the tape's rectangle. The
+previous recorder passed all three; each fails 2,829 checks now, as the same
+V of lines does on both. The miter is taken at its limit (50 here), so the
+box reaches far past the tip: sound, not close.
 
 With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
 1,441 of them rectangles holding several kinds; it passes now, the cases'

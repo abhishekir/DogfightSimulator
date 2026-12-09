@@ -814,16 +814,18 @@ recorder, before this round, did not see or under-measured:
   transform);
 - a miter V under the heading tape, inside the tape's rectangle but for its
   tip (lw 2, `miterLimit` 50; its tip paints to row 47, the rectangle ends
-  at 39): miter tips are bounded exactly now, square caps by their corners
-  (an earlier miter plant, lw 8, fails 2,829 on the old recorder too, since
-  its whole box lies past the tape's rectangle, so it isolates nothing);
+  at 39), which the old recorder passed and which fails 2,829 now, the box
+  reaching row 48: miter tips are bounded exactly, square caps by their
+  corners (an earlier miter plant, lw 8, failed 2,829 on the old recorder
+  too, its whole box past the tape's rectangle, so it isolated nothing);
 - a rotated `ellipse` (2,829: all four corners of its box);
 - text squeezed by `maxWidth` (2,829: the box is the union of the squeezed
   and unsqueezed ink);
 - a `reset`, a `copy` composite and a shadow offset (2,829 each: these, a
   `filter`, `drawImage` and `putImageData` count as the whole canvas);
-- the count's outline with a miter join, the game as it was (39: its tips
-  rose 6.3 px above the rest; the game now strokes it with a round join);
+- the count's outline with a miter join, the game as it was (39; the old
+  recorder passed it: its tips rose 6.3 px above the rest; the game now
+  strokes it with a round join);
 - the count's outline and fill swapped (43), its outline removed (43) and
   its fill transparent (38), the review's plants on the count.
 

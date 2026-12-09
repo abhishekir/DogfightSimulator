@@ -648,8 +648,13 @@ the radar's caption measured as drawn, and the count labels.
   counted (the root of the determinant, used before, is a mean and fell
   short). Each miter's tip and each square cap's corner is worked out from
   the path's vertices in the space of the transform at the stroke, as the
-  canvas does; where a curve meets a straight part with a miter join, and on
-  text's outline with a miter join, the miter is taken at its limit. Text
+  canvas does; on a curved subpath with any join (a curve after another
+  segment of any kind, or a curved subpath closed) and on text's outline,
+  with a miter join, the miter is taken at its limit. (Two curves meeting,
+  or one closed, were let through at the pen's width alone: a review's V of
+  two quadratic curves under the heading tape, its tip 10 rows past the
+  tape's rectangle.) A single open arc has no join, and is not grown: the
+  radar's arcs are stroked under the default miter join. Text
   drawn with a `maxWidth` narrower than itself is boxed both squeezed and not.
   A paint the recorder does not bound (a passed `Path2D`, `arcTo`, an image,
   pixels put directly, `reset()`, a shadow offset, a filter, a compositing
@@ -828,6 +833,11 @@ recorder, before this round, did not see or under-measured:
   strokes it with a round join);
 - the count's outline and fill swapped (43), its outline removed (43) and
   its fill transparent (38), the review's plants on the count.
+
+Plants for the ninth review's finding, in c88e4eb's game (whole runs, no
+renders): the heading tape's miter V (lw 2, `miterLimit` 50) built of two
+quadratic curves, of two cubic curves, and of one quadratic curve closed by
+`closePath`. Each paints to row 49, ten past the tape's rectangle.
 
 With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
 1,441 of them rectangles holding several kinds; it passes now, the cases'

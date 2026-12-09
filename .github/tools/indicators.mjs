@@ -435,12 +435,16 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
   // out). A stroke's box is the path's box grown by the pen, plus each miter's tip and each
   // square cap's corners, worked out in the space of the transform in force at the stroke, as
   // the canvas does. (A full width for any path with corners, as before, is short of a miter
-  // at angles under 60 degrees.) Where a curve meets a straight part with a miter join, the
-  // miter is taken at its limit.
+  // at angles under 60 degrees.) A curved subpath with any join (a curve after another
+  // segment, or closed) has its miters taken at their limit.
   const sub = (X, Y) => { cur = { pts: [[X, Y]], closed: false, curved: false, straight: false }; subs.push(cur); };
   const at = (x, y) => { const [X, Y] = dev(x, y); if (!cur) sub(...(home || [X, Y])); return [X, Y]; };
   // A curve; an arc or ellipse begins with a line from the point before it, if there is one.
-  const curve = (x, y, line) => { const had = !!cur; at(x, y); cur.curved = true; if (had && line) cur.straight = true; nonArc = true; };
+  // A curve that follows a segment of any kind meets it at a join, which a miter can spike as
+  // sharply as two lines' (a review drew a V of two quadratic curves), so its subpath is marked
+  // as joined (`straight`) whether or not a line comes between them.
+  const curve = (x, y, line) => { const had = !!cur, seg = had && (cur.curved || cur.pts.length > 1); at(x, y);
+    if ((had && line) || seg) cur.straight = true; cur.curved = true; nonArc = true; };
   const strokeBox = (b, list) => { if (!b) return null; const m = c.getTransform(), hw = c.lineWidth / 2, [ex, ey] = reach(hw);
     const o = { x0: b.x0 - ex, y0: b.y0 - ey, x1: b.x1 + ex, y1: b.y1 + ey }, add = (x, y) => { const X = m.a * x + m.c * y + m.e, Y = m.b * x + m.d * y + m.f;
       o.x0 = Math.min(o.x0, X); o.y0 = Math.min(o.y0, Y); o.x1 = Math.max(o.x1, X); o.y1 = Math.max(o.y1, Y); };
@@ -466,7 +470,9 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     }
     return o; };
   c.lineTo = (x, y) => { if (window.__rec) { pb = grow(pb, x, y); const P = at(x, y); cur.pts.push(P); cur.straight = true; nonArc = true; } lt(x, y); };
-  c.closePath = () => { if (window.__rec && cur) { cur.closed = true; home = cur.pts[0]; cur = null; } cp(); };
+  // Closing a curved subpath joins its end to its start, by a line if they differ and at the
+  // start point either way: two joins a miter can spike (a review closed one curve this way).
+  c.closePath = () => { if (window.__rec && cur) { cur.closed = true; if (cur.curved) cur.straight = true; home = cur.pts[0]; cur = null; } cp(); };
   // The other path operations, so that no part of a path is left out of its box: the curves by
   // their control points (a curve lies inside them), an ellipse by the square round its larger
   // radius (all four corners, so that a turn of the transform cannot flatten it, as a review

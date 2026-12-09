@@ -3989,7 +3989,10 @@ function drawIndicatorsOnTop(){const I=_ind,n=I.n;let any=false;
   if(!any)return;
   hud.save();hud.lineCap='round';hud.shadowBlur=0;
   for(let q=n-1;q>=0;q--){const i=I.order[q];if(I.over[i]&2)drawIndArc(i)}
-  hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.globalAlpha=1;
+  // The outline with round joins: with the default miter join the 3 px outline spiked past
+  // the label's measured extent (ink and 1.5 px) at sharp corners, 6.3 px above the 4 of "×4"
+  // (measured); round, it stays within it.
+  hud.font='bold 11px Courier New';hud.textAlign='center';hud.textBaseline='middle';hud.lineWidth=3;hud.lineJoin='round';hud.globalAlpha=1;
   for(let q=0;q<n;q++){const i=I.order[q];if(I.cnt[i]<2)continue;const t=IND_COUNT_TXT[I.cnt[i]],x=I.lx[i],y=I.ly[i];
     hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
   hud.restore()}

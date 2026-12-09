@@ -20,8 +20,10 @@
  * boxes (strokeRect at their sizes, through the transform in force), the late texts (HULL
  * CRITICAL, PULL UP, the volume toast, the radar's range labels) and the count labels, so they
  * do not depend on the game's own sums for any of these. And every paint operation, with the
- * box in device space it can touch; one whose box it does not work out (a passed Path2D,
- * arcTo, an image) as the whole canvas.
+ * box in device space it can touch, strokes' pens, miters and caps through the transform in
+ * force; one whose box it does not work out (a passed Path2D, arcTo, an image, reset(), a
+ * shadow offset, a filter, a compositing mode that reaches outside the shape) as the whole
+ * canvas.
  *
  * Checks, at every window size:
  *  - every live enemy has an arc, except one in the sight (on screen inside the ring, or
@@ -47,7 +49,8 @@
  *  - draw order: everything the HUD paints after the first arc, but the indicators, lies
  *    inside a keep-out rectangle; an arc the game reports on a box has nothing but indicators
  *    painted after it; every other arc is drawn whole before the first box; each count's
- *    outline and fill come after every other paint, the arcs included;
+ *    outline and fill come after every other paint, the arcs included, the outline before
+ *    the fill, which is opaque and in its arc's colour;
  *  - no arc's band, round caps included, touches a box (a warning's text box or arrow, a line
  *    of the banner or of a kill notification, the heading tape, the radar) or the screen's
  *    edge, and no two arcs' bands touch, unless the game reports it found no room (`over`
@@ -386,57 +389,120 @@ for (const [lname, list] of MEASURED) {
 
 // What the HUD draws, recorded from its context while window.__rec is set (see the header),
 // and the warning arrows (see their check, below).
-await p.evaluate(() => { const c = document.getElementById('hud-canvas').getContext('2d'); let T = [0, 0], A = 0, path = [], pb = null, lines = false, unb = false;
+await p.evaluate(() => { const c = document.getElementById('hud-canvas').getContext('2d'); let T = [0, 0], A = 0, path = [], pb = null, nonArc = false, unb = false,
+    subs = [], cur = null, home = null;
   window.__arrows = {}; window.__rec = null;
   const tr = c.translate.bind(c), ro = c.rotate.bind(c), mv = c.moveTo.bind(c), arc = c.arc.bind(c), fr = c.fillRect.bind(c), ft = c.fillText.bind(c),
-    bp = c.beginPath.bind(c), st = c.stroke.bind(c), lt = c.lineTo.bind(c), rc = c.rect.bind(c), sr = c.strokeRect.bind(c), stx = c.strokeText.bind(c);
+    bp = c.beginPath.bind(c), st = c.stroke.bind(c), lt = c.lineTo.bind(c), rc = c.rect.bind(c), sr = c.strokeRect.bind(c), stx = c.strokeText.bind(c),
+    cp = c.closePath.bind(c);
   // Every paint operation while recording, as the device-space box it can touch: its path's
   // points (an arc by its whole circle's box) or its rectangle or its text's ink, through the
-  // transform in force, a stroke grown by its half-width (a full width where the path has
-  // corners, for the miter). Shadows are not counted. `ind` marks the indicators' own strokes
-  // (round caps) and count labels.
+  // transform in force, and a stroke's pen (see strokeBox). `ind` marks the indicators' own
+  // strokes (round caps on a path of arcs alone) and count labels.
+  // Shadows' blur is not counted (a review measured the HUD's glows as a faint tint past their
+  // keep-outs, not cover); a shadow offset, a filter, or a compositing mode that changes pixels
+  // outside the shape counts as the whole canvas.
+  const ALL = { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
+  const WIDE = new Set(['copy', 'source-in', 'source-out', 'destination-in', 'destination-atop']);
+  const wide = () => WIDE.has(c.globalCompositeOperation) || (c.filter && c.filter !== 'none') || ((c.shadowOffsetX || c.shadowOffsetY) && c.shadowColor !== 'rgba(0, 0, 0, 0)');
   const dev = (x, y) => { const m = c.getTransform(); return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]; };
   const grow = (b, x, y) => { const [X, Y] = dev(x, y); if (!b) return { x0: X, y0: Y, x1: X, y1: Y };
     b.x0 = Math.min(b.x0, X); b.y0 = Math.min(b.y0, Y); b.x1 = Math.max(b.x1, X); b.y1 = Math.max(b.y1, Y); return b; };
-  const scale = () => { const m = c.getTransform(); return Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)); };
-  const paint = (what, b, e, ind) => { const R = window.__rec; if (!R || !b) return;
-    R.paints.push({ seq: R.seq = (R.seq || 0) + 1, what, x0: b.x0 - e, y0: b.y0 - e, x1: b.x1 + e, y1: b.y1 + e, ind: !!ind }); };
+  // How far a pen of radius r in user space reaches in device space, across and down: a circle
+  // through the transform is an ellipse, whose extents are these (a review found the root of
+  // the determinant, the mean stretch, short under a non-uniform scale).
+  const reach = r => { const m = c.getTransform(); return [r * Math.hypot(m.a, m.c), r * Math.hypot(m.b, m.d)]; };
+  const paint = (what, b, e, ind) => { const R = window.__rec; if (!R || !b) return; if (wide()) b = ALL;
+    const [ex, ey] = Array.isArray(e) ? e : [e, e];
+    R.paints.push({ seq: R.seq = (R.seq || 0) + 1, what, x0: b.x0 - ex, y0: b.y0 - ey, x1: b.x1 + ex, y1: b.y1 + ey, ind: !!ind }); };
   const rectBox = (x, y, w, h) => { let b = null; for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) b = grow(b, px, py); return b; };
   // A text's ink, and its reference box: the ink and the advance box together across, and down
   // to the baseline at least. The game builds some keep-outs from advance widths and some from
   // fixed lines below a baseline, so a keep-out's padding is measured against this, which does
   // not depend on the font's side bearings or descents (they differ by platform; a review saw
-  // the padding caps fail on macOS).
-  const textBox = (t, x, y) => { const m = c.measureText(t), al = c.textAlign, ax = al === 'center' ? x - m.width / 2 : al === 'right' || al === 'end' ? x - m.width : x;
-    const ink = rectBox(x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent, m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent);
-    const adv = rectBox(ax, y, m.width, 0);
+  // the padding caps fail on macOS). With a maxWidth narrower than the text, the canvas
+  // squeezes it towards x: the box is the text's both squeezed and not (a review drew text
+  // squeezed out of its unsqueezed box). A maxWidth of 0 or less draws nothing.
+  const textBox = (t, x, y, mw) => { const m = c.measureText(t), al = c.textAlign, ax = al === 'center' ? x - m.width / 2 : al === 'right' || al === 'end' ? x - m.width : x;
+    if (mw !== undefined && !(mw > 0)) return null;
+    const k = mw !== undefined && mw < m.width ? mw / m.width : 1, sq = v => [v, x + k * (v - x)];
+    const ix = [...sq(x - m.actualBoundingBoxLeft), ...sq(x + m.actualBoundingBoxRight)], axs = [...sq(ax), ...sq(ax + m.width)];
+    const ink = rectBox(Math.min(...ix), y - m.actualBoundingBoxAscent, Math.max(...ix) - Math.min(...ix), m.actualBoundingBoxAscent + m.actualBoundingBoxDescent);
+    const adv = rectBox(Math.min(...axs), y, Math.max(...axs) - Math.min(...axs), 0);
     return { ...ink, rx0: Math.min(ink.x0, adv.x0), rx1: Math.max(ink.x1, adv.x1), ry1: Math.max(ink.y1, adv.y1), base: adv.y1 }; };
-  c.lineTo = (x, y) => { if (window.__rec) { pb = grow(pb, x, y); lines = true; } lt(x, y); };
+  // The path's subpaths, kept in device space as they are built: each straight part's
+  // vertices, whether it is closed, and whether a curve joins it (then its joins are not worked
+  // out). A stroke's box is the path's box grown by the pen, plus each miter's tip and each
+  // square cap's corners, worked out in the space of the transform in force at the stroke, as
+  // the canvas does. (A full width for any path with corners, as before, is short of a miter
+  // at angles under 60 degrees.) Where a curve meets a straight part with a miter join, the
+  // miter is taken at its limit.
+  const sub = (X, Y) => { cur = { pts: [[X, Y]], closed: false, curved: false, straight: false }; subs.push(cur); };
+  const at = (x, y) => { const [X, Y] = dev(x, y); if (!cur) sub(...(home || [X, Y])); return [X, Y]; };
+  // A curve; an arc or ellipse begins with a line from the point before it, if there is one.
+  const curve = (x, y, line) => { const had = !!cur; at(x, y); cur.curved = true; if (had && line) cur.straight = true; nonArc = true; };
+  const strokeBox = (b, list) => { if (!b) return null; const m = c.getTransform(), hw = c.lineWidth / 2, [ex, ey] = reach(hw);
+    const o = { x0: b.x0 - ex, y0: b.y0 - ey, x1: b.x1 + ex, y1: b.y1 + ey }, add = (x, y) => { const X = m.a * x + m.c * y + m.e, Y = m.b * x + m.d * y + m.f;
+      o.x0 = Math.min(o.x0, X); o.y0 = Math.min(o.y0, Y); o.x1 = Math.max(o.x1, X); o.y1 = Math.max(o.y1, Y); };
+    const inv = m.inverse(), miter = c.lineJoin === 'miter', lim = c.miterLimit, square = c.lineCap === 'square';
+    for (const s of list) {
+      if (s.curved) { const k = Math.max(s.straight && miter ? lim : 1, square ? Math.SQRT2 : 1);
+        if (k > 1) { o.x0 = Math.min(o.x0, b.x0 - k * ex); o.y0 = Math.min(o.y0, b.y0 - k * ey); o.x1 = Math.max(o.x1, b.x1 + k * ex); o.y1 = Math.max(o.y1, b.y1 + k * ey); }
+        continue; }
+      const U = []; for (const [X, Y] of s.pts) { const u = [inv.a * X + inv.c * Y + inv.e, inv.b * X + inv.d * Y + inv.f];
+        if (!U.length || Math.hypot(u[0] - U[U.length - 1][0], u[1] - U[U.length - 1][1]) > 1e-9) U.push(u); }
+      if (s.closed && U.length > 2 && Math.hypot(U[0][0] - U[U.length - 1][0], U[0][1] - U[U.length - 1][1]) <= 1e-9) U.pop();
+      const n = U.length;
+      if (n < 2) { if (square && s.straight) for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) add(U[0][0] + dx * hw, U[0][1] + dy * hw); continue; }
+      const nv = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy); return [dx / l, dy / l]; };
+      if (miter) for (let i = 0; i < n; i++) { if (!s.closed && (i === 0 || i === n - 1)) continue;
+        if (n === 2 && s.closed) continue;
+        const V = U[i], u = nv(V, U[(i - 1 + n) % n]), v = nv(V, U[(i + 1) % n]), dot = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]));
+        const th = Math.acos(dot); if (th > Math.PI - 1e-9 || th < 1e-9) continue;
+        const ratio = 1 / Math.sin(th / 2); if (ratio > lim) continue;
+        const bx = -(u[0] + v[0]), by = -(u[1] + v[1]), bl = Math.hypot(bx, by); add(V[0] + bx / bl * hw * ratio, V[1] + by / bl * hw * ratio); }
+      if (square && !s.closed) for (const [E, F] of [[U[0], U[1]], [U[n - 1], U[n - 2]]]) { const d = nv(F, E);
+        for (const sg of [1, -1]) add(E[0] + d[0] * hw - sg * d[1] * hw, E[1] + d[1] * hw + sg * d[0] * hw); }
+    }
+    return o; };
+  c.lineTo = (x, y) => { if (window.__rec) { pb = grow(pb, x, y); const P = at(x, y); cur.pts.push(P); cur.straight = true; nonArc = true; } lt(x, y); };
+  c.closePath = () => { if (window.__rec && cur) { cur.closed = true; home = cur.pts[0]; cur = null; } cp(); };
   // The other path operations, so that no part of a path is left out of its box: the curves by
-  // their control points (a curve lies inside them), an ellipse by its larger radius, a rounded
-  // rectangle by its rectangle. arcTo, a passed Path2D, an image and pixels put directly are not
-  // worked out: each is recorded as covering the whole canvas, so one painted after the arcs
-  // fails the containment check rather than going unseen (a review filled a Path2D over the
-  // arcs, which the recorder did not see). clearRect erases what is under it, an arc included,
-  // so it counts as a paint.
-  const ALL = { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
-  const wrap = (name, f) => { const o = c[name].bind(c); c[name] = (...a) => { if (window.__rec) f(...a); return o(...a); }; };
-  wrap('ellipse', (x, y, rx, ry) => { const m = Math.max(Math.abs(rx), Math.abs(ry)); pb = grow(grow(pb, x - m, y - m), x + m, y + m); });
-  wrap('quadraticCurveTo', (a, b, x, y) => { pb = grow(grow(pb, a, b), x, y); lines = true; });
-  wrap('bezierCurveTo', (a, b, d, e, x, y) => { pb = grow(grow(grow(pb, a, b), d, e), x, y); lines = true; });
-  wrap('roundRect', (x, y, w, h) => { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); lines = true; });
-  wrap('arcTo', () => { unb = true; });
+  // their control points (a curve lies inside them), an ellipse by the square round its larger
+  // radius (all four corners, so that a turn of the transform cannot flatten it, as a review
+  // found with two), a rounded rectangle by its rectangle. arcTo, a passed Path2D, an image,
+  // pixels put directly and reset() are not worked out: each is recorded as covering the whole
+  // canvas, so one painted after the arcs fails the containment check rather than going unseen
+  // (a review filled a Path2D over the arcs, which the recorder did not see). clearRect erases
+  // what is under it, an arc included, so it counts as a paint; reset() clears everything.
+  const wrap = (name, f) => { if (!c[name]) return; const o = c[name].bind(c); c[name] = (...a) => { if (window.__rec) f(...a); return o(...a); }; };
+  wrap('ellipse', (x, y, rx, ry) => { const m = Math.max(Math.abs(rx), Math.abs(ry)); pb = grow(grow(grow(grow(pb, x - m, y - m), x + m, y - m), x - m, y + m), x + m, y + m); curve(x, y, true); });
+  wrap('quadraticCurveTo', (a, b, x, y) => { pb = grow(grow(pb, a, b), x, y); curve(x, y); });
+  wrap('bezierCurveTo', (a, b, d, e, x, y) => { pb = grow(grow(grow(pb, a, b), d, e), x, y); curve(x, y); });
+  wrap('roundRect', (x, y, w, h) => { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); cur = null; home = null; sub(...dev(x, y)); cur.curved = cur.straight = true; cur = null; home = dev(x, y); nonArc = true; });
+  wrap('arcTo', () => { unb = true; nonArc = true; });
   wrap('clearRect', (x, y, w, h) => paint('clearRect', rectBox(x, y, w, h), 0));
   wrap('drawImage', () => paint('drawImage', ALL, 0));
   wrap('putImageData', () => paint('putImageData', ALL, 0));
-  c.rect = (x, y, w, h) => { if (window.__rec) { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h); lines = true; } rc(x, y, w, h); };
+  wrap('drawFocusIfNeeded', () => paint('drawFocusIfNeeded', ALL, 0));
+  wrap('reset', () => { path = []; pb = null; nonArc = false; unb = false; subs = []; cur = null; home = null; paint('reset', ALL, 0); });
+  c.rect = (x, y, w, h) => { if (window.__rec) { pb = grow(grow(grow(grow(pb, x, y), x + w, y), x, y + h), x + w, y + h);
+      cur = null; home = null; sub(...dev(x, y)); for (const [px, py] of [[x + w, y], [x + w, y + h], [x, y + h]]) cur.pts.push(dev(px, py));
+      cur.closed = cur.straight = true; cur = null; home = dev(x, y); nonArc = true; } rc(x, y, w, h); };
   c.strokeRect = (x, y, w, h) => { const R = window.__rec;
-    if (R) { const b = rectBox(x, y, w, h), e = c.lineWidth / 2 * scale(); paint('strokeRect', b, e);
+    if (R) { const one = { pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([px, py]) => dev(px, py)), closed: true, curved: false, straight: true };
+      const b = strokeBox(rectBox(x, y, w, h), [one]); paint('strokeRect', b, 0);
       // The corner panels and the title and timer boxes, by their outlines.
       const what = { '190x238': 'FLIGHT DATA panel', '200x125': 'COMBAT DATA panel', '130x36': 'title box', '90x36': 'timer box' }[`${w}x${h}`];
-      if (what) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0 - e, y0: b.y0 - e, x1: b.x1 + e, y1: b.y1 + e, what }); }
+      if (what) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what }); }
     sr(x, y, w, h); };
-  c.strokeText = (t, x, y, mw) => { if (window.__rec) paint('strokeText ' + t, textBox(t, x, y), c.lineWidth / 2 * scale(), /^\u00d7\d+$/.test(t)); stx(t, x, y, mw); };
+  // Text's outline: its glyphs have corners, so with a miter join it is taken at the limit.
+  // A count's outline is kept, with its style, to be matched with its fill (see c.fillText).
+  c.strokeText = (t, x, y, mw) => { const R = window.__rec;
+    if (R) { const b = textBox(t, x, y, mw), e = reach(c.lineWidth / 2 * (c.lineJoin === 'miter' ? Math.max(1, c.miterLimit) : 1)), cnt = /^×\d+$/.test(t);
+      paint('strokeText ' + t, b, e, cnt);
+      if (cnt && b) (R.outlines ||= []).push({ seq: R.seq, t, x, y, col: c.strokeStyle, alpha: c.globalAlpha, lw: c.lineWidth, x0: b.x0 - e[0], y0: b.y0 - e[1], x1: b.x1 + e[0], y1: b.y1 + e[1] }); }
+    stx(t, x, y, mw); };
   // The arrows are drawn as translate(cx,cy); rotate(a); moveTo(0,-tip), with the tip at
   // -78 for the missile arrow and -55 for INCOMING's chevron; what is recorded is the
   // rotation in force and the point it turns about when that moveTo is made. A change to how
@@ -452,20 +518,24 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
       if (R && !R.boxes.some(b => b.what === what)) { const [half, base, pad] = y === -78 ? [9, 62, 0] : [6, 43, 1.5], sn = Math.sin(A), cs = Math.cos(A);
         const xs = [], ys = []; for (const [px, py] of [[0, y], [-half, -base], [half, -base]]) { xs.push(T[0] + px * cs - py * sn); ys.push(T[1] + px * sn + py * cs); }
         R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad, what }); } }
-    if (window.__rec) pb = grow(pb, x, y);
+    if (window.__rec) { pb = grow(pb, x, y); cur = null; home = null; sub(...dev(x, y)); nonArc = true; }
     mv(x, y); };
   // Strokes as they reach the canvas: the arcs in the path when stroke() is called, with the
   // style then in force. Only the indicators stroke with round caps; each is a dark band
   // (#001018, the widest stroke) followed by its arc in colour, one solid or two thin lines.
-  c.beginPath = () => { path = []; pb = null; lines = false; unb = false; bp(); };
+  // A stroke is the indicators' only if it has round caps and its path is arcs alone: a
+  // round-capped line was let through the checks on the HUD's own paints (a review).
+  c.beginPath = () => { path = []; pb = null; nonArc = false; unb = false; subs = []; cur = null; home = null; bp(); };
   c.arc = (x, y, r, a0, a1, ccw) => { path.push({ x, y, r, a0, a1 });
-    if (window.__rec) pb = grow(grow(grow(grow(pb, x - r, y - r), x + r, y - r), x - r, y + r), x + r, y + r);
+    if (window.__rec) { pb = grow(grow(grow(grow(pb, x - r, y - r), x + r, y - r), x - r, y + r), x + r, y + r);
+      if (cur) { cur.curved = cur.straight = true; nonArc = true; } else { sub(...dev(x + r * Math.cos(a0), y + r * Math.sin(a0))); cur.curved = true; } }
     arc(x, y, r, a0, a1, ccw); };
   c.stroke = (...a) => { const R = window.__rec, P = a[0] instanceof Path2D;
     if (R && P) paint('stroke(Path2D)', ALL, 0);
     else if (R && unb) paint('stroke with arcTo', ALL, 0);
-    else { if (R && c.lineCap === 'round') for (const q of path) R.strokes.push({ seq: R.seq = (R.seq || 0) + 1, ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
-      if (R) paint('stroke', pb, c.lineWidth / 2 * (lines ? 2 : 1) * scale(), c.lineCap === 'round'); }
+    else if (R) { const ind = c.lineCap === 'round' && path.length > 0 && !nonArc;
+      if (ind) for (const q of path) R.strokes.push({ seq: R.seq = (R.seq || 0) + 1, ...q, lw: c.lineWidth, col: c.strokeStyle, alpha: c.globalAlpha });
+      paint('stroke', strokeBox(pb, subs), 0, ind); }
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
   // The heading tape, 300x24 with a 1 px outline and a caret below it to 6 px under its box.
@@ -481,13 +551,14 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     if (R && !P) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
     fl(...a); };
   // Text to keep clear of, as measured in the font it is drawn in and where it is drawn.
-  c.fillText = (t, x, y, mw) => { const R = window.__rec;
-    if (R) paint('fillText ' + t, textBox(t, x, y), 0, /^\u00d7\d+$/.test(t));
-    // The count beside an arc that stands for more than one contact.
-    // Its extent is its ink, measured as drawn, and the 3 px outline stroked round it.
-    if (R && /^\u00d7\d+$/.test(t)) { const m = c.measureText(t);
-      R.labels.push({ seq: R.seq, n: +t.slice(1), x, y, x0: x - m.actualBoundingBoxLeft - 1.5, y0: y - m.actualBoundingBoxAscent - 1.5,
-        x1: x + m.actualBoundingBoxRight + 1.5, y1: y + m.actualBoundingBoxDescent + 1.5 }); }
+  c.fillText = (t, x, y, mw) => { const R = window.__rec, b = R ? textBox(t, x, y, mw) : null;
+    if (R) paint('fillText ' + t, b, 0, /^×\d+$/.test(t));
+    // The count beside an arc that stands for more than one contact: its fill, with its colour
+    // and alpha, and its extent, the fill's ink and the outline stroked round it before (as
+    // recorded, so a miter's spikes are in it), to be checked against the arc it counts.
+    if (R && b && /^×\d+$/.test(t)) { const O = (R.outlines || []).filter(o => o.t === t && o.x === x && o.y === y).pop();
+      R.labels.push({ seq: R.seq, n: +t.slice(1), x, y, col: c.fillStyle, alpha: c.globalAlpha, outline: O || null,
+        x0: Math.min(b.x0, O ? O.x0 : Infinity), y0: Math.min(b.y0, O ? O.y0 : Infinity), x1: Math.max(b.x1, O ? O.x1 : -Infinity), y1: Math.max(b.y1, O ? O.y1 : -Infinity) }); }
     // The banner's lines, by their font (its title is the HUD's only 36 px text) or their
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
     // And the texts drawn after the indicators that come and go: HULL CRITICAL, PULL UP and
@@ -751,6 +822,13 @@ function verify(name, list, r, size) {
   for (const hb of hosts) { const a = r.arcs[hb.k], n = 1 + B.filter(o => o.host === hb.k).length, L = r.labels.find(L => L.x === a.lx && L.y === a.ly);
     if (!check(L, `${tag}: the arc at ${hb.mid.toFixed(0)}° stands for ${n} contacts, and no label is drawn where the game put it`)) continue;
     check(L.n === n, `${tag}: the arc at ${hb.mid.toFixed(0)}° stands for ${n} contacts, labelled ×${L.n}`);
+    // Seen: its dark outline stroked first, then its fill in its arc's colour, both opaque (a
+    // review swapped the two, which hides the fill under the outline, and drew the count
+    // transparent, and both passed the order check alone).
+    const O = L.outline;
+    check(O && O.seq < L.seq, `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) has no outline stroked before its fill`);
+    if (O) check(O.col === '#001018' && O.alpha > .5 && O.lw >= 2, `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) is outlined ${O.col}@${O.alpha}, ${O.lw} px, not in the dark 3 px band`);
+    check(L.col === a.col && L.alpha > .5, `${tag}: the count ×${L.n} at (${L.x}, ${L.y}) is filled ${L.col}@${L.alpha}, not in its arc's colour ${a.col}`);
     check(toArc(hb, L.x, L.y) - hb.lw / 2 < 30, `${tag}: the count ×${L.n} is not beside its arc`);
     // The labels drawn before this one: the game places them nearest arc first, and each must
     // keep off those already placed (bit 16), so any two that touch are reported by the later.

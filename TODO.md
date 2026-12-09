@@ -561,7 +561,10 @@ still passes, and a playtest finds it useful rather than cluttered.
   8 for the edge and 16 for another count. (Two counts once came out on top of
   each other, which a review found with eight contacts on two bearings by
   turns.) Its extent is measured with `measureText` the first time each count
-  is drawn. The counts are drawn last of all, in `drawIndicatorsOnTop` after
+  is drawn: the ink and 1.5 px, half its 3 px outline. The outline has round
+  joins: with the default miter join it spiked past that at sharp corners,
+  6.3 px above the 4 of "×4" (measured in Chromium; found by making the
+  tool's recorder bound miters, after the eighth review). The counts are drawn last of all, in `drawIndicatorsOnTop` after
   the arcs on top: drawn with the arcs, a count on a box (bit 2) was painted
   over by it while the arcs it counted were on top, and under MISSILE's box
   it could not be seen at all (a review; in its search of 8,640 layouts,
@@ -630,12 +633,31 @@ the radar's caption measured as drawn, and the count labels.
   the first box; and each count's outline and fill come after every other
   paint, the arcs on top included (a review drew the counts before those arcs,
   and the outline alone early, and the check, on the fill against the HUD's
-  other paints, passed both). Shadows are not counted. Paths are bounded by
-  every path operation (curves by their control points, an ellipse by its
-  larger radius); a paint the recorder does not bound (a passed `Path2D`,
-  `arcTo`, an image, pixels put directly) counts as the whole canvas, so one
-  after the arcs fails rather than going unseen, as a review's `Path2D` fill
-  over the arcs did. `clearRect` counts as a paint.
+  other paints, passed both). Each count must also have its dark outline
+  stroked before its fill, and its fill opaque and in its arc's colour: a
+  review swapped the two, which hides the fill under the outline, and drew a
+  count transparent, and the order check alone passed both. Only a stroke
+  with round caps on a path of arcs alone is the indicators': a round-capped
+  line was let through the HUD's checks (a review).
+
+  The recorder's boxes are meant to be sound, not close. Paths are bounded by
+  every path operation (curves by their control points, an ellipse by the
+  square round its larger radius, all four corners). A stroke's pen reaches,
+  across and down, half its width times the length of each row of the
+  transform, so a non-uniform scale or a `setTransform` before the stroke is
+  counted (the root of the determinant, used before, is a mean and fell
+  short). Each miter's tip and each square cap's corner is worked out from
+  the path's vertices in the space of the transform at the stroke, as the
+  canvas does; where a curve meets a straight part with a miter join, and on
+  text's outline with a miter join, the miter is taken at its limit. Text
+  drawn with a `maxWidth` narrower than itself is boxed both squeezed and not.
+  A paint the recorder does not bound (a passed `Path2D`, `arcTo`, an image,
+  pixels put directly, `reset()`, a shadow offset, a filter, a compositing
+  mode that changes pixels outside the shape) counts as the whole canvas, so
+  one after the arcs fails rather than going unseen, as a review's `Path2D`
+  fill over the arcs did. `clearRect` counts as a paint. Shadows' blur is
+  not counted: a review measured the HUD's glows past their keep-outs as a
+  faint tint (0.16 alpha at most, 1 px out), not cover.
 - The keep-outs' padding is measured against a text's advance box and
   baseline as well as its ink, the banner's and notifications' about the
   screen's centre (the game centres them), and the radar's bottom from its

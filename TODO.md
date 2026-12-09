@@ -804,6 +804,29 @@ tightened after it):
   drawn eight spread, the review's plant (2: 1.2 MB over 20,000 calls; with
   the fresh-page retry it passed).
 
+Plants for the eighth review's findings, in 6f5ddb4's game (whole runs, no
+renders). Each paints something over the HUD after the arcs that the
+recorder, before this round, did not see or under-measured:
+- a round-capped line stroked after the arcs (2,829: before, only `arc`
+  paths counted as strokes, and a round cap reaches lw/2 past the end);
+- a stroke under a non-uniform scale, and one after a `setTransform` (2,829
+  each: the pen's reach is now worked out per axis in the stroke's own
+  transform);
+- a miter V under the heading tape, inside the tape's rectangle but for its
+  tip (lw 2, `miterLimit` 50; its tip paints to row 47, the rectangle ends
+  at 39): miter tips are bounded exactly now, square caps by their corners
+  (an earlier miter plant, lw 8, fails 2,829 on the old recorder too, since
+  its whole box lies past the tape's rectangle, so it isolates nothing);
+- a rotated `ellipse` (2,829: all four corners of its box);
+- text squeezed by `maxWidth` (2,829: the box is the union of the squeezed
+  and unsqueezed ink);
+- a `reset`, a `copy` composite and a shadow offset (2,829 each: these, a
+  `filter`, `drawImage` and `putImageData` count as the whole canvas);
+- the count's outline with a miter join, the game as it was (39: its tips
+  rose 6.3 px above the rest; the game now strokes it with a round join);
+- the count's outline and fill swapped (43), its outline removed (43) and
+  its fill transparent (38), the review's plants on the count.
+
 With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
 1,441 of them rectangles holding several kinds; it passes now, the cases'
 expectation of room for every arc being held at the three default sizes only.

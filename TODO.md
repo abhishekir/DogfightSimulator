@@ -113,7 +113,9 @@ Where the gameplay lives, for anyone changing how the game plays:
   flight-data panel shows them (`FLR`).
 - **Missile warning** (`updateThreatDetection`, `missileThreat`). An enemy
   missile tracking the player inside 3 km puts MISSILE and its range below the
-  centre, with "C — FLARES" and an arrow toward it, and a square-wave beep in
+  centre, with "C — FLARES" and an arrow toward it on screen (`hudBearing`: the
+  chase camera does not roll, so a bearing in the jet's own frame is wrong in a
+  bank), and a square-wave beep in
   the headset, 5 a second at 3 km rising to 12 close in. It stops when the
   missile is decoyed. (Before it, nothing warned of a missile: INCOMING is
   enemy rounds within 120 m.) `.github/tools/flares.mjs` measures what flares
@@ -175,6 +177,11 @@ Where the gameplay lives, for anyone changing how the game plays:
   `GUN_PULL_GROUND` (150 m): a review found it could fly the jet into the hills
   firing at a low target in a shallow dive. See "Aim assist for the gun" for
   what each does.
+  Round the gun cross, a ring of arcs, one for each live enemy not already in
+  the sight, points at where it is (`drawEnemyIndicators`): red under 1,000 m,
+  yellow inside lock range, grey beyond, longer as it closes, hollow when it is
+  behind the jet. "Enemy direction indicators around the gun sight" has the
+  detail.
 
 ### Verifying a change
 
@@ -441,6 +448,489 @@ coloured by range, checked by a headless render at a few set geometries
 both INCOMING and the missile warning up, at 800×600 and at 1366×625 as well as
 1280×720), `ui-test.mjs`
 still passes, and a playtest finds it useful rather than cluttered.
+
+**Done so far** (`drawEnemyIndicators`, called from `drawHUD`):
+
+- **An arc per live enemy** on a ring round the gun cross, 100 px out
+  (`IND_RADIUS`), or 26 px outside the gun ring where that is wider (with a
+  target at 60 m the gun ring is 124 px and the indicators' ring 150 px). Arcs,
+  not triangles or chevrons, so they cannot be read as either warning's arrow.
+- **Colour by weapon:** red under 1,000 m (`IND_GUN_RANGE`), yellow under
+  `LOCK_RANGE`, light grey beyond. Not the sight's `inRange`, which the task
+  above calls "about 1,000 m": it is rounds reaching the target within their
+  2.5 s life, and against a target sat still ahead it holds out to 1,750 m at
+  no throttle and 2,800 m at full (measured by `indicators.mjs`), past lock
+  range, so red would have sat outside yellow.
+- **Size:** each arc grows from 12 to 40 px long and from 2.5 to 5 px thick as
+  its enemy closes from 3 km; beyond 3 km it stays at the smallest and dims.
+  Every arc has a dark band under it: without one, grey arcs vanished against
+  cloud and against the jet's own fins in the first renders.
+- **Bearing:** an enemy in front of the camera is pointed at where it is on
+  screen, from the gun cross; one behind the camera by its direction in the
+  camera's frame, which is the limit of the on-screen direction as the enemy
+  passes the edge of the screen, so the arc neither jumps nor mirrors as it
+  goes behind. The camera looks about 6° down past the jet, so an enemy behind
+  the jet points somewhat lower than its bearing in the jet's own frame (one
+  1,500 m astern and 300 m to the right points at about 4 o'clock, not 3), and
+  one dead astern points straight down. An enemy behind the jet gets a hollow
+  arc (two thin lines) instead of a solid one.
+- **No arc for an enemy already in the sight:** on screen inside the ring, the
+  one with the target box (the nearest, on screen) and the one under the lock
+  diamond.
+- **Crowding and keep-out (`placeIndicators`):** each arc, nearest first,
+  takes the first radius on the screen and clear of every arc already placed
+  and of the keep-out rectangles: the warnings' text boxes and their arrows,
+  the wave banner for the 3 s it is up, the heading tape, the radar, and each
+  kill notification's two lines for the 2.5 s they are up. It tries the ring,
+  then three steps outward 7 px apart, then inward in 2 px steps to just
+  outside the gun ring's ticks. The bearing never moves. The ring is `R`, or
+  the ticks' edge when the gun ring has grown past it (a target within about
+  30 m). Once an arc's first radius outside the ticks, which allows for the
+  arc's own half-width, is past `R`, the radii outside the ticks can all be
+  off the screen (with a target 25 m ahead the gun ring is 415–497
+  px at the three sizes tested, more than half the screen's height), so it
+  then also tries just inside the gun ring's line and every 7 px inward
+  from there, down to 40 px. (It once stopped after three steps, about 21 px
+  in, which left every arc pointing at the radar with a target that close on
+  the radar, with 50–130 px below the cross clear; a review found it. Such
+  arcs are now drawn between the cross and the radar, over the player's own
+  jet.) (That guard once tested the ticks' edge
+  alone, without the arc's width; a review found a frame at 640×360 where
+  every outer radius clipped the top and the inner ones were never tried.) A
+  rectangle is tested against the arc's
+  whole band, round caps included: centre-line samples at most 1.5 px apart,
+  each at least the half-width plus 1 px plus half the spacing from the
+  rectangle, which proves the band clear by 1 px between samples too. The
+  screen's edge is tested the same way. The banner and the kill notifications
+  are measured with `measureText` in the fonts they are drawn in, once when
+  their text changes, so another font standing in for Courier New does not
+  leave them short. The banner's timer steps once a frame, before its
+  rectangle is made, and whether its second line shows is decided once from
+  it for the rectangle and the painting alike: stepped at the painting, the
+  rectangle kept room for that line one frame after it went, and pushed an arc
+  out for it (a review); the step also no longer paints the banner on a last
+  frame at a negative alpha, which the canvas ignores. There are 32 rectangles: both warnings and an arrow, the
+  banner, the tape, the radar (with its outer range label, "3000m", which
+  reaches past the disc), the two corner panels (by their outlines, scaled as
+  they are drawn), the title and timer boxes, HULL CRITICAL, PULL UP and the
+  volume toast while they are up (measured once each time their text
+  changes), and two for each kill notification. Everything the HUD paints
+  after the arcs is in one of them: a review found the COMBAT DATA panel's
+  hull bar painted over an arc when the panels were not. Notifications past
+  the last slot, which needs a screen over about 850 px tall, are folded into
+  the last rectangle,
+  which grows to cover them, so none is left out.
+- **When there is no room:** an arc that finds no clear radius takes the first
+  one on the screen and clear of the boxes, over another arc; failing that,
+  the first on the screen and clear of other arcs, on a box; failing that, the
+  first on the screen; failing all three, the ring. `_ind.over` records what it
+  lands on, as bits (1 on an arc, 2 on a box, 4 past the screen's edge). An arc
+  on another arc is merged into it: the arc it lands on shows a count (×2,
+  ×3, …) beside it, so contacts sharing a radius are counted, not hidden. No
+  room happens when the gun ring is wide enough and an arc points at a box: in
+  the sweep below, 473 of 3,213 layouts, all on a box, at every window size
+  and with INCOMING alone as well as with both warnings. 175 of them have a
+  target at 100 m and 49 at 150 m; the other 249, with a target at 20 or 30 m,
+  point down at INCOMING's box, the radar and, at 800×600 and 1366×625, the
+  corner panels (160 before the panels were keep-outs, 270 before the inner
+  radii went down to 40 px). Such an arc is drawn last in `drawHUD`
+  (`drawIndicatorsOnTop`), on top of the boxes: under them it was hidden or
+  faint. It crosses a few letters of a warning, which stay readable, except
+  where several merge on one box: in the `labelbox` case at 800×600 four
+  cover the last two letters of INCOMING, and in `countbox` (banked 60°, seven
+  contacts at 135°, both warnings and the banner) six cover INCOMING's "ING"
+  and part of MISSILE's range, the worst seen. The repository owner chose this
+  over moving the arc beyond the box, which was prototyped: it helped at
+  1280×720 but at 800×600 usually found no room on the screen past the box
+  either. Two kill
+  notifications up at once leave no room for most arcs above the sight. Six
+  enemies on one bearing with both warnings up merge four into one arc at
+  800×600 and three at the other sizes; eight on one bearing with the banner
+  up as well merge seven, six and four.
+- **The count's label** is tried in four places, each 3 px clear of its arc:
+  outside it, inside it, and past either end along the ring (for an arc inside
+  the gun ring, pulled in until the label is 4 px inside the ring's line: at
+  the arc's own radius it grazed the line by about 1 px, and the count went
+  onto the next arc instead, a review found). It takes the first
+  that touches no arc, keep-out rectangle, the gun sight (its ring and its four
+  ticks; once arcs may be inside the gun ring, only its ring's line), the
+  screen's edge or a count already placed (the counts are placed nearest arc
+  first); failing that, the first on the screen and clear of the sight and the
+  other counts; failing that, the first on the screen; failing all, outside.
+  `_ind.lbl` records what it touches, with the same bits plus 4 for the sight,
+  8 for the edge and 16 for another count. (Two counts once came out on top of
+  each other, which a review found with eight contacts on two bearings by
+  turns.) Its extent is measured with `measureText` the first time each count
+  is drawn: the ink and 1.5 px, half its 3 px outline. The outline has round
+  joins: with the default miter join it spiked past that at sharp corners,
+  6.3 px above the 4 of "×4" (measured in Chromium; found by making the
+  tool's recorder bound miters, after the eighth review). The counts are drawn last of all, in `drawIndicatorsOnTop` after
+  the arcs on top: drawn with the arcs, a count on a box (bit 2) was painted
+  over by it while the arcs it counted were on top, and under MISSILE's box
+  it could not be seen at all (a review; in its search of 8,640 layouts,
+  1,015 of 3,492 counts were on a box).
+- **No allocation:** no objects; everything is in preallocated arrays, the
+  count labels' strings are made once, and the radius each test tries is
+  passed through a `Float64Array`, not as an argument (as an argument it was
+  boxed, 1.2–5.5 KB a call, once the screen test stopped the tests being
+  inlined), and each arc's half-width is kept in an array, `_ind.hw`, not
+  returned from a function (the double it returned was boxed whenever V8 did
+  not inline the call: 12 B a frame for each count, on some page loads; see
+  the allocation check below).
+
+`.github/tools/indicators.mjs` checks all of it at 800×600, 1366×625 and
+1280×720, against enemies placed at set offsets in the jet's frame (ahead,
+beside, behind, near and far, eight with five in nearly one direction, six,
+seven and eight on one bearing, two the review found merging, one low behind
+with INCOMING up, the wave banner with enemies above, two and five kill
+notifications, a target 12, 25, 32 and 45 m ahead, a pile low behind and one
+dead ahead with the gun ring past the screen's edge, both warnings up, two
+counts the review found on top of each other, HULL CRITICAL, PULL UP and the
+volume toast up together, the banner on the frame its second line goes, and a
+banked, pulled pose whose count takes its last fallback), plus twelve kill notifications on a 1280×1400
+screen for the fold and, at 640×360, an arc that needs the inner radii
+because of its own width, and
+renders each case to `.github/tools/out/` to look at. Then it sweeps one enemy
+behind the camera every 10° from 100° to 260° at 300, 900 and 2,000 m, with no
+target ahead or one at 20, 30, 100, 150, 400 or 1,000 m, under each
+combination of the warnings, at each size (1,071 layouts a size). It checks
+each on-screen arc against the enemy's screen point as three.js projects it,
+each behind-the-camera arc against the camera's frame from `worldToLocal`,
+every off-screen bearing within 35° of its direction in the jet's frame, size
+order, and that an enemy passing from in front of the camera to behind it
+keeps its arc's direction. Everything else is checked against what was drawn,
+recorded from the HUD's context: every round-capped stroke as it reaches the
+canvas, the warning boxes' and the heading tape's `fillRect`s, the radar's
+disc, the arrows' triangles, the text of the banner, the notifications and
+the radar's caption measured as drawn, and the count labels.
+
+- Colour and hollowness come from the strokes, not the game's arrays.
+- The game's keep-out rectangles must cover every box drawn on the screen, and
+  each must hold something drawn and reach past it by no more than its own
+  padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, up to 10 px above
+  the radar for its N; a rectangle holding several kinds, as the radar's does
+  at 640×360 where it takes in the warnings, may reach as far as the most
+  generous of them on each side; the radar's right edge, which is 3 px past
+  its disc or 1 px past its outer range label, whichever is farther, is held
+  to that within 0.5 px, since the 3.5 px cap let a rectangle 1 px too wide
+  through where the label sets it). Covering is not enough on its own: a review grew
+  INCOMING's rectangle to the whole screen, and the run passed, because the
+  no-room check takes the game's rectangles as given.
+- No band may touch another, a box, an arrow, the banner, a notification, the
+  tape, the radar, the gun ring's ticks or the screen's edge unless the game
+  reports no room. A report of no room is checked both ways: no radius the game
+  may use can be surely in a better tier than the one reported (clear of the
+  screen's edge by 0.25 px and of its own rectangles by 2 px, and of other arcs
+  by a margin), and where the arc was put it must be near what it says it is
+  on. Two layouts a review built, which an earlier version of this check
+  passed, must be caught.
+- Draw order, from every paint operation the HUD makes, each recorded with
+  the box in device space it can touch (through the transform in force):
+  everything painted after the first arc, other than the indicators, must lie
+  inside one of the game's keep-out rectangles, so a HUD element added after
+  the arcs fails until it is one; nothing but indicators may be painted after
+  an arc the game reports on a box; every other arc is drawn whole before
+  the first box; and each count's outline and fill come after every other
+  paint, the arcs on top included (a review drew the counts before those arcs,
+  and the outline alone early, and the check, on the fill against the HUD's
+  other paints, passed both). Each count must also have its dark outline
+  stroked before its fill, and its fill opaque and in its arc's colour: a
+  review swapped the two, which hides the fill under the outline, and drew a
+  count transparent, and the order check alone passed both. Only a stroke
+  with round caps on a path of arcs alone is the indicators': a round-capped
+  line was let through the HUD's checks (a review).
+
+  The recorder's boxes are meant to be sound, not close. Paths are bounded by
+  every path operation (curves by their control points, an ellipse by the
+  square round its larger radius, all four corners). A stroke's pen reaches,
+  across and down, half its width times the length of each row of the
+  transform, so a non-uniform scale or a `setTransform` before the stroke is
+  counted (the root of the determinant, used before, is a mean and fell
+  short). Each miter's tip and each square cap's corner is worked out from
+  the path's vertices in the space of the transform at the stroke, as the
+  canvas does; on a curved subpath with any join (a curve after another
+  segment of any kind, or a curved subpath closed) and on text's outline,
+  with a miter join, the miter is taken at its limit. (Two curves meeting,
+  or one closed, were let through at the pen's width alone: a review's V of
+  two quadratic curves under the heading tape, its tip 10 rows past the
+  tape's rectangle.) A single open arc has no join, and is not grown: the
+  radar's arcs are stroked under the default miter join. Text
+  drawn with a `maxWidth` narrower than itself is boxed both squeezed and not.
+  A paint the recorder does not bound (a passed `Path2D`, `arcTo`, an image,
+  pixels put directly, `reset()`, a shadow offset, a filter, a compositing
+  mode that changes pixels outside the shape) counts as the whole canvas, so
+  one after the arcs fails rather than going unseen, as a review's `Path2D`
+  fill over the arcs did. `clearRect` counts as a paint. Shadows' blur is
+  not counted: a review measured the HUD's glows past their keep-outs as a
+  faint tint (0.16 alpha at most, 1 px out), not cover.
+- The keep-outs' padding is measured against a text's advance box and
+  baseline as well as its ink, the banner's and notifications' about the
+  screen's centre (the game centres them), and the radar's bottom from its
+  caption's baseline, so the caps hold whatever font stands in for Courier
+  New: a review saw them fail on macOS, and they pass here with Courier New
+  mapped to FreeMono and to DejaVu Sans Mono.
+- Every arc merged into another must be counted in the label beside that one,
+  and the label must touch nothing the game does not report, the counts placed
+  before it included, and only where none of its four places is surely
+  better.
+- 3,001 placements beside the boxes (the review's corner case, then seeded
+  random ones) must clear them by 0.75 px; the corner case clears by 1.94 px,
+  the closest random one by 1.71 px.
+
+Each check has been seen to fail on a planted breakage in the code as of
+6569c30. The counts are failed checks over a whole run: the three window
+sizes, the 1280×1400 case and the fixtures. (An earlier version of this
+paragraph quoted runs at 800×600 alone without saying so.)
+
+- Drawing: no strokes (3,283), the arcs all red (1,154), hollow arcs solid
+  (3,441), no count label or no count (45 each).
+- Placement: the placement skipped with every arc flagged on a box
+  (6,167), every placement flagged on an arc (8,683), the box test
+  disabled with its results flagged (4,924), the ring not moved past a wide
+  gun ring (25), the old box sampling (5, among them the corner case).
+- No-room oracle: the box test asking 3 px instead of 1 (33), the clash test
+  3 px wider (15).
+- Screen and keep-outs: no screen-edge test (647), no radii inside the gun
+  ring (653), no tape and radar keep-outs (16,721), no fold of the extra
+  notifications (9).
+- Labels: always outside and reported clear (21), always outside and
+  reported as what it is on (27), the ticks ignored (2).
+
+The label's last fallback (any place on the screen once all four touch the
+sight or the edge) was untested until the fourth review: no case reached it,
+nor a probe of 1,296 piled layouts at each size in level flight. Searches
+then found two layouts that did (a banked, pulled pose with seven contacts
+on one bearing; a pile in the top-right corner at 1280×720), but both merged
+only because the inner radii stopped short; with them going down to 40 px,
+seven contacts on a bearing (the game has at most eight enemies) find room,
+and no layout searched reaches the fallback: 1,296 level ones (every 10°,
+targets 20–30 m, with and without both warnings and the banner) and 3,456
+banked and pulled ones, at the three sizes. So the tool reaches it by
+forcing the placement the game made before, in that pose, and checks only
+the count. Believed unreachable in play then; once the corner panels were
+keep-outs, the next review found 8 of 8,640 layouts at 800×600 that reach
+it (a target 26 m ahead, five or seven contacts at -90°, both warnings and
+the banner: the count lands on the FLIGHT DATA panel and the gun ring's
+line). The tool now tests it on one of those, the `fallback` case, in place
+of the forced placement, without the banner: with a missile up the banner is
+not reached in play (the seventh review: a wave's banner shows its second
+line for at most six seconds even at the 50 ms step cap, a new enemy cannot
+launch for eight seconds after it spawns, and the last wave's missiles, with
+seven seconds' life, are spent in the seven seconds between waves). It still
+takes the last fallback without it.
+
+The tool's poses are undone after each case, field of view included, and the
+field of view is set to its target before each draw: it eases towards it in
+`updateCamera`, and before that a case gave another result after other cases
+than alone.
+
+Plants for the fourth review's findings, in the code of the commit that
+fixed them, counted over whole runs like those above, not counting the
+allocation check (all but the last run before the forced `close0` case was
+added, which none of the others touches):
+- the last fallback removed (1);
+- INCOMING's keep-out grown to cover the screen (2,188); every
+  keep-out grown by 1, 3 and 8 px (14,264, 14,265 and
+  14,270; the review's plants, which the checks before the keep-outs'
+  upper bound let through but for 1 and 5 room-for-all failures);
+- the test against earlier counts removed (4);
+- the inner radii's guard back to the ticks' edge alone (5), and
+  the inner radii stopping after three steps again (150);
+- the count not pulled in inside the gun ring (1). The tool then forced the
+  review's `close0` placement from before the inner radii changed, at
+  800×600, believing no layout of the game's own needed the pull-in; the next
+  review found 7 of 8,640 at 640×360 that do, and the tool had one as the
+  `pullin` case; the review after found that it needed the pull-in only with
+  the banner's second line and a missile up together, which play does not
+  reach (above), and with the banner reading "0 HOSTILES INBOUND". The case
+  is now one play reaches: level at 640×360, the missile warning, a target
+  32 m ahead and five contacts at 35°, 300–380 m behind the camera (a search
+  of 2,304 layouts without the banner, every 5° with targets 28–34 m, three or
+  five contacts, each set of warnings, none or two kill notifications and the
+  late texts or not, found 22 that need it, every one with the missile
+  warning up). The tool checks that it needs it: the places outside and
+  inside the arc, and both along the ring without the pull-in, are each
+  surely on something by the game's own test. It keeps the forced case, and
+  checks its premise (both places along the ring, not pulled in, would come
+  within 3 px of the gun ring's line), since a 3% larger gun ring made it
+  pass without the pull-in.
+- Arcs on a box drawn in the first pass, under the boxes (417, one for each
+  arc the game reports on a box), and every arc drawn last (3,154).
+
+Plants for the fifth review's findings, in f75e102's code (whole runs, three
+sizes, no renders):
+- bb2d925's game, before the panels and late texts were keep-outs (115,598;
+  among them the review's case, an arc at 150° placed 4.6 px into the COMBAT
+  DATA panel at 800×600, now placed at 76 px inside the gun ring), and
+  today's game with only the two panels' keep-outs removed (85,346);
+- INCOMING redrawn after the arcs on top, as two 65×28 halves and its text
+  (387), the review's plant; arcs on a box drawn under the boxes again (507,
+  one per arc on a box, now that the panels are boxes too); every arc drawn
+  last (3,067); a clear arc's band drawn in the first pass and its colour at
+  the end (3,407);
+- the banner's, the notifications' and the radar's keep-outs each 1 px
+  larger (25, 64 and 3,296), on the font-proof caps. The radar's was let
+  through when its bottom was measured from the caption's ink, whose
+  descent here is 1 px;
+- `--self-test-leak-top` (60.6 B a call, in the third layout only) and
+  `--self-test-leak` (about 60.5 B a call in every layout, both readings);
+- the no-room oracle judging earlier arcs by distance again (the review's
+  fixture of three contacts at one range, 1).
+
+Plants for the sixth review's findings, in d64cb89's code (whole runs, three
+sizes, no renders):
+- 51ef8ae's game, with the counts drawn with the arcs (35: each count drawn
+  before something else the HUD paints);
+- the pull-in removed (4: the `pullin` case's count on a box where a place is
+  clear, and the forced `close0` case's count on an arc);
+- the label's last fallback removed (2, the `fallback` case's count off the
+  screen);
+- the review's plant, a 3% larger gun ring with the pull-in removed (2: the
+  forced case's premise no longer holds, and the fallback case changes). It
+  passed before the premise was checked.
+
+Plants for the seventh review's findings, in b408f3f's game (whole runs,
+three sizes, no renders; the toast's with the late texts' check as
+tightened after it):
+- c3bb296's game, whose banner rectangle kept room for its second line a
+  frame after it went (3: the `bannerend` case's rectangle past what it
+  holds, at each size);
+- an opaque `Path2D` filled over INCOMING's box after the arcs, the review's
+  plant (3,897: the fill painted after the arcs in no keep-out);
+- the counts drawn before the arcs on top (8), and each count's outline drawn
+  in the first pass with its fill at the end (38), the review's two plants;
+- the radar's rectangle 1 px wider on the right, the review's plant (3,307);
+- HULL CRITICAL's, PULL UP's and the volume toast's rectangles each removed
+  (9, 9 and 3: the toast lies inside HULL CRITICAL's rectangle, and passed
+  until each text had to have one of its own);
+- the pull-in removed (4: the `pullin` case's count on an arc where a place is
+  clear, and the case no longer needing the pull-in);
+- a Vector3 allocated in each draw of eight on one bearing, once the page has
+  drawn eight spread, the review's plant (2: 1.2 MB over 20,000 calls; with
+  the fresh-page retry it passed).
+
+Plants for the eighth review's findings, in 6f5ddb4's game (whole runs, no
+renders). Each paints something over the HUD after the arcs that the
+recorder, before this round, did not see or under-measured:
+- a round-capped line stroked after the arcs (2,829: before, only `arc`
+  paths counted as strokes, and a round cap reaches lw/2 past the end);
+- a stroke under a non-uniform scale, and one after a `setTransform` (2,829
+  each: the pen's reach is now worked out per axis in the stroke's own
+  transform);
+- a miter V under the heading tape, inside the tape's rectangle but for its
+  tip (lw 2, `miterLimit` 50; its tip paints to row 47, the rectangle ends
+  at 39), which the old recorder passed and which fails 2,829 now, the box
+  reaching row 48: miter tips are bounded exactly, square caps by their
+  corners (an earlier miter plant, lw 8, failed 2,829 on the old recorder
+  too, its whole box past the tape's rectangle, so it isolated nothing);
+- a rotated `ellipse` (2,829: all four corners of its box);
+- text squeezed by `maxWidth` (2,829: the box is the union of the squeezed
+  and unsqueezed ink);
+- a `reset`, a `copy` composite and a shadow offset (2,829 each: these, a
+  `filter`, `drawImage` and `putImageData` count as the whole canvas);
+- the count's outline with a miter join, the game as it was (39; the old
+  recorder passed it: its tips rose 6.3 px above the rest; the game now
+  strokes it with a round join);
+- the count's outline and fill swapped (43), its outline removed (43) and
+  its fill transparent (38), the review's plants on the count.
+
+Plants for the ninth review's finding, in c88e4eb's game (whole runs, no
+renders): the heading tape's miter V (lw 2, `miterLimit` 50) built of two
+quadratic curves, of two cubic curves, and of one quadratic curve closed by
+`closePath`. Each paints to row 49, ten past the tape's rectangle. The
+previous recorder passed all three; each fails 2,829 checks now, as the same
+V of lines does on both. The miter is taken at its limit (50 here), so the
+box reaches far past the tip: sound, not close.
+
+With `--sizes 640x360,1024x576` the tool failed 1,453 checks at 51ef8ae,
+1,441 of them rectangles holding several kinds; it passes now, the cases'
+expectation of room for every arc being held at the three default sizes only.
+
+9bf396d, 3ff5bf8 and
+43dc9bd all fail (25,349, 26,865 and 26,395 checks), but most of that comes
+from checks that read the keep-out rectangles through fields those versions
+do not have, so the counts do not compare with the figures above. 9bf396d's
+failures include 620 arcs reaching past the screen's edge. A copy that
+projects points behind the camera as if in front fails 6,886.
+
+The allocation check is a sampling heap profile of 20,000 calls after
+20,000 to warm up, in three layouts: eight enemies spread; eight on one
+bearing, which takes the fallbacks and draws a count; and the `labelbox`
+contacts, four arcs on a box, drawn on top. Each loop calls nothing but the
+indicators (the sight is worked out once beforehand), and everything in its
+profile is counted, whichever function V8 charges it to: a leak planted in
+`drawIndicatorsOnTop` was charged to the loop it had been inlined into, and a
+sum over the indicators' own functions read 1.8–4.5 B a call of its 60 (a
+review). With a Vector3 planted in the function it measures 60 B a call
+(`--self-test-leak`), and in the arcs drawn on top 60 B a call too
+(`--self-test-leak-top`). Most runs sample about 0.24 B a call, the
+evaluation's own overhead.
+
+Some runs used to measure 12.5 B a call in the second layout: about
+250 KB, steady within the page, in 10 of 52 runs in the fourth review's
+round and 25 of 61 in the sixth's. Its cause (the seventh review, and
+confirmed here): one heap number a call, returned by `indHalfWidth`. That
+function returned an arc's half-width, a double, and a double returned from
+a call V8 does not inline is boxed on the heap (12 B with pointer
+compression). The label loop calls it once a frame for the count's arc, and
+whether V8 inlines that call into the large `drawEnemyIndicators` is decided
+each time the function is compiled, from its inlining budget and the
+feedback gathered: so it differed from page to page and held within one. A
+player's browser compiles it the same way, so some page loads allocated
+12 B a frame for each count. The profile charged 240–245 KB of the 250 KB to
+`indHalfWidth`, and the copy that stops before drawing read the harness's
+floor. (An earlier test of the same change, with Turbofan's inlining
+switched off, was misread as making no difference.)
+
+The half-widths are now an array, `_ind.hw`, filled by `placeIndicators`.
+Run 20 times each, interleaved, three at a time, the allocation section
+alone went over on c3bb296's page in 7 runs (12.3–12.6 B a call, all in that
+layout) and on today's in none, the highest reading 6,008 B of the 20,000
+limit (were today's still over at c3bb296's rate, 0 of 20 would come about
+twice in 10,000 sets). The fresh-page retry, which took an over-limit
+reading again on a newly loaded page and failed only if both were over, is
+gone: it hid this allocation, and a review planted one that only a page's
+history brings on, which it hid too. Each layout is read once, on the page as
+the layouts before it left it. The layouts are drawn at 800×600 whatever
+`--sizes` asks for.
+
+The profile runs before the recorder wraps the context. With the recorder
+installed the function measured 25 B a call, and about 470 B once it was
+removed, probably from call-site feedback left megamorphic (not shown
+directly). Without the warm-up, the same profile charges the function with
+boxed numbers from its unoptimised runs, which say nothing about play; it was
+first misread that way.
+
+Four allocations were found and removed this way:
+- the ring's numbers passed as arguments to `placeIndicators` (37 B a call;
+  a review confirmed it is the boxing of non-integer arguments);
+- the count label drawn at fractional coordinates (25 B a call);
+- the radius each placement test tries, passed as an argument (1.2–5.5 KB a
+  call once the screen test stopped those tests being inlined);
+- the arc's half-width returned from `indHalfWidth` (12 B a call on some
+  page loads, above).
+
+**The warning arrows point at the threat on screen now.** The missile
+warning's arrow and INCOMING's chevron took their angle from the jet's own
+right and up, but the chase camera keeps world up and does not roll with the
+jet, so the screen's axes are not the jet's. In a bank the arrows pointed up to
+180° wrong: banked 90° right, a missile straight below pointed right. INCOMING's
+chevron had its up and down flipped as well, in level flight too: a burst from
+below pointed up, one from the right pointed right. Both now use `hudBearing`,
+the same rule as the direction indicators, about the screen centre as before,
+and the chevron aims at the round's position (`threatPos`) rather than a bare
+direction. `indicators.mjs` checks both arrows, by recording what the HUD
+draws, against the threat's screen point at five banks (level, 45°, 90° either
+way, inverted) and five world directions: the code before this fails 45 of the
+50 cases, by up to 180°; now the worst is under 0.1°. The attitude indicator
+still rotates by the jet's roll: it shows the jet's bank, and is not an overlay
+on the world's horizon, which in this view stays level.
+
+**What is left:** the playtest: whether the ring's radius, the arcs' sizes and
+the colour steps are useful rather than cluttered, and whether a hollow arc
+reads as "behind", and whether arcs drawn over the player's own jet (a target
+within about 30 m and contacts below) read better than faint under the radar.
+None of it has been seen by a person yet.
 
 ### 4. GPU cost is unmeasured — P2 (needs real hardware)
 

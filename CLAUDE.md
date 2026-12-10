@@ -58,7 +58,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Eight more tools in `.github/tools/` go further. They run locally, not in CI,
+Nine more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -118,6 +118,35 @@ before/after comparison is done.
   and compare the frames in `.github/tools/out/`; they match until the copies
   behave differently. No enemy flies in it, so it shows nothing of how they
   fly: render a real fight for that.
+- `indicators.mjs [--no-render]` — places enemies at set offsets from the jet
+  (ahead, beside, behind, near and far, eight at once, piles on one bearing,
+  both warnings up, the gun ring past the screen's edge) and checks the
+  direction indicators round the gun sight: one arc per enemy not already in
+  the sight, at its bearing on screen and without mirroring behind the camera,
+  coloured and sized by range, and, from what the HUD drew, none touching
+  another, a warning's text box or arrow, the wave banner, a kill
+  notification, the heading tape, the radar, the corner panels, the gun
+  ring's ticks or the screen's edge unless the game reports no room (an arc
+  reported on a box, and every count, is drawn after everything else, on
+  top). Everything the
+  HUD paints after the arcs must lie inside one of the game's keep-out
+  rectangles, so a new HUD element drawn after them fails until it is one.
+  Each report of no room is checked
+  against the radii it could have used, the game's keep-out rectangles must
+  cover what they stand for and reach no further past it than their padding,
+  and arcs merged into another are counted in a label that is itself checked
+  clear of arcs, boxes, the sight, the edge and the other labels (a sweep of bearings behind the camera, ranges, target distances and
+  warnings counts how often there is no room); no allocation in the function
+  (a heap profile; `--self-test-leak` plants one to prove it is caught, and
+  `--self-test-leak-top` one in the drawing of the arcs on top); and
+  that the missile warning's arrow and INCOMING's chevron point at the threat
+  on screen with the jet banked or inverted. Renders every case at 800×600,
+  1366×625 and 1280×720 (and two at 1280×1400 and 640×360) to
+  `.github/tools/out/`; look at them after touching the HUD. Its heap check
+  reads each layout once, on the page as the cases before it left it: a
+  reading over the limit is a real allocation, however intermittent (the
+  12.5 B a call some runs once read was a double boxed on return from a
+  function V8 sometimes did not inline; TODO.md).
 
 Everything below is still on you.
 

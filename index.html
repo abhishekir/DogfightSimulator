@@ -95,6 +95,13 @@ function createSunGlowTexture(){const s=256,c=document.createElement('canvas');c
 // World units are metres, so distances and speeds here are in metres and metres per second.
 const SPEED_OF_SOUND = 343;
 const AUDIO_SETTINGS_KEY = 'skystrike.audio';
+// Enemy engines (SoundEngine.enemyEngines): an enemy closer than ENEMY_ENGINE_RANGE can have
+// a voice, and loses it past that plus ENEMY_ENGINE_HYST, so one flying along the edge does
+// not start and stop a voice every frame. At most ENEMY_ENGINE_VOICES have one, the loudest
+// at the listener, and a voice is only handed to another enemy louder by ENEMY_ENGINE_KEEP
+// (3.5 dB). ENEMY_ENGINE_REF is the panner's reference distance, which with the voice's
+// gains sets how loud an enemy is at its source.
+const ENEMY_ENGINE_RANGE = 3000, ENEMY_ENGINE_HYST = 300, ENEMY_ENGINE_REF = 60, ENEMY_ENGINE_VOICES = 3, ENEMY_ENGINE_KEEP = 1.5;
 // Chromium's DynamicsCompressorNode adds makeup gain of its own, sized from threshold and
 // ratio: measured at -3 dB / 20:1 it lifts everything below threshold by 1.71 dB. Trimming
 // that back off leaves the limiter doing only what it is for, turning peaks down.
@@ -103,7 +110,7 @@ const _sndToL = new THREE.Vector3(), _sndFwd = new THREE.Vector3(), _sndUp = new
 class SoundEngine {
   constructor() {
     this.ctx = null; this.noiseBuffer = null;
-    this.voices = [];
+    this.voices = []; this._engines = []; this._engineCands = [];
     this.listenerPos = new THREE.Vector3(); this.listenerVel = new THREE.Vector3(); this._listenerPlaced = false;
     this._fireDuck = 1; this._gun = null; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
     this.volume = 1; this.muted = false;
@@ -120,8 +127,9 @@ class SoundEngine {
     try {
       // Every sound feeds one of four buses so the groups can be balanced against each other:
       // engines (the player's engine and the wind over the airframe), weapons, world
-      // (explosions) and cockpit (tones heard on the headset). The buses sum at the mix level,
-      // then pass through a safety limiter and finally the player's volume.
+      // (explosions and the enemies' engines) and cockpit (tones heard on the headset). The
+      // buses sum at the mix level, then pass through a safety limiter and finally the
+      // player's volume.
       this.output = ctx.createGain(); this.output.gain.value = this._outputLevel();
       this.output.connect(ctx.destination);
       const trim = ctx.createGain(); trim.gain.value = LIMITER_MAKEUP_TRIM; trim.connect(this.output);
@@ -137,11 +145,16 @@ class SoundEngine {
         engines: this._bus(this.fireDuck, 0.7), weapons: this._bus(this.master, 1),
         world: this._bus(this.master, 1), cockpit: this._bus(this.master, 1)
       };
+      // The world bus's continuous sounds, the enemy engines, come in through here so a
+      // nearby blast can duck them as it does the player's engine. The blasts themselves go
+      // straight onto the bus: ducked with the rest, a blast would duck itself.
+      this.worldDuck = this._bus(this.buses.world, 1);
       this.noiseBuffer = this._noise(2);
       this.pinkBuffer = this._noise(6, 'pink', 2);
       this.wobbleBuffer = this._wobbleBuffer();
       this.brownBuffer = this._noise(6, 'brown', 2);
       this.crackle = this._crackleBuffer(4);
+      this.jetRoarBuffer = this._churnedNoise(this.pinkBuffer, 10, 0.4);
       this.softClip = new Float32Array(1024).map((_, i) => Math.tanh(2.5 * (i / 511.5 - 1)) / Math.tanh(2.5));
       // One terrain echo shared by every explosion, fed by a send from each.
       this.echo = ctx.createConvolver(); this.echo.buffer = this._echoImpulse(); this.echo.connect(this.buses.world);
@@ -200,6 +213,20 @@ class SoundEngine {
         const at = Math.floor(Math.random() * (len - 64)), amp = 0.3 + 0.7 * Math.random() ** 2;
         for (let i = 0; i < 40; i++) d[at + i] += amp * Math.exp(-i / 5) * (Math.random() * 2 - 1);
       }
+    }
+    return buf;
+  }
+  // One channel of a looping noise buffer with its level churning: random points `rate` a
+  // second, cosine-interpolated and wrapped at the end, so it loops as cleanly as the noise
+  // does. The turbulence a wobble source gives the player's roar, baked in, so a voice that
+  // plays it gets the churn without a node of its own.
+  _churnedNoise(noise, rate, depth) {
+    const src = noise.getChannelData(0), len = src.length, sr = this.ctx.sampleRate;
+    const pts = Math.max(2, Math.round(len / sr * rate)), per = len / pts, v = Array.from({ length: pts }, () => Math.random() * 2 - 1);
+    const buf = this.ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const j = Math.floor(i / per), f = i / per - j, a = v[j], b = v[(j + 1) % pts];
+      d[i] = src[i] * (1 + depth * (a + (b - a) * (0.5 - 0.5 * Math.cos(Math.PI * f))));
     }
     return buf;
   }
@@ -519,15 +546,17 @@ class SoundEngine {
   // position, loses its top end with distance, and is Doppler-shifted from closing speed.
   // `ref` is the distance inside which it plays at full level, so it is also the knob for
   // how loud the sound is at its source. `follow` is a pool entry (with `position`,
-  // `userData.vel` and `userData.active`) to track while it stays active.
-  _voice(pos, bus, ref, follow = null) {
-    const ctx = this.ctx, air = ctx.createBiquadFilter(), pan = ctx.createPanner();
-    air.type = 'lowpass'; air.Q.value = 0;
+  // `userData.vel` and `userData.active`) to track while it stays active. `bus` names one
+  // of the buses, or is a node to connect to instead (worldDuck). With `withAir` false the
+  // voice has no air filter, and its sources go straight into the panner.
+  _voice(pos, bus, ref, follow = null, withAir = true) {
+    const ctx = this.ctx, air = withAir ? ctx.createBiquadFilter() : null, pan = ctx.createPanner();
     pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse';
     pan.refDistance = ref; pan.rolloffFactor = 1; pan.maxDistance = 100000;
-    air.connect(pan); pan.connect(this.buses[bus]);
+    if (air) { air.type = 'lowpass'; air.Q.value = 0; air.connect(pan); }
+    pan.connect(typeof bus === 'string' ? this.buses[bus] : bus);
     const dist = this.listenerPos.distanceTo(pos);
-    const v = { input: air, air, pan, pos: pos.clone(), vel: new THREE.Vector3(), follow, detune: [], end: 0,
+    const v = { input: air || pan, air, pan, pos: pos.clone(), vel: new THREE.Vector3(), follow, detune: [], end: 0,
                 dist, delay: dist / SPEED_OF_SOUND };
     if (follow) v.vel.copy(follow.userData.vel);
     return v;
@@ -541,7 +570,7 @@ class SoundEngine {
     if (v.pan.positionX) { v.pan.positionX.value = v.pos.x; v.pan.positionY.value = v.pos.y; v.pan.positionZ.value = v.pos.z; }
     else v.pan.setPosition(v.pos.x, v.pos.y, v.pos.z);
     // Air absorbs the top end over distance: a far blast is a thud, not a crack.
-    v.air.frequency.value = 22000 / (1 + d / 600);
+    if (v.air) v.air.frequency.value = 22000 / (1 + d / 600);
     // Doppler. Web Audio dropped its own, so pitch is shifted here from the closing speeds:
     // vs is the source's speed toward the listener, vl the listener's toward the source.
     // Both are capped short of the speed of sound, where the formula breaks down, and the
@@ -559,6 +588,9 @@ class SoundEngine {
                      this.windGain, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
     this._seek.level = 0; this._seek.hiss = 0; this._mslPhase = 0; this._warnPhase = 0;
     if (this._gun) this._gunStop(0);
+    // The enemies freeze where they are when the game ends: their engines fade out now.
+    for (const v of this._engines) v.release(true);
+    this._engines.length = 0;
     // Missile motors follow pool entries that stop updating when the game ends.
     for (const v of this.voices) if (v.follow && v.release) { v.follow = null; v.release(); }
   }
@@ -605,9 +637,12 @@ class SoundEngine {
             env((big ? 0.5 : 0.3) * (0.3 + Math.random() * 0.7), 0.001, 0.02 + Math.random() * 0.06, at), out);
     }
     this._track(v, dur + 0.5);
-    // The blast ducks the engines as it arrives: hard when close, barely at a kilometre.
-    const depth = Math.min(0.5 * scale * 200 / Math.max(v.dist, 200), 0.7), g = this.blastDuck.gain;
-    g.cancelScheduledValues(t); g.setTargetAtTime(1 - depth, t, 0.01); g.setTargetAtTime(1, t + 0.15, 0.5);
+    // The blast ducks the engines as it arrives, the player's and the enemies': hard when
+    // close, barely at a kilometre.
+    const depth = Math.min(0.5 * scale * 200 / Math.max(v.dist, 200), 0.7);
+    for (const g of [this.blastDuck.gain, this.worldDuck.gain]) {
+      g.cancelScheduledValues(t); g.setTargetAtTime(1 - depth, t, 0.01); g.setTargetAtTime(1, t + 0.15, 0.5);
+    }
   }
   // The airframe striking the ground: a heavy low crunch and metal tearing, ahead of the
   // explosion that follows it.
@@ -658,6 +693,112 @@ class SoundEngine {
       v.end = Math.max(heard + 0.3, t + 0.6);
     };
     this._track(v, Infinity);
+  }
+  // Enemy engines: once a frame while the game runs, with the live enemies. A voice is far
+  // fewer layers than the player's engine, since it is usually heard from a long way off, but
+  // it still costs about a quarter of the player's engine to render (audio-check measures
+  // both), so only the ENEMY_ENGINE_VOICES enemies loudest at the listener have one. An
+  // enemy out of earshot, or quieter than those, costs nothing. A voice keeps its place until
+  // a challenger is louder by ENEMY_ENGINE_KEEP, so two enemies at about the same level do
+  // not trade one voice back and forth; a voice that loses its place, or whose enemy leaves
+  // earshot or is removed, fades out over a few tenths of a second.
+  enemyEngines(list, dt) {
+    if (!this.ctx) return;
+    const E = this._engines, C = this._engineCands, far = ENEMY_ENGINE_RANGE + ENEMY_ENGINE_HYST;
+    let n = 0;
+    for (const e of list) {
+      if (!e.alive) continue;
+      let v = null;
+      for (const w of E) if (w.enemy === e) { v = w; break; }
+      const d = this.listenerPos.distanceTo(e.mesh.position);
+      if (d >= (v ? far : ENEMY_ENGINE_RANGE)) continue;
+      const c = C[n] || (C[n] = { e: null, v: null, d: 0, aspect: 0, loud: 0 }); n++;
+      _sndFwd.set(0, 0, -1).applyQuaternion(e.mesh.quaternion);
+      c.e = e; c.v = v; c.d = d;
+      c.aspect = d > 1 ? THREE.MathUtils.clamp(_sndFwd.dot(_sndToL.subVectors(this.listenerPos, e.mesh.position)) / d, -1, 1) : 0;
+      // Ranked by its louder lobe over its distance: roughly how loud it is here.
+      const lobe = Math.max(SoundEngine._whineLobe(c.aspect) ** 2, SoundEngine._roarLobe(c.aspect));
+      c.loud = (0.25 + 0.75 * lobe) / Math.max(d, ENEMY_ENGINE_REF) * (v ? ENEMY_ENGINE_KEEP : 1);
+    }
+    // Loudest first: an insertion sort, as there are a handful and it allocates nothing.
+    for (let i = 1; i < n; i++) { const c = C[i]; let j = i - 1; for (; j >= 0 && C[j].loud < c.loud; j--) C[j + 1] = C[j]; C[j + 1] = c; }
+    const keep = Math.min(n, ENEMY_ENGINE_VOICES);
+    for (let i = E.length - 1; i >= 0; i--) {
+      const v = E[i];
+      let kept = false;
+      for (let k = 0; k < keep; k++) if (C[k].v === v) { kept = true; break; }
+      if (kept) continue;
+      // A dead enemy's engine is heard until the last of its sound arrives, with its blast
+      // (updateListener has already released it, the frame it died); any other fades now.
+      v.release(v.enemy.alive); E.splice(i, 1);
+    }
+    for (let k = 0; k < keep; k++) {
+      const c = C[k];
+      if (!c.v) { c.v = this._enemyEngine(c.e); E.push(c.v); }
+      this._steerEngine(c.v, c.e, c.d, c.aspect, dt);
+    }
+  }
+  // A jet is not equally loud all round: the fan's whine comes forward out of the intake, and
+  // the exhaust's roar is weakest ahead and peaks about 40° off the tail. `aspect` is the
+  // cosine of the angle between the nose and the line to the listener: 1 head-on, -1 from
+  // dead astern. The whine's lobe is 1 ahead and 0 astern; the roar's is 1 at 140°, about
+  // 0.2 abeam and nothing ahead.
+  static _whineLobe(aspect) { return 0.5 + 0.5 * aspect; }
+  static _roarLobe(aspect) { return Math.exp(-(((aspect + 0.77) / 0.6) ** 2)); }
+  // An enemy's engine, as heard from outside the aircraft: a churning roar (the churn baked
+  // into jetRoarBuffer, so it costs nothing here) and the fan's whine, a single oscillator.
+  // The voice follows the enemy while it lives, so the panner and the Doppler shift come with
+  // it; it has no air filter of its own, as the roar's low-pass does that job too. Unlike a
+  // blast it starts at once, not after the sound's travel time: the engine has been running
+  // all along, and its sound already fills the air between.
+  _enemyEngine(e) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const follow = { position: e.mesh.position, userData: { vel: e.velocity, get active() { return e.alive; } } };
+    const v = this._voice(e.mesh.position, this.worldDuck, ENEMY_ENGINE_REF, follow, false);
+    const src = this._loop(this.jetRoarBuffer, 1, t), lp = ctx.createBiquadFilter(), roar = ctx.createGain();
+    const osc = ctx.createOscillator(), whine = ctx.createGain();
+    lp.type = 'lowpass'; lp.Q.value = 0; roar.gain.value = 0; osc.type = 'triangle'; whine.gain.value = 0;
+    // Set once a frame, so none needs to be sample-accurate: at k-rate the filter's
+    // coefficients and the oscillator's step are worked out once a block, not every sample.
+    for (const p of [lp.frequency, lp.detune, roar.gain, osc.frequency, osc.detune, whine.gain]) p.automationRate = 'k-rate';
+    src.connect(lp); lp.connect(roar); roar.connect(v.input); osc.connect(whine); whine.connect(v.input); osc.start(t);
+    v.detune.push(src.detune, lp.detune, osc.detune);
+    Object.assign(v, { enemy: e, roar, roarLP: lp, whine, osc, power: -1, wander: 0, released: false });
+    // `now`: fade out at once. Otherwise the enemy died, and its engine is heard until the
+    // last of its sound arrives, all of it sent while it was flying: it keeps its last
+    // velocity (updateListener zeroes a released voice's), or its pitch would jump by up to
+    // an octave at the kill, before the blast is heard.
+    v.release = now => {
+      if (v.released) return;
+      v.released = true; v.follow = null;
+      if (!now) v.vel.copy(e.velocity);
+      const at = ctx.currentTime + (now ? 0 : this.listenerPos.distanceTo(v.pos) / SPEED_OF_SOUND);
+      for (const g of [roar.gain, whine.gain]) { g.cancelScheduledValues(at); g.setTargetAtTime(0, at, now ? 0.08 : 0.02); }
+      src.stop(at + 0.6); osc.stop(at + 0.6); v.end = at + 0.6;
+    };
+    this._track(v, Infinity);
+    return v;
+  }
+  // How an enemy's engine sounds from where the listener is (`d` away, at `aspect`; see
+  // _whineLobe). Its power is read off what it is doing: its speed, and whether it is speeding
+  // up or slowing down. Head-on it is the whine over a thin hiss; the roar arrives as it
+  // passes and pulls away.
+  _steerEngine(v, e, d, aspect, dt) {
+    const clamp = THREE.MathUtils.clamp, now = this.ctx.currentTime, first = v.power < 0;
+    const cruise = clamp((e.currentSpeed - 100) / 400, 0, 1), accel = clamp((e.speedCmd - e.currentSpeed) / 40, -1, 1);
+    const power = clamp(0.45 + 0.35 * cruise + 0.4 * accel, 0.15, 1);
+    v.power = first ? power : v.power + (power - v.power) * smoothT(2, dt);
+    const p = v.power, fwd = SoundEngine._whineLobe(aspect), aft = SoundEngine._roarLobe(aspect), tau = first ? 0.15 : 0.04;
+    // A tone heard from far off wanders in level through turbulent air: a random walk pulled
+    // back to 0, about 0.2 either way, with the same statistics at any frame rate.
+    v.wander += -3 * v.wander * dt + 1.7 * (Math.random() - 0.5) * Math.sqrt(dt);
+    // The roar opens up with power, and the air takes its top off with distance: the curve
+    // _place gives other voices' air filters, folded into this one filter.
+    const cut = Math.min(500 + 2500 * p, 22000 / (1 + d / 600)), hz = 1000 + 900 * p;
+    if (first) { v.roarLP.frequency.value = cut; v.osc.frequency.value = hz; }
+    else { v.roarLP.frequency.setTargetAtTime(cut, now, 0.1); v.osc.frequency.setTargetAtTime(hz, now, 0.1); }
+    v.roar.gain.setTargetAtTime(0.3 * (0.25 + 0.75 * aft) * (0.35 + 0.65 * p), now, tau);
+    v.whine.gain.setTargetAtTime(0.1 * (0.15 + 0.85 * fwd * fwd) * (1.2 - 0.5 * p) * Math.max(0, 1 + v.wander), now, tau);
   }
   hitMarker() {
     if (!this.ctx) return;
@@ -3688,6 +3829,7 @@ function updateEnemies(dt){
     if(dist>2800&&e.state!=='inbound')transitionEnemy(e,'inbound')}
   // How fast each one is moving this frame, which the gunsight leads by.
   if(dt>0)for(const e of enemies)if(e.alive)e.velocity.subVectors(e.mesh.position,e.prevPosition).divideScalar(dt);
+  snd.enemyEngines(enemies,dt);
 }
 
 function killEnemy(e,sv){e.alive=false;spawnExplosion(e.mesh.position,sv>100?55:40,emitters.explosion);

@@ -80,6 +80,8 @@ window.__g = {
   // none (and always 0 on a copy of the game from before the warning), and the flare pool.
   get missileThreat(){return typeof missileThreat === 'number' ? missileThreat : 0},
   get flarePool(){return typeof flarePool === 'object' ? flarePool : []},
+  // How many enemy engines may be voiced at once (0 on a copy of the game without them).
+  engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
   start(){document.getElementById('blocker').style.display='none';gameStarted=true;startGame()},
   restart(){startGame()},

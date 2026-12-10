@@ -152,8 +152,19 @@ await p.evaluate(() => {
     S.maxVoices = Math.max(S.maxVoices, s.voices.length);
     if (!fin(s.listenerVel) || !fin(s.listenerPos)) A('listener non-finite');
     for (const v of s.voices) { if (!fin(v.pos)) A('voice non-finite'); for (const d of v.detune) if (!Number.isFinite(d.value)) A('detune non-finite'); }
-    const motors = s.voices.filter(v => v.follow && v.release).length;
+    const motors = s.voices.filter(v => v.follow && v.release && !v.enemy).length;
     if (motors > nm) A('missile motor voice following no live missile', { motors, nm });
+    // Enemy engines: no more voiced than the cap, each one an enemy alive in the game, and
+    // none still sounding (unreleased) outside the engines the sound engine is steering.
+    if (s._engines) {
+      const live = s.voices.filter(v => v.enemy && !v.released);
+      S.maxEngines = Math.max(S.maxEngines || 0, live.length);
+      if (live.length > G.engineVoices) A('more enemy engines voiced than the cap', { n: live.length, cap: G.engineVoices });
+      for (const v of live) {
+        if (!v.enemy.alive || !G.enemies.includes(v.enemy)) A('enemy engine voice for an enemy not alive in the game');
+        if (!s._engines.includes(v)) A('enemy engine voice sounding but not steered');
+      }
+    }
     for (const [k, g] of [['roar', s.roarGain], ['seek', s.seekGain], ['fireDuck', s.fireDuck], ['blastDuck', s.blastDuck], ['output', s.output]])
       if (!Number.isFinite(g.gain.value)) A(k + ' gain non-finite');
     if (!!s._gun !== !!K.Space) A('gun audio out of step with trigger', { gun: !!s._gun, trigger: !!K.Space });
@@ -230,7 +241,7 @@ const anomalies = Object.entries(S.anomalies), errors = [...game.errors.entries(
 console.log(`
 ${(S.t / 60).toFixed(1)} game-minutes, ${S.steps} steps, ${S.lives} lives (${S.crashesForced} forced crashes), ${S.pauses} pauses
 waves reached ${S.maxWave}, kills ${S.totalKills + S.lastKills}, missile launches ${S.launches}, ground impacts ${S.impacts}, gun start/stops ${S.gunToggles}
-peaks: bullets ${S.maxBullets} (pool full ${S.bulletsFull} steps), missiles ${S.maxMissiles}, voices ${S.maxVoices}, particles ${S.maxParticles}
+peaks: bullets ${S.maxBullets} (pool full ${S.bulletsFull} steps), missiles ${S.maxMissiles}, voices ${S.maxVoices} (enemy engines ${S.maxEngines ?? 0}), particles ${S.maxParticles}
 particle pool: lowest free ${S.minFree}, steps under 20 free ${S.under20}${S.lowFree ? `, at the low point ${JSON.stringify(S.lowFree)}` : ''}
 heap MB per game-minute: ${heap.filter((_, i) => i % 6 === 5).join(' ')}`);
 for (const e of S.events.slice(-10)) console.log('  ' + e);

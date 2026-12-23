@@ -136,7 +136,7 @@ Where the gameplay lives, for anyone changing how the game plays:
   nose up and ↑ pushes it down, as in a flight sim, and the start and pause
   screens say so. Throttle sets the target
   speed directly, 40–450 m/s. A missile locks after F is held for 1.5 s with a
-  target within about 32° of the nose and 1,500 m (`LOCK_CONE`, `LOCK_RANGE`),
+  target within about 32° of the nose and 2,000 m (`LOCK_CONE`, `LOCK_RANGE`),
   and leaves only on a lock: with nothing in the seeker no lock builds, and a
   lock lost before it completes starts again. (Holding F with nothing locked
   used to fire unguided every half second; a quarter of the person-like pilot's
@@ -147,6 +147,21 @@ Where the gameplay lives, for anyone changing how the game plays:
   pressed with none left. The two corner panels scale with the window (1.375x at
   720p, 1.65x at 1080p, 2.2x at 1440p, less in a window too narrow or short for
   that, so they never reach the radar); at their old size the text was 9-12 px.
+- **Weapon ranges.** The gun reaches 1,000 m (`GUN_RANGE`) and a missile locks
+  inside 2,000 m (`LOCK_RANGE`), twice that. The gun's is enforced in three
+  places that all read the one constant: a round lives `GUN_RANGE /
+  GUN_MUZZLE_SPEED` (1.54 s), so it burns out about 1,000 m ahead of a jet
+  holding its speed; the lead marker, the cue, the round assist and the aim pull
+  work only on a target inside it; and the direction indicators turn red there.
+  Inside it, an enemy running faster than the jet can still outrun the rounds
+  (from about 800 m at the 140 m/s an *extend* has over the player); its marker
+  is dim. A player's missile flies for 8 s (`MISSILE_LIFE`), which from lock
+  range catches an enemy running at that speed 60 times in 60; at 7 s it was 10
+  in 40. The HUD boxes the nearest enemy inside lock range. Enemy rounds and
+  missiles have their own lives (`ENEMY_ROUND_LIFE`, `ENEMY_MISSILE_LIFE`).
+  Until this, everything the player saw cut in at 1,500 m, the sight and the
+  seeker alike, and rounds flew for 2.5 s, 1,640 m in a level chase and up to
+  2,760 m at a standing target: further than a missile could lock.
 - **HUD** (`drawHUD`). A 2D canvas over the 3D view, redrawn every frame. The
   gunsight is computed, not drawn at a fixed place (`gunSight`): the gun cross is
   the gun line projected through the camera at the range the rounds will meet
@@ -427,7 +442,7 @@ they all are without leaving the sight.
 - **Closer:** larger, and grey to yellow to red as the enemy approaches. One
   way to pick the steps is by weapon: red inside the gun's reach (the sight's
   `inRange`, about 1,000 m), yellow inside missile lock range (`LOCK_RANGE`,
-  1,500 m), grey beyond, up to the radar's 3 km. Size can grow continuously
+  1,500 m then), grey beyond, up to the radar's 3 km. Size can grow continuously
   with closeness. Fix these by play.
 - **Bearing:** the direction from the jet to the enemy, projected into the
   screen about the gun cross (behind the jet it must still point the right
@@ -455,12 +470,10 @@ still passes, and a playtest finds it useful rather than cluttered.
   (`IND_RADIUS`), or 26 px outside the gun ring where that is wider (with a
   target at 60 m the gun ring is 124 px and the indicators' ring 150 px). Arcs,
   not triangles or chevrons, so they cannot be read as either warning's arrow.
-- **Colour by weapon:** red under 1,000 m (`IND_GUN_RANGE`), yellow under
-  `LOCK_RANGE`, light grey beyond. Not the sight's `inRange`, which the task
-  above calls "about 1,000 m": it is rounds reaching the target within their
-  2.5 s life, and against a target sat still ahead it holds out to 1,750 m at
-  no throttle and 2,800 m at full (measured by `indicators.mjs`), past lock
-  range, so red would have sat outside yellow.
+- **Colour by weapon:** red under 1,000 m (`GUN_RANGE`), yellow under
+  `LOCK_RANGE` (2,000 m), light grey beyond. When this was written the gun
+  reached past lock range and red was only a label; the gun now stops where red
+  does ("Weapon ranges" under "The game loop").
 - **Size:** each arc grows from 12 to 40 px long and from 2.5 to 5 px thick as
   its enemy closes from 3 km; beyond 3 km it stays at the smallest and dims.
   Every arc has a dark band under it: without one, grey arcs vanished against
@@ -1321,9 +1334,9 @@ how the game plays is measured with it:
   pulls. It learns the jet's turn rates by watching it turn.
 - It fires the gun while the HUD's shoot cue is lit and the mark is inside the
   ring, under 1,000 m on the range readout. It holds F when the target box (the
-  aircraft itself, not a lead marker) is near the aim point under 1,500 m, keeps
-  holding while the lock diamond shows, and lets go when it sees none or sees
-  the launch.
+  aircraft itself, not a lead marker) is near the aim point inside the game's
+  lock range, keeps holding while the lock diamond shows, and lets go when it
+  sees none or sees the launch.
 
 `.github/tools/track.mjs` calibrates it against one target flying a straight
 line, its AI skipped altogether (`straightTargets` in `lib.mjs`; moving a
@@ -1400,6 +1413,14 @@ game differs between them by up to 0.2 kills a minute. Read accordingly:
   interval −0.58 to +0.04) and was inconclusive. What is certain is the
   behaviour: a quarter of the old game's missiles left without a lock, and none
   do now.
+- **Weapon ranges (gun cut to 1,000 m, missile lock raised from 1,500 to
+  2,000 m): no change in difficulty was resolved.** Eight runs each of the game
+  before (4201ab6), with the gun cut alone, and with both: 1.23 ± 0.14,
+  1.28 ± 0.10 and 1.34 ± 0.09 kills a minute, 18, 15 and 21 gun kills, and 0, 3
+  and 2 deaths, all in two hours. The difference with both, +0.11, has a 95%
+  interval of about −0.2 to +0.4, so a modest easing is not excluded. This
+  pilot never fired past 1,000 m, so it cannot say what the shorter gun costs a
+  player who did.
 - **The 210°/s roll: the pilot's results suggest a cost once the gunsight is
   in; its size is uncertain.** Both campaigns put it lowest, about 0.25 kills a
   minute under the old roll, and no difference was detected at 150°/s. The

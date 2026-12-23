@@ -113,7 +113,7 @@ await p.evaluate(() => {
     if (pl.throttle < wantThr - 0.03) K.KeyW = true; else if (pl.throttle > wantThr + 0.03) K.KeyS = true;
     const aim = -_loc.z;
     if ((target && aim > 0.97 && best < 1200) || (S.mode === 'wild' && Math.random() < 0.02)) K.Space = true;
-    if ((target && aim > 0.8 && best < 1600) || (S.mode === 'wild' && Math.sin(S.t * 0.4) > 0.6)) K.KeyF = true;
+    if ((target && aim > 0.8 && best < G.lockRange + 100) || (S.mode === 'wild' && Math.sin(S.t * 0.4) > 0.6)) K.KeyF = true;
   }
 
   function watch() {

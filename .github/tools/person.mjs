@@ -34,10 +34,11 @@
  * - It fires the gun while the HUD's shoot cue is lit and the mark is inside the ring,
  *   at under 1,000 m on the range readout.
  * - It uses missiles the way a player does: it holds F when the target box is near the aim
- *   point and the range readout is under 1,500 m, keeps holding while it sees the lock
- *   diamond, lets go when it sees none (or sees the launch), and watches a missile it has
- *   fired for 2.5 s before trying again. The box, not the mark: once the HUD has a lead
- *   marker the gun goes by the marker and the missile by the aircraft itself, on any HUD.
+ *   point and the range readout is under the game's lock range (LOCK_RANGE), keeps holding
+ *   while it sees the lock diamond, lets go when it sees none (or sees the launch), and
+ *   watches a missile it has fired for 2.5 s before trying again. The box, not the mark: once
+ *   the HUD has a lead marker the gun goes by the marker and the missile by the aircraft
+ *   itself, on any HUD.
  * - It drops flares the way the HUD asks: when it sees the missile warning it taps C, and
  *   taps again every second while the warning lasts and it has flares (on a copy of the game
  *   with no warning, never).
@@ -52,7 +53,7 @@
  */
 export const PERSON = {
   delay: [0.15, 0.25], noiseDeg: 1.5, noiseTau: 0.4, coarseNoiseDeg: 8,
-  minHold: 0.08, minBurst: 0.15, fireRange: 1000, missileRange: 1500,
+  minHold: 0.08, minBurst: 0.15, fireRange: 1000,
   fineDeg: 10, gain: 2, rollGain: 3, lead: 0.3, integral: 1, rateWindow: 0.15, tapBand: 0.04,
   rates: { pitch: 1, yaw: 0.6, roll: 1.4 },   // rad/s with a key held, to start with; learnt as it flies
   learn: 1.2,                  // per second: how fast a learnt rate follows what it sees
@@ -170,7 +171,7 @@ export function installPerson(C) {
     if (K.KeyF) {
       wantF = P.t < P.noMissileUntil ? false : s.fHeld ? s.diamond : true;   // no diamond seen while holding: give up
       if (!wantF && P.t >= P.noMissileUntil) P.noMissileUntil = P.t + C.retryLock;
-    } else wantF = P.t >= P.noMissileUntil && s.ammo > 0 && s.range < C.missileRange && s.boxSeen < innerHeight * C.missileWindow;
+    } else wantF = P.t >= P.noMissileUntil && s.ammo > 0 && s.range < G.lockRange && s.boxSeen < innerHeight * C.missileWindow;
     axis('missile', null, 'KeyF', wantF ? 1 : 0);
 
     // Flares: a tap of C on seeing the missile warning, and one a second while it lasts.

@@ -16,7 +16,10 @@
  *    which would leave nothing for flares to show. A hit is the 50 HP a missile does. What
  *    flares and the rest of its flying do together in a fight is for the soak with the
  *    person-like pilot to say.
- * It also checks that a salvo is all or nothing when the flare pool is nearly full.
+ * It also checks the missile's reach: with no flares and no evading, one launched at the game's
+ * lock range catches an enemy already running away at the top speed its AI asks for, within 45
+ * degrees of the line from the jet, nine times in ten.
+ * And that a salvo is all or nothing when the flare pool is nearly full.
  * Reports the hit rate of each with its binomial standard error, and checks that flares
  * cut each by at least half of what the game's decoy chance would make them (an enemy may
  * drop several salvos, the player one) and that, without flares, missiles mostly hit; the
@@ -60,8 +63,10 @@ const r = await p.evaluate(([trials, fps]) => {
     return hits;
   }
 
-  // An enemy's flares against the player's missile.
-  function atEnemy(flares) {
+  // An enemy's flares against the player's missile. With `runner`, the reach check: launched at
+  // that range at an enemy already at the speed extending from a jet this fast asks for.
+  function atEnemy(flares, runner = 0) {
+    const range = runner || 900, speed = runner ? 327 + 140 : 200;
     let hits = 0, salvos = 0;
     // Skill sets an enemy's reaction time, and so how many salvos it gets off before the
     // missile arrives; fixed, so that runs repeat (wave 1 draws it at random).
@@ -70,18 +75,18 @@ const r = await p.evaluate(([trials, fps]) => {
       level(); for (const x of G.enemies) x.alive = x === e;
       const a = (Math.random() - 0.5) * 1.2;   // within about 35 degrees of the nose
       const bearing = new T.Vector3(Math.sin(a), 0, -Math.cos(a));
-      e.mesh.position.copy(jet.position).addScaledVector(bearing, 900);
+      e.mesh.position.copy(jet.position).addScaledVector(bearing, range);
       // Flying away from the jet, within 45 degrees either side: the shot a player usually takes.
       e.mesh.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), -a + (Math.random() - 0.5) * Math.PI / 2);
       e.prevPosition.copy(e.mesh.position); e.velocity.set(0, 0, 0);
       // Evading kept out of it (its cooldown never runs out), so flares are its only defence.
       e.hp = 1e9; e.wasHit = false; e.evadeCooldown = Infinity;
       e.state = 'extend'; e.stateTimer = 0; e.stateDuration = 1e9; e.extendDir.set(0, 0, -1).applyQuaternion(e.mesh.quaternion);
-      if ('speedCmd' in e) { e.currentSpeed = e.speedCmd = 200; e.rollRate = 0; }
+      if ('speedCmd' in e) { e.currentSpeed = e.speedCmd = speed; e.rollRate = 0; }
       if ('flares' in e) { e.flares = flares ? 3 : 0; e.flareCooldown = 0; e.flareReact = 0; }
       const f0 = e.flares || 0;
       const m = G.spawnMissile(jet.position.clone().addScaledVector(bearing, 12), bearing, pl.velocity, e, false);
-      for (let i = 0; i < 8 * fps && missileLive(m); i++) { level(); G.frame(dt, false); }
+      for (let i = 0; i < 10 * fps && missileLive(m); i++) { level(); if (runner) e.state = 'extend'; G.frame(dt, false); }
       if (e.hp <= 1e9 - 50) hits++;
       salvos += f0 - (e.flares || 0);
       if (m) { m.userData.active = false; m.visible = false; }
@@ -103,8 +108,8 @@ const r = await p.evaluate(([trials, fps]) => {
   }
   const salvo = salvoFromPool();
   const playerWith = atPlayer(true), playerWithout = atPlayer(false);
-  const enemyWith = atEnemy(true), enemyWithout = atEnemy(false);
-  return { salvo, playerWith, playerWithout, enemyWith, enemyWithout,
+  const enemyWith = atEnemy(true), enemyWithout = atEnemy(false), reach = atEnemy(false, G.lockRange);
+  return { reach, lockRange: G.lockRange, salvo, playerWith, playerWithout, enemyWith, enemyWithout,
     chance: typeof window.__g.flarePool === 'object' };
 }, [TRIALS, FPS]);
 await game.close();
@@ -116,11 +121,13 @@ console.log(`  enemy missile at the player, no flares     ${fmt(r.playerWithout)
 console.log(`  enemy missile at the player, one salvo     ${fmt(r.playerWith)}`);
 console.log(`  player missile at an enemy, no flares      ${fmt(r.enemyWithout.hits)}`);
 console.log(`  player missile at an enemy, its flares     ${fmt(r.enemyWith.hits)}   (${(r.enemyWith.salvos / TRIALS).toFixed(1)} salvos a missile)`);
+console.log(`  player missile from lock range (${r.lockRange} m) at a runner, no flares  ${fmt(r.reach.hits)}`);
 
 const results = [], check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 console.log('');
 check('without flares, an enemy missile mostly hits the player', rate(r.playerWithout).q >= 0.7, r.playerWithout);
 check('without flares, a player missile mostly hits an enemy', rate(r.enemyWithout.hits).q >= 0.5, r.enemyWithout.hits);
+check('a missile fired from lock range catches an enemy running at top speed', rate(r.reach.hits).q >= 0.9, r.reach.hits);
 check('the player\'s flares cut the enemy missile\'s hits', r.playerWith < r.playerWithout * 0.65, [r.playerWith, r.playerWithout]);
 check('an enemy\'s flares cut the player missile\'s hits', r.enemyWith.hits < r.enemyWithout.hits * 0.8, [r.enemyWith.hits, r.enemyWithout.hits]);
 check('an enemy drops flares at a missile tracking it', r.enemyWith.salvos > 0, r.enemyWith.salvos);

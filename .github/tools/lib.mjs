@@ -83,6 +83,8 @@ window.__g = {
   // How many enemy engines may be voiced at once (0 on a copy of the game without them).
   engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
+  // How far out a missile locks (1,500 m on a copy of the game from before it had a name).
+  lockRange: typeof LOCK_RANGE === 'number' ? LOCK_RANGE : 1500,
   start(){document.getElementById('blocker').style.display='none';gameStarted=true;startGame()},
   restart(){startGame()},
   MAX_BULLETS, MAX_PLAYER_HP, MAX_MISSILE_AMMO, MAX_PARTICLES,

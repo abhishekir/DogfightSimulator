@@ -875,7 +875,11 @@ let lockTarget = null, lockProgress = 0;
 // What the seeker is doing while F is held, for the HUD: null with F up, else 'search',
 // 'range' (a target in the cone but beyond lock range), 'locking', 'locked' or 'empty'.
 let seekerState = null, rackEmptyFlash = 0;
-const LOCK_TIME = 1.5, LOCK_CONE = 0.85, LOCK_RANGE = 1500, LOCK_WAIT_PROGRESS = 0.99;
+// LOCK_RANGE is twice the gun's reach (GUN_RANGE), so the missile is the long-range weapon. It is
+// also how far out the HUD boxes a target. MISSILE_LIFE has to let a missile fired at LOCK_RANGE
+// catch an enemy running at its top speed: 7 s was not enough from 2,000 m.
+const LOCK_TIME = 1.5, LOCK_CONE = 0.85, LOCK_RANGE = 2000, LOCK_WAIT_PROGRESS = 0.99;
+const MISSILE_LIFE = 8, ENEMY_MISSILE_LIFE = 7;
 const MAX_PLAYER_HP = 100, MAX_MISSILE_AMMO = 12;
 // Flares. A salvo puts FLARE_SALVO decoys in the air, and every missile tracking the aircraft
 // that dropped it, within FLARE_RANGE and with one of them inside FLARE_SEEKER of its heading,
@@ -2938,12 +2942,17 @@ const GUN_RATE=100,GUN_SPINUP=.3,GUN_SPINDOWN=.5,GUN_DAMAGE=2.5,GUN_TRACER_EVERY
 // at the commanded airspeed plus GUN_MUZZLE_SPEED, flies straight for GUN_ROUND_LIFE seconds,
 // and hits an enemy it passes within GUN_HIT_RADIUS of. The muzzles sit GUN_MUZZLE_OFFSET
 // either side of GUN_ORIGIN, the point the sight treats as the gun line's start.
-const GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=2.5,GUN_ORIGIN=new THREE.Vector3(0,-.6,-14);
+// GUN_RANGE is the gun's reach, in metres from the jet: a round burns out about that far ahead
+// of a jet holding its speed, whatever the speed, and the sight, the round assist and the aim
+// pull work only on a target closer than that. (Rounds used to live 2.5 s, 1,625 m ahead of the
+// jet, which was further than a missile could lock.) Enemy rounds are slower and have a life of
+// their own.
+const GUN_RANGE=1000,GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=GUN_RANGE/GUN_MUZZLE_SPEED,ENEMY_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=2.5,GUN_ORIGIN=new THREE.Vector3(0,-.6,-14);
 const MAX_BULLETS=400,bulletPool=[];
 const tracerGeo=new THREE.CylinderGeometry(.15,.15,4,4);tracerGeo.rotateX(Math.PI/2);
 const pBMat=new THREE.MeshBasicMaterial({color:0xffee44}),eBulletMat=new THREE.MeshBasicMaterial({color:0xff4422});
 for(let i=0;i<MAX_BULLETS;i++){const m=new THREE.Mesh(tracerGeo,pBMat);m.visible=false;m.userData={active:false,vel:new THREE.Vector3(),life:0,isEnemy:false};scene.add(m);bulletPool.push(m)}
-function spawnBullet(pos,dir,speed,isEnemy=false,tracer=true){for(const b of bulletPool)if(!b.userData.active){b.position.copy(pos);b.userData.vel.copy(dir).multiplyScalar(speed);b.userData.life=GUN_ROUND_LIFE;b.userData.active=true;b.userData.isEnemy=isEnemy;b.material=isEnemy?eBulletMat:pBMat;b.scale.set(isEnemy?1.5:1,isEnemy?1.5:1,isEnemy?1.5:1);b.visible=tracer;return b}}
+function spawnBullet(pos,dir,speed,isEnemy=false,tracer=true){for(const b of bulletPool)if(!b.userData.active){b.position.copy(pos);b.userData.vel.copy(dir).multiplyScalar(speed);b.userData.life=isEnemy?ENEMY_ROUND_LIFE:GUN_ROUND_LIFE;b.userData.active=true;b.userData.isEnemy=isEnemy;b.material=isEnemy?eBulletMat:pBMat;b.scale.set(isEnemy?1.5:1,isEnemy?1.5:1,isEnemy?1.5:1);b.visible=tracer;return b}}
 
 const MAX_MISSILES=20,missilePool=[],missileEjectVelocity=new THREE.Vector3();
 const missileBodyGeo=new THREE.CylinderGeometry(.22,.28,3,10);missileBodyGeo.rotateX(Math.PI/2);
@@ -2972,7 +2981,7 @@ function spawnMissile(pos,dir,carrierVelocity,target,isEnemy=false,launchSide=0)
   u.vel.copy(carrierVelocity).addScaledVector(u.launchDir,isEnemy?160:115);
   if(!isEnemy&&launchSide){missileEjectVelocity.set(launchSide*32,-24,0).applyQuaternion(playerJet.quaternion);
     u.vel.add(missileEjectVelocity)}
-  u.life=7;u.active=true;u.target=target;u.isEnemy=isEnemy;u.tracking=true;u.trackEnergy=1.15;
+  u.life=isEnemy?ENEMY_MISSILE_LIFE:MISSILE_LIFE;u.active=true;u.target=target;u.isEnemy=isEnemy;u.tracking=true;u.trackEnergy=1.15;
   u.age=0;u.launchSpeed=u.vel.length();u.maxSpeed=carrierVelocity.length()+(isEnemy?320:410);u.trailDistance=0;u.prevPos.copy(pos);
   m.lookAt(pos.clone().add(dir));m.visible=true;emitMissileLaunch(pos,dir,isEnemy);return m}}
 
@@ -3330,7 +3339,8 @@ const _hudEuler=new THREE.Euler();
 
 // Throttle sets the speed the jet is flying toward, and the guns fire at it plus the muzzle speed.
 function commandedSpeed(){return player.minSpeed+(player.maxSpeed-player.minSpeed)*player.throttle}
-function findNearestEnemy(){let n=null,md=Infinity;for(const e of enemies){if(!e.alive)continue;const d=e.mesh.position.distanceTo(playerJet.position);if(d<md&&d<1500){md=d;n=e}}return n}
+// The enemy the HUD boxes and the gun works on when nothing is locked: the nearest, inside lock range.
+function findNearestEnemy(){let n=null,md=Infinity;for(const e of enemies){if(!e.alive)continue;const d=e.mesh.position.distanceTo(playerJet.position);if(d<md&&d<LOCK_RANGE){md=d;n=e}}return n}
 
 /* ═══════════════════ GUNSIGHT ═══════════════════ */
 // The chase camera sits about 12 m above and 46 m behind the jet and lags it through turns,
@@ -3340,12 +3350,14 @@ function findNearestEnemy(){let n=null,md=Infinity;for(const e of enemies){if(!e
 //    the camera, at the range the rounds will meet the target (GUN_SIGHT_RANGE with none);
 //  - the lead marker is where the target will be when they get there: the time of flight is
 //    solved against its current velocity, |T + V t - M| = s t for target T, muzzle M and
-//    round speed s, which is a quadratic with one positive root since s > |V|;
+//    round speed s, which is a quadratic with one positive root since s > |V|. There is none
+//    for a target beyond GUN_RANGE, and it is dim for one the rounds cannot catch;
 //  - the ring is how far off the marker the cross can be and still hit, drawn in pixels:
 //    the larger of GUN_HIT_RADIUS at that range and the round assist's cone, GUN_ASSIST;
 //  - the cue is not read off the screen. gunSolution works out in world space how close a
 //    round fired now, along the nose, will pass the target as both fly on, and the cue is
-//    lit when rounds from both muzzles will pass inside GUN_HIT_RADIUS within their life,
+//    lit when the target is inside GUN_RANGE and rounds from both muzzles will pass inside
+//    GUN_HIT_RADIUS within their life,
 //    or when the round assist will aim them (gunAssisted, the cannon's own rule): lit
 //    means shoot, and unlit near the edge may still land some. The camera sits 46 m
 //    behind the muzzles and off the gun line, so pixels between the cross and the marker
@@ -3377,14 +3389,17 @@ const _gsF=new THREE.Vector3(),_gsD=new THREE.Vector3(),_gsR=new THREE.Vector3()
 //   lead    where the target will be then, and `range` to it from the muzzle;
 //   off     the angle between the nose and the line to the lead point;
 //   miss    how close the round will pass the target, and `tca` when;
-//   reach   whether a round aimed at the lead point gets there within its life.
+//   near    whether the target is inside GUN_RANGE, by the range the HUD reads out;
+//   reach   whether it is, and a round aimed at the lead point gets there within its life (one
+//           near GUN_RANGE and running faster than the jet can outlast it).
 // One object is reused: read it before the next call.
-const _gunSol={solved:false,tof:0,range:0,off:Math.PI,miss:Infinity,tca:0,reach:false,lead:new THREE.Vector3(),muzzle:new THREE.Vector3()};
+const _gunSol={solved:false,tof:0,range:0,off:Math.PI,miss:Infinity,tca:0,near:false,reach:false,lead:new THREE.Vector3(),muzzle:new THREE.Vector3()};
 function gunSolution(target){
   const o=_gunSol,s=commandedSpeed()+GUN_MUZZLE_SPEED,V=target.velocity;
   _gsF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   o.muzzle.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position);
   _gsD.subVectors(target.mesh.position,o.muzzle);
+  o.near=target.mesh.position.distanceTo(playerJet.position)<GUN_RANGE;
   const a=V.lengthSq()-s*s,b=2*_gsD.dot(V),c=_gsD.lengthSq(),disc=b*b-4*a*c;
   o.solved=a<0&&disc>=0;
   if(!o.solved){o.tof=Infinity;o.range=Math.sqrt(c);o.off=Math.PI;o.miss=Infinity;o.tca=0;o.reach=false;o.lead.copy(target.mesh.position);return o}
@@ -3396,12 +3411,12 @@ function gunSolution(target){
   _gsR.copy(_gsF).multiplyScalar(s).sub(V);
   o.tca=_gsD.dot(_gsR)/_gsR.lengthSq();
   o.miss=o.tca>0?_gsL.copy(_gsD).addScaledVector(_gsR,-o.tca).length():Math.sqrt(c);
-  o.reach=o.tof<=GUN_ROUND_LIFE;
+  o.reach=o.near&&o.tof<=GUN_ROUND_LIFE;
   return o;
 }
 // Whether rounds fired now will hit, from either muzzle: the one rule the HUD's cue and
 // the tests go by. `miss` is from the gun line, and the muzzles are either side of it.
-function gunOnTarget(sol){return sol.solved&&sol.tca>0&&sol.tca<=GUN_ROUND_LIFE&&sol.miss<GUN_HIT_RADIUS-GUN_MUZZLE_OFFSET}
+function gunOnTarget(sol){return sol.solved&&sol.near&&sol.tca>0&&sol.tca<=GUN_ROUND_LIFE&&sol.miss<GUN_HIT_RADIUS-GUN_MUZZLE_OFFSET}
 // Whether the round assist aims rounds fired now at the lead point: the one rule the cannon
 // fires by and the cue shows.
 function gunAssisted(sol){return GUN_ASSIST>0&&sol.solved&&sol.reach&&sol.off<=GUN_ASSIST}
@@ -3414,7 +3429,7 @@ function gunSight(){
   let sol=null;
   if(target){sol=gunSolution(target);
     out.box=hudPoint(target.mesh.position,w,h);
-    if(sol.solved){out.tof=sol.tof;out.range=sol.range;out.inRange=sol.reach;out.lead=hudPoint(sol.lead,w,h);out.cue=gunOnTarget(sol)||gunAssisted(sol)}
+    if(sol.solved){out.tof=sol.tof;out.range=sol.range;out.inRange=sol.reach;if(sol.near)out.lead=hudPoint(sol.lead,w,h);out.cue=gunOnTarget(sol)||gunAssisted(sol)}
   }
   _gsF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   _gsL.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(_gsF,out.range);
@@ -3953,12 +3968,10 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 
 // Enemy direction indicators: an arc for every live enemy on a ring round the gun cross, at
 // its bearing, so the player can see where they all are without looking down at the radar.
-// Grey beyond missile lock range, yellow inside it, red inside the gun's practical reach
-// (IND_GUN_RANGE: the sight's own inRange is rounds reaching within their 2.5 s life, which
-// against a target sat still ahead holds to 1,750 m at no throttle and 2,800 m at full, past
-// lock range); each arc grows longer and thicker as its enemy closes, to the radar's 3 km,
-// and beyond that it stays short and dims. An enemy behind the jet gets a hollow arc (two
-// thin lines) instead of a solid one.
+// Grey beyond missile lock range, yellow inside it, red inside the gun's (GUN_RANGE, where the
+// sight's marker, the round assist and the aim pull start to work); each arc grows longer and
+// thicker as its enemy closes, to the radar's 3 km, and beyond that it stays short and dims. An
+// enemy behind the jet gets a hollow arc (two thin lines) instead of a solid one.
 // Bearing: hudBearing from the gun cross, so the arc points at where the enemy is on screen,
 // and behind the camera does not jump or mirror. With the camera above the jet, one dead
 // astern points down.
@@ -3970,7 +3983,7 @@ function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/
 // 720p), so pointing down the missile arrow can cross the ring: arcs are a shape neither
 // arrow has. Placing them is placeIndicators, below.
 // No per-frame allocation: everything lives in the preallocated arrays below.
-const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=1000,IND_MAX=32,IND_IN_MIN=40;
+const IND_RADIUS=100,IND_GAP=26,IND_STEP=7,IND_TIERS=4,IND_FAR=3000,IND_GUN_RANGE=GUN_RANGE,IND_MAX=32,IND_IN_MIN=40;
 // over: bits, 0 placed clear of everything, 1 on another arc, 2 on a keep-out rectangle,
 // 4 reaching past the edge of the screen.
 // host: for an arc on another arc, the arc it is counted on (-1 for none); cnt: how many
@@ -4281,8 +4294,9 @@ function drawHUD(){
       hud.beginPath();hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s+10,sy-s);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s-10,sy-s);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s-10,sy+s);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s+10,sy+s);
       hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s,sy-s+10);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s,sy-s+10);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s,sy+s-10);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s,sy+s-10);hud.stroke();
       hud.font='10px Courier New';hud.fillStyle=hud.strokeStyle;const dd=Math.round(nearest.mesh.position.distanceTo(playerJet.position));
-      // The labels go on the side away from the lead marker, so they never cover it.
-      const left=gs.target===nearest&&gs.lead&&gs.lead.x>sx,lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
+      // The labels go on the side away from the lead marker, so they never cover it, and with no
+      // marker (beyond GUN_RANGE), away from the lock diamond's own label, on its right.
+      const left=gs.target===nearest&&(gs.lead?gs.lead.x>sx:lockTarget===nearest),lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
       hud.fillText(`TGT ${dd}m`,lx,sy-5);hud.fillText(`HP ${nearest.hp}`,lx,sy+8);hud.textAlign='left';hud.shadowBlur=0}}
 
   if(lockTarget&&lockTarget.alive){const sp=lockTarget.mesh.position.clone().project(camera);

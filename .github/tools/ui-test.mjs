@@ -173,7 +173,7 @@ check('game-over screen appears', await until(() => getComputedStyle(document.ge
 await p.screenshot({ path: join(out, 'ui-gameover.png') });
 await clickCentre();
 await until(() => !window.__st().gameOver, 10000);
-const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release).length }));
+const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release && !v.enemy).length }));
 check('restart from the game-over screen', !st.gameOver && st.hp === 100 && st.score === 0 && !(await shown('game-over')), st);
 check('audio running after restart', st.ctx === 'running');
 await p.keyboard.down('Space');

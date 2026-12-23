@@ -30,9 +30,16 @@ detail behind everything below; read it before starting work.**
   shadow term, and by the water's analytic cloud reflection. Changing it changes
   all three together — that is what keeps a cloud, its shadow and its reflection
   describing the same cloud.
+  The sky is part of it: its shader fades into the same `hazeColor` at the
+  horizon that the sea and land fade into. Leave that out and the world ends in
+  a hard line against a sky of another colour.
+- **Skins face outward.** `loftSkin` and `loftAerofoil` must emit their triangles
+  counter-clockwise seen from outside. For a long time most of both aircraft was
+  inside out, and nothing failed: it just looked hollow and lit from the wrong
+  side. Look at a close render of a new part from several sides.
 - **Transparent effects go on the effects layer.** The cloud march stops at the
   depth buffer, so anything drawn with `depthWrite: false` — smoke, fire,
-  exhaust, trails, tree billboards — is invisible to it, and left on layer 0 it
+  afterburner plumes, trails, tree billboards — is invisible to it, and left on layer 0 it
   gets cloud composited over it however near it is. Put the object on
   `FX_LAYER` with `asEffect()` and dim its material by the cloud in front of it
   with `fxCloudFront()` (`fxCloudAware()` does that for built-in additive

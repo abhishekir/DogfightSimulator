@@ -33,17 +33,31 @@ point there instead of repeating it.
   hand. If `git diff --stat` ever reports an insertion count equal to the
   file's line count, something has rewritten the file in the other convention
   and the diff is no longer reviewable.
-- **Post chain** (`EffectComposer`): scene render, then the volumetric cloud
+- **Post chain** (`EffectComposer`): `ScenePass`, then the volumetric cloud
   pass, then `EffectsPass`, then bloom, output, FXAA, and a grade pass that does
   lens falloff, lateral chromatic aberration, an S-curve and grain. The cloud
   pass is inserted at index 1 so sunlit cloud edges bloom with everything else.
+  `ScenePass` draws the opaque world into `sceneRT`, a buffer of its own with
+  `MSAA_SAMPLES` (4) samples, and the cloud pass reads its colour and depth from
+  there; the composer's own two buffers are not multisampled. FXAA stays for
+  what the cloud composite and the tone curve put back. Without the cloud pass
+  (`USE_VOLUMETRIC_CLOUDS = false`) a `TexturePass` carries `sceneRT` into the
+  composer instead.
   `EffectsPass` draws the effects layer (everything transparent that writes no
   depth) over the cloud composite, because the march cannot see what is not in
   the depth buffer.
 - **Atmosphere is shared by every material.** `ShaderChunk` fog hooks are
   overridden globally and `THREE.Material.prototype.onBeforeCompile` injects the
   shared uniforms, so terrain, water, aircraft and clouds all use one aerial
-  perspective model. Do not add a second one.
+  perspective model. Do not add a second one. The sky joins it: the dome's
+  shader is patched to fade into `hazeColor` near the horizon
+  (`SKY_HAZE_BAND`), and scaled and given contrast (`SKY_GAIN`,
+  `SKY_CONTRAST`) because three.js's `Sky` comes out gamma-encoded and far
+  brighter than the haze. Before that the sea faded to about .3–.6 against a
+  colourless sky of 1.3–2.1 (linear), which drew a hard white wall at the
+  horizon. The three constants are set by eye against renders at sea level, at
+  altitude and toward the sun; only the mismatch was measured. The environment
+  map that lights the aircraft still uses the plain dome.
 - **One coverage field drives three things.** `cloudCoverAt` (in
   `CLOUD_SHADOW_GLSL`) is read by the volumetric march, by the ground and sea
   shadow term, and by the analytic cloud reflection in the water. Changing it
@@ -140,14 +154,25 @@ Where the gameplay lives, for anyone changing how the game plays:
   and leaves only on a lock: with nothing in the seeker no lock builds, and a
   lock lost before it completes starts again. (Holding F with nothing locked
   used to fire unguided every half second; a quarter of the person-like pilot's
-  missiles went that way, 123 of 481 on `main`.) The flight-data panel, bottom left, shows the rack (`MSL 7/12`) and
-  under it the seeker's state (`seekerState`): searching, out of range, locking,
+  missiles went that way, 123 of 481 on `main`.) The flight-data panel, bottom left, shows the rack
+  (`MSL`, a pip for each missile and the count) and at its foot the seeker's
+  state (`SKR`, from `seekerState`): searching, out of range, locking,
   locked, or a prompt to hold F. An empty rack reads NO MISSILES, blinking, and
   sounds `snd.rackEmpty()`, when the last missile leaves and whenever F is
   pressed with none left. The two corner panels scale with the window (1.375x at
   720p, 1.65x at 1080p, 2.2x at 1440p, less in a window too narrow or short for
-  that, so they never reach the radar); at their old size the text was 9-12 px.
-- **HUD** (`drawHUD`). A 2D canvas over the 3D view, redrawn every frame. The
+  that, so they never reach the radar); at their old size the text was 9-12 px,
+  too small in the playtest, so nothing in them is under 12 units (16.5 px at
+  720p).
+- **HUD** (`drawHUD`). A 2D canvas over the 3D view, redrawn every frame. One
+  type stack (`HUD_FACE`, system monospaced faces, with the font strings built
+  once in `HF` and `HFB`) and one palette: `HUD_TXT` for readings, `HUD_DIM` for
+  what names them, and green, amber and red only for state. Each reading is
+  shown once: heading on the tape at the top, speed, altitude and stores bottom
+  left, the wave and the hull bottom right. The radar is a plan view, nose up,
+  placed by heading alone, with an N where north is. (It was placed along the
+  jet's own right and forward axes, so in a 90° bank a contact level with the
+  jet and off to its side was drawn on the centre line.) The
   gunsight is computed, not drawn at a fixed place (`gunSight`): the gun cross is
   the gun line projected through the camera at the range the rounds will meet
   the target, the lead marker is where the locked or nearest target will be when
@@ -503,21 +528,20 @@ still passes, and a playtest finds it useful rather than cluttered.
   rectangle, which proves the band clear by 1 px between samples too. The
   screen's edge is tested the same way. The banner and the kill notifications
   are measured with `measureText` in the fonts they are drawn in, once when
-  their text changes, so another font standing in for Courier New does not
+  their text changes, so whichever face `HUD_FACE` finds on a system does not
   leave them short. The banner's timer steps once a frame, before its
   rectangle is made, and whether its second line shows is decided once from
   it for the rectangle and the painting alike: stepped at the painting, the
   rectangle kept room for that line one frame after it went, and pushed an arc
   out for it (a review); the step also no longer paints the banner on a last
   frame at a negative alpha, which the canvas ignores. There are 32 rectangles: both warnings and an arrow, the
-  banner, the tape, the radar (with its outer range label, "3000m", which
-  reaches past the disc), the two corner panels (by their outlines, scaled as
-  they are drawn), the title and timer boxes, HULL CRITICAL, PULL UP and the
+  banner, the tape, the radar's disc, the two corner panels (scaled as
+  they are drawn), HULL CRITICAL, PULL UP and the
   volume toast while they are up (measured once each time their text
   changes), and two for each kill notification. Everything the HUD paints
-  after the arcs is in one of them: a review found the COMBAT DATA panel's
+  after the arcs is in one of them: a review found the combat panel's
   hull bar painted over an arc when the panels were not. Notifications past
-  the last slot, which needs a screen over about 850 px tall, are folded into
+  the last slot, which needs a screen over about 1,000 px tall, are folded into
   the last rectangle,
   which grows to cover them, so none is left out.
 - **When there is no room:** an arc that finds no clear radius takes the first
@@ -528,12 +552,12 @@ still passes, and a playtest finds it useful rather than cluttered.
   on another arc is merged into it: the arc it lands on shows a count (×2,
   ×3, …) beside it, so contacts sharing a radius are counted, not hidden. No
   room happens when the gun ring is wide enough and an arc points at a box: in
-  the sweep below, 473 of 3,213 layouts, all on a box, at every window size
-  and with INCOMING alone as well as with both warnings. 175 of them have a
-  target at 100 m and 49 at 150 m; the other 249, with a target at 20 or 30 m,
+  the sweep below, 405 of 3,213 layouts, all on a box, at every window size
+  and with INCOMING alone as well as with both warnings. 171 of them have a
+  target at 100 m and 49 at 150 m; the other 185, with a target at 20 or 30 m,
   point down at INCOMING's box, the radar and, at 800×600 and 1366×625, the
-  corner panels (160 before the panels were keep-outs, 270 before the inner
-  radii went down to 40 px). Such an arc is drawn last in `drawHUD`
+  corner panels (249 with the panels at their old height, 160 before the panels
+  were keep-outs, 270 before the inner radii went down to 40 px). Such an arc is drawn last in `drawHUD`
   (`drawIndicatorsOnTop`), on top of the boxes: under them it was hidden or
   faint. It crosses a few letters of a warning, which stay readable, except
   where several merge on one box: in the `labelbox` case at 800×600 four
@@ -601,19 +625,17 @@ order, and that an enemy passing from in front of the camera to behind it
 keeps its arc's direction. Everything else is checked against what was drawn,
 recorded from the HUD's context: every round-capped stroke as it reaches the
 canvas, the warning boxes' and the heading tape's `fillRect`s, the radar's
-disc, the arrows' triangles, the text of the banner, the notifications and
-the radar's caption measured as drawn, and the count labels.
+disc, the corner panels' `fillRect`s, the arrows' triangles, the text of the
+banner, the notifications and the radar's range label measured as drawn, and
+the count labels.
 
 - Colour and hollowness come from the strokes, not the game's arrays.
 - The game's keep-out rectangles must cover every box drawn on the screen, and
   each must hold something drawn and reach past it by no more than its own
-  padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, up to 10 px above
-  the radar for its N; a rectangle holding several kinds, as the radar's does
-  at 640×360 where it takes in the warnings, may reach as far as the most
-  generous of them on each side; the radar's right edge, which is 3 px past
-  its disc or 1 px past its outer range label, whichever is farther, is held
-  to that within 0.5 px, since the 3.5 px cap let a rectangle 1 px too wide
-  through where the label sets it). Covering is not enough on its own: a review grew
+  padding (`KEEP_PAD`, per kind: 0.5 px for a warning's box, 3.5 px round the
+  radar's disc, which everything it draws is inside; a rectangle holding
+  several kinds, as the radar's does at 640×360 where it takes in the
+  warnings, may reach as far as the most generous of them on each side). Covering is not enough on its own: a review grew
   INCOMING's rectangle to the whole screen, and the run passed, because the
   no-room check takes the game's rectangles as given.
 - No band may touch another, a box, an arrow, the banner, a notification, the
@@ -665,10 +687,11 @@ the radar's caption measured as drawn, and the count labels.
   faint tint (0.16 alpha at most, 1 px out), not cover.
 - The keep-outs' padding is measured against a text's advance box and
   baseline as well as its ink, the banner's and notifications' about the
-  screen's centre (the game centres them), and the radar's bottom from its
-  caption's baseline, so the caps hold whatever font stands in for Courier
-  New: a review saw them fail on macOS, and they pass here with Courier New
-  mapped to FreeMono and to DejaVu Sans Mono.
+  screen's centre (the game centres them), so the caps hold whatever face the
+  system supplies: a review saw them fail on macOS, and they passed here, when
+  the HUD asked for Courier New, with it mapped to FreeMono and to DejaVu Sans
+  Mono. The current stack has been checked only with DejaVu Sans Mono, the face
+  it finds here.
 - Every arc merged into another must be counted in the label beside that one,
   and the label must touch nothing the game does not report, the counts placed
   before it included, and only where none of its four places is surely
@@ -718,6 +741,16 @@ line for at most six seconds even at the 50 ms step cap, a new enemy cannot
 launch for eight seconds after it spawns, and the last wave's missiles, with
 seven seconds' life, are spent in the seven seconds between waves). It still
 takes the last fallback without it.
+
+Then the HUD's panels were made shorter (140 and 106 units tall, from 238 and
+125), and that layout finds room again. A search of 7,903 layouts at 800×600
+and 640×360 found none that reaches the fallback, so the tool is back to
+forcing it: the same layout with the seven arcs put on one at 395 px, checking
+only the count and that the place outside the arc is off the screen. The plants
+below are from before the HUD was redrawn. Three were run again after it, at
+800×600 alone, and are still caught: the radar's rectangle 1 px wider on the
+right (1,104), the flight panel's keep-out removed (35,683), and the label's
+last fallback removed (1, the forced case's count off the screen).
 
 The tool's poses are undone after each case, field of view included, and the
 field of view is set to its target before each draw: it eases towards it in
@@ -940,9 +973,14 @@ volumetric cloud pass measured around 6% of frame time under SwiftShader; what
 it costs on real hardware is unknown. If it is heavy, `USE_VOLUMETRIC_CLOUDS =
 false` is the fallback. This cannot be done in a headless container.
 
+Two things added since cost GPU time that is just as unmeasured: 4x MSAA on the
+scene pass (`MSAA_SAMPLES`; 0 turns it off), which is mostly memory bandwidth
+and so may matter on integrated graphics, and the afterburner plumes, an
+18-step march per pixel they cover while the burner is lit.
+
 **Done when:** frame time, and the share of it per pass, is recorded on at least
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
-is chosen from it.
+is chosen from it. The same for `MSAA_SAMPLES`.
 
 ### 5. Hits and enemy gunfire make no physical sound — P2
 
@@ -1015,7 +1053,9 @@ F-22, in its shape or in how its control surfaces move. What
 - canted twin fins with root fillets;
 - round intakes (a lip ring and a dark duct);
 - four pylons with external stores;
-- two round exhaust cans in shrouds.
+- two round exhaust cans in shrouds, `ENGINE_X` either side of the centre line,
+  each with a glowing liner and turbine face down the pipe and an afterburner
+  plume behind it.
 
 The only part that moves is the pair of nozzles, which tilt with pitch rate
 (`tvAngle` in `updatePlayer`). The wings, tailerons and fins never move.
@@ -1145,11 +1185,12 @@ silhouettes. Nothing about an aircraft is a parameter. The handling constants
 live in `updatePlayer` and the `player` object, and the airframe's geometry is
 repeated as numbers through the code:
 
-- exhaust points at `±.7*1.8, 13*1.8`
+- nozzles, shrouds and plumes at `±ENGINE_X` in `createPlayerJet`, and at fixed
+  distances aft
 - wingtips at `±12*1.8` (also in "Wingtip vortices and contrail polish")
 - muzzles at `(±2.5, -.6, -14)`
 - missile rails at `(±5, -1.7, -1)`
-- two nozzles and two afterburner cones, reached through `userData`
+- two nozzles and two afterburner plumes, reached through `userData`
 - a camera offset (`camOff`) tuned for this airframe's 47 m length
 
 So start with an aircraft definition holding the geometry builder, the hard
@@ -1169,7 +1210,7 @@ public, so treat the shapes as interpretations, not replicas:
   by most accounts, a third fed by a dorsal intake. It first flew in public in
   December 2024
   ([MiGFlug](https://migflug.com/jetflights/chengdu-j-36-tailless-stealth-fighter-three-engines/)).
-  Three nozzles means three exhaust emitters and three afterburner cones.
+  Three nozzles means three afterburner plumes.
 - **Boeing F-47.** The US Air Force's NGAD winner, announced in March 2025, with
   a first flight targeted for 2028
   ([Wikipedia](https://en.wikipedia.org/wiki/Boeing_F-47),
@@ -1576,7 +1617,8 @@ up legitimately. With eviction (four soaks) nothing outside the trails was
 dropped, though the pool still ran as low as 2 free; the trails gave up 41–69
 particles per 15 minutes to eviction.
 
-Flagging exhaust, wing vapour, muzzle flash, damage smoke and debris smoke as
+Flagging exhaust (the player's as well then; now only the enemies' is
+particles), wing vapour, muzzle flash, damage smoke and debris smoke as
 trails as well was measured too, and rejected. They share the trail cap with
 the missile trails and run earlier in each frame, and missile-trail drops
 doubled to 13–18%. They also began dropping 0.2–2.5% of their own requests.

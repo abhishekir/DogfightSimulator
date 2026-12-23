@@ -95,10 +95,10 @@ as a single artefact.
 | System | State |
 |---|---|
 | Ocean | Gerstner waves, Jacobian whitecaps, sphere-light specular, planar reflections, shoreline surf |
-| Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare |
+| Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare, a sky that meets the haze at the horizon |
 | Terrain | Procedural archipelago, streamed in 1 km chunks, triplanar rock, baked sun visibility, canopy vegetation |
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
-| Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta |
+| Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta; raymarched afterburner plumes with shock diamonds |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
 | Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, explosions with terrain echo |
 

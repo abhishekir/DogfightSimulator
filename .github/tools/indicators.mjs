@@ -15,11 +15,11 @@
  * context during the draw: every stroke with round caps as it reaches the canvas (the arcs in
  * the path when stroke() is called, with the width, colour and alpha in force), the warnings'
  * text boxes and the heading tape (fillRect at their sizes), the radar's disc (its fill), the
- * warnings' arrows, the text of the banner, the kill notifications and the radar's caption
- * (fillText, measured with measureText as drawn), the corner panels and the title and timer
- * boxes (strokeRect at their sizes, through the transform in force), the late texts (HULL
- * CRITICAL, PULL UP, the volume toast, the radar's range labels) and the count labels, so they
- * do not depend on the game's own sums for any of these. And every paint operation, with the
+ * warnings' arrows, the text of the banner, the kill notifications and the radar's range label
+ * (fillText, measured with measureText as drawn), the corner panels (fillRect at their sizes,
+ * through the transform in force), the late texts (HULL CRITICAL, PULL UP, the volume toast)
+ * and the count labels, so they do not depend on the game's own sums for any of these. And
+ * every paint operation, with the
  * box in device space it can touch, strokes' pens, miters and caps through the transform in
  * force; one whose box it does not work out (a passed Path2D, arcTo, an image, reset(), a
  * shadow offset, a filter, a compositing mode that reaches outside the shape) as the whole
@@ -66,16 +66,16 @@
  *  - cases with both warnings up, INCOMING alone with an enemy low behind, the banner with an
  *    enemy above, eight enemies five of them within a few degrees, six, seven and eight on one
  *    bearing, targets 12, 25, 32 and 45 m ahead (the gun ring past the indicators' ring and
- *    then the screen's edge), two, five and (on a 1280x1400 screen) twelve kill
+ *    then the screen's edge), two, five and (on a 1280x1400 screen) thirteen kill
  *    notifications, two counts that came out on top of each other, HULL CRITICAL, PULL UP and
  *    the volume toast up together, the banner on the frame its second line goes, and (at 640x360) an arc
  *    that needs the inner radii because of its own width; then a sweep: one enemy behind the camera at every 10 degrees from 100 to
  *    260 at 300, 900 and 2,000 m, with no target ahead or one at 20, 30, 100, 150, 400 or
  *    1,000 m (which sets the gun ring's size), under each combination of the warnings, at
  *    every window size;
- *  - the count's last fallback and the pull-in inside the gun ring, each on a layout of the
- *    game's own that play can reach and that needs it (checked, for the pull-in), and the
- *    pull-in also on a forced placement whose premise is checked;
+ *  - the pull-in inside the gun ring, on a layout of the game's own that play can reach and
+ *    that needs it (checked), and it and the count's last fallback each on a forced placement
+ *    whose premise is checked;
  *  - no allocation: a sampling heap profile over 20,000 calls of drawEnemyIndicators, once
  *    it is optimised, finds under 1 B a call in it, where one object made each call would be
  *    16 B or more (and, as a check of the instrument, does find gunSight's; --self-test-leak
@@ -222,7 +222,7 @@ const CASES = {
   close: { list: [{ at: [32, 0, 3] }, { cam: [135, 300] }] },
   near: { list: [{ at: [45, 0, 3] }, { cam: [135, 300] }] },
   // A target 32 m ahead and a contact at 150 degrees: at 800x600 the arc was placed on the
-  // COMBAT DATA panel, which was not a keep-out, and its hull bar painted over it (review).
+  // combat panel, which was not a keep-out, and its hull bar painted over it (review).
   panel: { list: [{ at: [32, 0, 3] }, { cam: [150, 300] }] },
   // Seven contacts at 135 degrees, banked 60 degrees, both warnings and the banner up: at
   // 800x600 six arcs are on the warnings' boxes and a count on MISSILE's, which was drawn under
@@ -261,8 +261,8 @@ const CASES = {
     banner: ['WAVE 9', 'active'], list: [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ cam: [k % 2 ? b1 : b0, 300 + 20 * k] })) }])),
 };
 // The cases where no room is expected: every other case must place every arc clear. ('near'
-// at 800x600 points its arc at the COMBAT DATA panel, a keep-out since a review.)
-const CROWDED = new Set(['near', 'fallback', 'pullin', 'countbox', 'pile', 'stack', 'kills', 'kills5', 'kills12', 'stacklow', 'stack175', 't25', 't12', 'close180', 'close0', 'labelbox', 'labels14', 'labels18', 'labels46']);
+// at 800x600 points its arc at the combat panel, a keep-out since a review.)
+const CROWDED = new Set(['near', 'fallback', 'pullin', 'countbox', 'pile', 'stack', 'kills', 'kills5', 'kills13', 'stacklow', 'stack175', 't25', 't12', 'close180', 'close0', 'labelbox', 'labels14', 'labels18', 'labels46']);
 
 const fails = [];
 const check = (ok, what) => { if (!ok) fails.push(what); return ok; };
@@ -497,10 +497,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
       cur.closed = cur.straight = true; cur = null; home = dev(x, y); nonArc = true; } rc(x, y, w, h); };
   c.strokeRect = (x, y, w, h) => { const R = window.__rec;
     if (R) { const one = { pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([px, py]) => dev(px, py)), closed: true, curved: false, straight: true };
-      const b = strokeBox(rectBox(x, y, w, h), [one]); paint('strokeRect', b, 0);
-      // The corner panels and the title and timer boxes, by their outlines.
-      const what = { '190x238': 'FLIGHT DATA panel', '200x125': 'COMBAT DATA panel', '130x36': 'title box', '90x36': 'timer box' }[`${w}x${h}`];
-      if (what) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what }); }
+      const b = strokeBox(rectBox(x, y, w, h), [one]); paint('strokeRect', b, 0); }
     sr(x, y, w, h); };
   // Text's outline: its glyphs have corners, so with a miter join it is taken at the limit.
   // A count's outline is kept, with its style, to be matched with its fill (see c.fillText).
@@ -544,11 +541,14 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
       paint('stroke', strokeBox(pb, subs), 0, ind); }
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
-  // The heading tape, 300x24 with a 1 px outline and a caret below it to 6 px under its box.
+  // The heading tape, 300x24, and the caret below it to 6 px under its box. The corner panels'
+  // backgrounds, 190x140 and 190x106 in their own units, through the transform in force.
   c.fillRect = (x, y, w, h) => { const R = window.__rec;
     if (R) paint('fillRect', rectBox(x, y, w, h), 0);
     if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
-    if (R && w === 300 && h === 24) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x - .5, y0: y - .5, x1: x + w + .5, y1: y + h + 6.5, what: 'heading tape' });
+    if (R && w === 300 && h === 24) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
+    const panel = { '190x140': 'flight panel', '190x106': 'combat panel' }[`${w}x${h}`];
+    if (R && panel) { const b = rectBox(x, y, w, h); R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what: panel }); }
     fr(x, y, w, h); };
   // The radar's disc: the HUD's only filled circle of radius 87.
   const fl = c.fill.bind(c);
@@ -569,7 +569,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
     // And the texts drawn after the indicators that come and go: HULL CRITICAL, PULL UP and
     // the volume toast.
-    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^(RADAR|\u25B2 JET|\u25C6 MSL)$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^[123]000m$/.test(t)))
+    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^2 km$/.test(t)))
       R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, ...textBox(t, x, y), what: `"${t}"` });
     ft(t, x, y, mw); }; });
 
@@ -666,18 +666,17 @@ const tot = { arcs: 0, over1: 0, over2: 0, onBox: 0, onArc: 0 };
 // their bounding box each kind's rectangle may reach (left, top, right, bottom, in px).
 const keepKind = held => [...new Set(held.map(x => /^(INCOMING|MISSILE)$/.test(x.what) ? 'warning' : /arrow|chevron/.test(x.what) ? 'arrow'
   : /^"(WAVE|\d+ HOSTILES|\+25 HULL)/.test(x.what) ? 'banner' : /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(x.what) ? 'notification'
-  : x.what === 'heading tape' ? 'tape' : /^radar$|^"(RADAR|\u25B2 JET|\u25C6 MSL|[123]000m)"$/.test(x.what) ? 'radar'
-  : / (panel|box)$/.test(x.what) ? 'panel' : /^"(WARNING: HULL|PULL UP|AUDIO MUTED|VOLUME \[)/.test(x.what) ? 'text' : 'other: ' + x.what))].sort().join('+');
+  : x.what === 'heading tape' ? 'tape' : /^radar$|^"2 km"$/.test(x.what) ? 'radar'
+  : / panel$/.test(x.what) ? 'panel' : /^"(WARNING: HULL|PULL UP|AUDIO MUTED|VOLUME \[)/.test(x.what) ? 'text' : 'other: ' + x.what))].sort().join('+');
 // The game's padding, plus 0.5 px: the warnings' boxes are their fillRects; the arrows' boxes
-// are padded 1 px; the tape's rectangle is the tape and its caret within 0.5 px; the radar's
-// rectangle runs 10 px above its disc, 3 px beside it (or 1 px past its outer range label),
-// and 3 px below its caption's baseline;
+// are padded 1 px; the tape's rectangle is 1 px round the tape and its caret; the radar's is
+// 3 px round its disc, which everything it draws is inside;
 // the banner's lines are padded 3 px, the notifications' 2 px, and the late texts' 2 px; the
-// panels' rectangles are their outlines. Text is measured by its reference box (the recorder's
+// panels' rectangles are the panels. Text is measured by its reference box (the recorder's
 // textBox), and the banner's and notifications' rectangles, which the game centres, about the
 // screen's centre: so none of these depends on the font's side bearings or descents, which
 // differ by platform (a review saw macOS fail the caps measured here on Linux).
-const KEEP_PAD = { warning: [.5, .5, .5, .5], arrow: [1.5, 1.5, 1.5, 1.5], tape: [1, 1, 1, 1], radar: [3.5, 10.5, 3.5, 3.5],
+const KEEP_PAD = { warning: [.5, .5, .5, .5], arrow: [1.5, 1.5, 1.5, 1.5], tape: [1.5, 1.5, 1.5, 1.5], radar: [3.5, 3.5, 3.5, 3.5],
   banner: [3.5, 3.5, 3.5, 3.5], notification: [2.5, 2.5, 2.5, 2.5], 'banner+notification': [3.5, 3.5, 3.5, 3.5], panel: [.5, .5, .5, .5], text: [2.5, 2.5, 2.5, 2.5] };
 const CENTRED = new Set(['banner', 'notification', 'banner+notification']);
 const keepSeen = {};
@@ -730,7 +729,7 @@ function verify(name, list, r, size) {
   // Every other arc is drawn whole before the first box. And everything painted after the
   // first arc, other than the indicators, must lie inside one of the game's keep-out
   // rectangles, so that an arc clear of them is clear of all of it (a review found the
-  // COMBAT DATA panel's hull bar painted over an arc, the panel not being one).
+  // combat panel's hull bar painted over an arc, the panel not being one).
   { const firstBox = Math.min(Infinity, ...r.boxes.map(x => x.seq));
     for (const b of B) { const first = Math.min(b.seq, ...b.fg.map(f => f.seq)), last = Math.max(b.seq, ...b.fg.map(f => f.seq));
       if (b.over & 2) { const after = r.paints.filter(o => o.seq > first && !o.ind);
@@ -795,20 +794,12 @@ function verify(name, list, r, size) {
     // (a review found every such rectangle failing with no excess at all).
     const kind = keepKind(held), kinds = kind.split('+'),
       pad = KEEP_PAD[kind] || (kinds.every(k => KEEP_PAD[k]) ? [0, 1, 2, 3].map(i => Math.max(...kinds.map(k => KEEP_PAD[k][i]))) : null);
-    // The radar's rectangle is fixed, 3 px below its caption's baseline: measured from the
-    // baseline, not from the ink, whose descent varies by font.
-    const below = kinds.includes('radar') ? (x => x.base ?? x.y1) : (x => x.ry1 ?? x.y1);
+    const below = x => x.ry1 ?? x.y1;
     const bb = { x0: Math.min(...held.map(x => x.rx0 ?? x.x0)), y0: Math.min(...held.map(x => x.y0)), x1: Math.max(...held.map(x => x.rx1 ?? x.x1)), y1: Math.max(...held.map(below)) };
     if (kinds.every(k => CENTRED.has(k))) { const cx = r.w / 2, hw = Math.max(cx - bb.x0, bb.x1 - cx); bb.x0 = cx - hw; bb.x1 = cx + hw; }
     const ex = [bb.x0 - k.x0, bb.y0 - k.y0, k.x1 - bb.x1, k.y1 - bb.y1];
     keepSeen[kind] = ex.map((e, i) => Math.max(e, (keepSeen[kind] || [-1e9, -1e9, -1e9, -1e9])[i]));
     check(pad && ex.every((e, i) => e <= pad[i]), `${tag}: the keep-out rectangle for ${kind} reaches past what it holds by ${ex.map(e => e.toFixed(1)).join(', ')} px (left, top, right, bottom), more than ${pad ? pad.join(', ') : 'any'}`);
-    // The radar's right edge is 3 px past its disc or 1 px past its outer range label's ink,
-    // whichever is farther, and is checked against that to 0.5 px: the cap above, 3.5 px for
-    // the disc, let a rectangle 1 px too wide through where the label sets the edge (a review).
-    if (kinds.includes('radar')) { const disc = held.find(x => x.what === 'radar'), lab = held.filter(x => /^"[123]000m"$/.test(x.what));
-      if (disc) { const want = Math.max(disc.x1 + 3, ...lab.map(x => x.x1 + 1));
-        check(k.x1 <= want + .5, `${tag}: the radar's keep-out rectangle reaches ${(k.x1 - want).toFixed(2)} px further right than 3 px past its disc and 1 px past its range labels' ink`); } }
   }
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
     const m = dist(B[i], B[j]);
@@ -874,8 +865,8 @@ for (const [w, h] of SIZES) {
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
         'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
-        'heading tapes': [/^heading tape$/, 1], 'radar discs': [/^radar$/, 1], 'radar captions': [/^"(RADAR|\u25B2 JET|\u25C6 MSL)"$/, 3],
-        'panels and corner boxes': [/ (panel|box)$/, 4], 'radar range labels': [/^"[123]000m"$/, 3],
+        'heading tapes': [/^heading tape$/, 1], 'radar discs': [/^radar$/, 1],
+        'corner panels': [/ panel$/, 2], 'radar range labels': [/^"2 km"$/, 1],
         'late texts': [/^"(WARNING: HULL CRITICAL|PULL UP|AUDIO MUTED|VOLUME \[.*)"$/, c.late ? 3 : 0] };
       for (const [k, [re, want]] of Object.entries(kinds)) { const n = r.boxes.filter(b => re.test(b.what)).length;
         check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); }
@@ -914,16 +905,17 @@ for (const [w, h] of SIZES) {
   console.log(`${w}x${h} sweep: ${n} layouts, ${fails.length - before} failed checks; no room for ` + (noRoom.size ? [...noRoom].map(([k, g]) =>
     `${g.n} arcs ${k} (${g.lo}-${g.hi}°, ${[...g.d].join('/')} m)`).join('; ') : 'none'));
 }
-// Twelve kill notifications on a screen tall enough to show them all, with both warnings and
-// the banner up: more rectangles than the game has slots for, so the last notifications are
-// folded into one rectangle, which must still cover all of them (checked in verify).
+// Thirteen kill notifications on a screen tall enough to show them all, with both warnings and
+// the banner up: 34 rectangles (eight others and two a notification) where the game has 32
+// slots, so the last notification is folded into the rectangle before it, which must still
+// cover them all (checked in verify).
 { await p.setViewportSize({ width: 1280, height: 1400 }); await p.waitForTimeout(200);
-  const c = { warn: 'im', banner: ['WAVE 9', 'active'], kills: 12, list: [{ at: [34, 0, 3] }, { cam: [0, 900] }, { cam: [20, 1200] }, { cam: [-20, 1500] }] };
-  const r = await snap(c, RENDER); verify('kills12', c.list, r, '1280x1400');
+  const c = { warn: 'im', banner: ['WAVE 9', 'active'], kills: 13, list: [{ at: [34, 0, 3] }, { cam: [0, 900] }, { cam: [20, 1200] }, { cam: [-20, 1500] }] };
+  const r = await snap(c, RENDER); verify('kills13', c.list, r, '1280x1400');
   const lines = r.boxes.filter(b => /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(b.what) && b.y1 >= 0).length;
-  console.log(`1280x1400 kills12: ${lines} notification lines on screen, ${r.keeps.length} keep-out rectangles`);
-  check(lines === 36 && r.keeps.length === 32, `1280x1400 kills12: expected 36 notification lines on screen and all 32 keep-out slots in use, got ${lines} and ${r.keeps.length}`);
-  if (RENDER) { const f = join(OUT, 'indicators-kills12-1280x1400.png'); await p.screenshot({ path: f }); shots.push(f); } }
+  console.log(`1280x1400 kills13: ${lines} notification lines on screen, ${r.keeps.length} keep-out rectangles`);
+  check(lines === 39 && r.keeps.length === 32, `1280x1400 kills13: expected 39 notification lines on screen and all 32 keep-out slots in use, got ${lines} and ${r.keeps.length}`);
+  if (RENDER) { const f = join(OUT, 'indicators-kills13-1280x1400.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
 // The inner radii when the band's width alone puts the ring's first radius past the screen
 // (review): at 640x360, pulled up for 95 frames, a target 35 m ahead and one contact at 5
@@ -937,22 +929,28 @@ for (const [w, h] of SIZES) {
   if (RENDER) { const f = join(OUT, 'indicators-inner-640x360.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
 // The count's last fallback: a place on the screen when every place clear of the sight is off
-// it. Since the corner panels are keep-outs the game's own placement reaches it (a review,
-// which found 8 of 8,640 layouts at 800x600): a target 26 m ahead, so a gun ring of about
-// 373 px, seven contacts at -90 degrees, both warnings, pulled up for 30 frames. The count
-// lands on the FLIGHT DATA panel and the gun ring's line, on the screen. (Before that no layout
-// searched reached it, and the tool forced a placement instead.) Without the banner, which
-// with a missile up is not reached in play (a review: a wave's banner is gone before its
-// enemies may launch, and the last wave's missiles are spent before it goes up).
+// it. With the corner panels at their old size (up to 327 px tall at 800x600) the game's own
+// placement reached it at a target 26 m ahead, so a gun ring of about 373 px, seven contacts at
+// -90 degrees, both warnings, pulled up for 30 frames. The panels are now 140 units tall, not
+// 238, the arcs find room inside the gun ring, and none of 7,903 layouts searched reaches it
+// (800x600 and 640x360; targets 22-40 m ahead, four or seven contacts every 10 degrees, each
+// set of warnings, pulled up for 0, 30 and 95 frames). So it is reached here by forcing, in that
+// same layout, the seven arcs onto one at 395 px, just past the gun ring's ticks: only the count
+// is checked, since the placement is not the game's.
 { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
   const c = { pose: { bank: 0, pull: 30 }, warn: 'im',
     list: [{ at: [26, 0, 3] }, ...[0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [-90, 300 + 20 * k] }))] };
-  const r = await snap(c, RENDER); verify('fallback', c.list, r, '800x600');
+  await p.evaluate(() => window.__x.forcePlace([[395, -1], [395, 0]]));
+  const r = await snap(c, RENDER);
+  await p.evaluate(() => window.__x.unforce());
   const a = r.arcs.find(a => a.cnt > 1), L = a && r.labels.find(L => L.x === a.lx && L.y === a.ly);
-  console.log(`800x600 fallback: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}` : 'no count'}, gun ring ${r.ring.toFixed(0)} px`);
-  check(a && L && (a.lbl & 4) && !(a.lbl & 8) && L.x0 >= 0 && L.y0 >= 0 && L.x1 <= 800 && L.y1 <= 600,
-    `800x600 fallback: the count should be on the screen, on the sight: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}` : 'no count'}`);
-  if (RENDER) { const f = join(OUT, 'indicators-fallback-800x600.png'); await p.screenshot({ path: f }); shots.push(f); } }
+  console.log(`800x600 forced fallback: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}` : 'no count'}, gun ring ${r.ring.toFixed(0)} px`);
+  check(a && a.cnt === 7 && L && (a.lbl & 4) && !(a.lbl & 8) && L.x0 >= 0 && L.y0 >= 0 && L.x1 <= 800 && L.y1 <= 600,
+    `800x600 forced fallback: the count should be on the screen, on the sight: ${a ? `×${a.cnt} at (${a.lx}, ${a.ly}) on ${a.lbl}` : 'no count'}`);
+  // It is the last fallback only if the place the game tries first, outside the arc, is off
+  // the screen; a wider gun ring or screen would make this pass without it.
+  if (a && L) check(r.gx - 395 - (a.th + (a.behind ? 4.5 : 3)) / 2 - 3 - (L.x1 - L.x0) < 0, '800x600 forced fallback: its premise no longer holds: the place outside the arc is on the screen');
+  if (RENDER) { const f = join(OUT, 'indicators-forced-fallback-800x600.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
 // The pull-in on the game's own placement, in a layout play reaches: level at 640x360, a
 // missile warning, a target 32 m ahead and five contacts at 35 degrees, 300-380 m behind the

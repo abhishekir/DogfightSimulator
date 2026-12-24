@@ -100,7 +100,7 @@ as a single artefact.
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
 | Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
-| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, explosions with terrain echo |
+| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water, explosions with terrain echo |
 
 The sound levels were set by offline measurement, not by ear; `TODO.md` has
 the numbers and how to re-measure them.

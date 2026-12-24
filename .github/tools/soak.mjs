@@ -53,13 +53,22 @@ await p.evaluate(() => {
   // Count calls through the sound API, to prove those paths ran.
   const snd = G.snd, count = (name, key) => { const f = snd[name].bind(snd); snd[name] = (...a) => { S[key]++; return f(...a); }; };
   count('impact', 'impacts');
+  // Rounds striking things and enemies firing (absent on a copy of the game from before them).
+  S.strikes = null;
+  if (snd.roundHit) {
+    S.strikes = { metal: 0, dirt: 0, water: 0, enemyRounds: 0, ownHits: 0, hits: 0 };
+    const hit = snd.roundHit.bind(snd); snd.roundHit = (kind, pos, ...a) => { S.strikes[kind]++;
+      if (!fin(pos) || (kind !== 'metal' && Math.abs(pos.y - G.ground(pos.x, pos.z)) > 0.01)) A('a round struck the ground somewhere other than its surface', [pos.x, pos.y, pos.z]);
+      return hit(kind, pos, ...a); };
+    for (const [name, key] of [['enemyGun', 'enemyRounds'], ['airframeHit', 'ownHits']]) { const f = snd[name].bind(snd); snd[name] = (...a) => { S.strikes[key]++; return f(...a); }; }
+  }
   // The figures that say how hard the game is, kept per life.
   const person = window.__person || null;
   let life = null, lastRound = 0;
   const newLife = () => { life = { alive: 0, firstKill: null, gun: 0, missile: 0, rounds: 0, hits: 0, launches: 0, unguided: 0, wave: 1, died: null };
     S.lifeLog.push(life); lastRound = 0; if (person) person.reset(); };
   S.lifeLog = []; newLife();
-  window.__stats = { hit() { life.hits++; },
+  window.__stats = { hit() { life.hits++; if (S.strikes) S.strikes.hits++; },
     kill(e, sv) { if (sv > 100) life.missile++; else life.gun++; if (life.firstKill === null) life.firstKill = +life.alive.toFixed(2); } };
   const launch = snd.missileLaunch.bind(snd);
   snd.missileLaunch = m => { S.launches++;
@@ -152,6 +161,10 @@ await p.evaluate(() => {
     S.maxVoices = Math.max(S.maxVoices, s.voices.length);
     if (!fin(s.listenerVel) || !fin(s.listenerPos)) A('listener non-finite');
     for (const v of s.voices) { if (!fin(v.pos)) A('voice non-finite'); for (const d of v.detune) if (!Number.isFinite(d.value)) A('detune non-finite'); }
+    // Strikes share a voice per thing struck, and every hit has one.
+    const sources = s.voices.filter(v => v.source && v.end > s.ctx.currentTime).map(v => v.source);
+    if (new Set(sources).size !== sources.length) A('two voices for the strikes of one source', sources.length);
+    if (S.strikes && S.strikes.metal !== S.strikes.hits) A('gun hits without a strike', { ...S.strikes });
     const motors = s.voices.filter(v => v.follow && v.release && !v.enemy).length;
     if (motors > nm) A('missile motor voice following no live missile', { motors, nm });
     // Enemy engines: no more voiced than the cap, each one an enemy alive in the game, and
@@ -240,7 +253,8 @@ await game.close();
 const anomalies = Object.entries(S.anomalies), errors = [...game.errors.entries()];
 console.log(`
 ${(S.t / 60).toFixed(1)} game-minutes, ${S.steps} steps, ${S.lives} lives (${S.crashesForced} forced crashes), ${S.pauses} pauses
-waves reached ${S.maxWave}, kills ${S.totalKills + S.lastKills}, missile launches ${S.launches}, ground impacts ${S.impacts}, gun start/stops ${S.gunToggles}
+waves reached ${S.maxWave}, kills ${S.totalKills + S.lastKills}, missile launches ${S.launches}, ground impacts ${S.impacts}, gun start/stops ${S.gunToggles}${S.strikes ? `
+rounds striking: ${S.strikes.metal} an enemy, ${S.strikes.dirt} the ground, ${S.strikes.water} the sea, ${S.strikes.ownHits} the player; enemy rounds fired ${S.strikes.enemyRounds}` : ''}
 peaks: bullets ${S.maxBullets} (pool full ${S.bulletsFull} steps), missiles ${S.maxMissiles}, voices ${S.maxVoices} (enemy engines ${S.maxEngines ?? 0}), particles ${S.maxParticles}
 particle pool: lowest free ${S.minFree}, steps under 20 free ${S.under20}${S.lowFree ? `, at the low point ${JSON.stringify(S.lowFree)}` : ''}
 heap MB per game-minute: ${heap.filter((_, i) => i % 6 === 5).join(' ')}`);

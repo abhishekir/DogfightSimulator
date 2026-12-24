@@ -85,7 +85,8 @@ before/after comparison is done.
 - `audio-check.mjs [--render]` — renders the SoundEngine offline and checks the
   mix against the engine, positional audio, Doppler, the enemy engines (heard
   over the player's, a head-on pass, which three are voiced, and their render
-  cost against the player's engine), the limiter, volume, and regressions the
+  cost against the player's engine), rounds striking an enemy, the ground and
+  the sea, enemy gunfire, the limiter, volume, and regressions the
   audio has actually had. `--render` writes WAVs to listen to.
 - `gunsight.mjs [--dt 0.0333]` — holds the gun cross on the HUD's lead marker
   against targets flying straight lines at 200–950 m and checks the rounds

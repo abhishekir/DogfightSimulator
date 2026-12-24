@@ -957,26 +957,7 @@ false` is the fallback. This cannot be done in a headless container.
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it.
 
-### 5. Hits and enemy gunfire make no physical sound — P2
-
-`hitMarker()` is a UI confirmation tone (limited to one per 80 ms) and should
-stay one, but there is no *physical* impact sound. Rounds striking an airframe
-should sound like metal being hit — a bright transient, a short metallic ring —
-as a `_voice` at the impact point. Hits on terrain and water want their own
-variants, dirt thud and water slap; a round striking the ground currently
-produces nothing at all, visual or audio (`updateBullets` just deactivates it
-below `getGroundHeight`), so add a dirt puff or splash at the same time. Land
-versus water is one comparison against `WATER_LEVEL`. Enemy guns are silent
-too; a positional burst per enemy volley would tell you you are being shot at.
-
-At 100 rounds a second, hit sounds need the same treatment as the cannon:
-bake or pool them, and rate-limit per target.
-
-**Done when:** hitting an enemy at 800 m sounds different from hitting one at
-100 m, and different again from hosing the sea; you hear an enemy firing at
-you.
-
-### 6. Enemy damage you can read at range — P2
+### 5. Enemy damage you can read at range — P2
 
 An enemy carries no visible damage state: you cannot tell one that is about to
 die from a fresh one. Smoke from a damaged enemy, thickening as HP falls, would
@@ -986,7 +967,7 @@ continuous emitter: see "Reference: the particle pool" for how to tag it.
 
 **Done when:** at 1 km you can tell a nearly dead enemy from a fresh one.
 
-### 7. Enemies leave no contrails — P2
+### 6. Enemies leave no contrails — P2
 
 `updateContrails` draws one contrail, the player's, from the fuselage origin.
 At altitude a contrail is how you spot a bandit before the radar does, so
@@ -996,7 +977,7 @@ persistence with altitude rather than the hard 300 m cut while doing it.
 **Done when:** an enemy above 3,000 m is visible by its contrail before it is
 visible as an aircraft.
 
-### 8. Cockpit view — P3
+### 7. Cockpit view — P3
 
 There is one chase camera (`camOff`, `camLookOff`) and nothing else. A cockpit
 or virtual-cockpit view would change how the game reads more than any other
@@ -1016,7 +997,7 @@ already modelled. Before starting:
 **Done when:** a key toggles views, the canopy is transparent from inside
 without sorting artefacts, and the HUD sits on the combiner.
 
-### 9. The player's jet does not look like an F-22 — P3
+### 8. The player's jet does not look like an F-22 — P3
 
 The first playtest found the player's aircraft still does not look like an
 F-22, in its shape or in how its control surfaces move. What
@@ -1082,7 +1063,7 @@ What to do:
   (`scene.mjs` or a script like it).
 - The smoke test, the soak and the gunsight check pass.
 
-### 10. Battle damage on the airframe — P3
+### 9. Battle damage on the airframe — P3
 
 Beyond the smoke in "Enemy damage you can read at range", both the player and
 enemies go from pristine to
@@ -1102,7 +1083,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 11. Time of day — P3
+### 10. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1127,7 +1108,7 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 12. Wingtip vortices and contrail polish — P3
+### 11. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** exists in `updatePlayer` under `// Wing vapor`: above 3 G it
 spawns pale smoke particles at both wingtips. It is a puff emitter, not a
@@ -1145,7 +1126,7 @@ vortex. Remaining (enemy contrails are in "Enemies leave no contrails"):
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
 grows smoothly with G, and the wingtip positions come from the wing geometry.
 
-### 13. More aircraft: sixth-generation designs — P3
+### 12. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1199,7 +1180,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 14. The flight model allows 30+ G — P4 (decision)
+### 13. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1247,7 +1228,7 @@ setting ("Settings screen"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 15. Settings screen — P4
+### 14. Settings screen — P4
 
 There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
 (`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
@@ -1274,7 +1255,7 @@ sets volume, mute, the graphics options and whichever of those other settings
 exist; they persist across a reload as volume does now, and `ui-test.mjs`
 covers them.
 
-### 16. Cloud and water quality — P4
+### 15. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1283,7 +1264,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 17. Small things to keep in mind — P4
+### 16. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1470,7 +1451,7 @@ the camera moves. A world-space sound is built in three steps:
 1. `const v = this._voice(pos, bus, refDistance, follow)` — an HRTF
    `PannerNode` with the inverse distance model, behind a lowpass that stands in
    for air absorption (`22000 / (1 + d / 600)` Hz). `v.delay` is the travel
-   time from `pos`; start the sources at `currentTime + v.delay` and connect
+   time from `pos` (`_travel`, below); start the sources at `currentTime + v.delay` and connect
    them to `v.input`.
 2. Push the sources' `detune` params (oscillator or `BiquadFilter`) onto
    `v.detune`. Doppler is computed from closing speed every frame and written to
@@ -1539,15 +1520,16 @@ passes. A killed enemy's engine is heard until the sound of its end arrives,
 with its blast, keeping the Doppler shift it had.
 
 Measured (audio-check, "enemy engines"): head-on at 70% throttle, its best
-third-octave band is 4 dB above the engine and wind's at 500 m, 2 dB below at
-1 km and 6 dB below at 1.5 km, so it is heard from about 1 km, twice the range
-at which it opens fire. (The task asked for it to be heard "before the radar
-warning"; the game has none, and the radar shows every enemy inside 3 km,
-which covers the spawn ring, so the firing range stood in.) A 30 m head-on pass
-peaks 3–4 dB above the engine and is 4–5 dB louder in the left ear as it
-passes on the left, and the whine drops two octaves across it (3,047 Hz to
-762 Hz: the octave cap either way). Receding, the whine sits under the
-player's own roar in the full mix; what is heard after the pass is the roar,
+third-octave band is 2 dB above the engine and wind's at 500 m, 4 dB below at 1
+km and 8 dB below at 1.5 km (means of six seeds; one seed reads within about 2
+dB of that, and the single seed first used here read 2 dB high), so it is heard
+from about 1 km, twice the range at which it opens fire. (The task asked for it
+to be heard "before the radar warning"; the game has none, and the radar shows
+every enemy inside 3 km, which covers the spawn ring, so the firing range stood
+in.) A 30 m head-on pass peaks 3–4 dB above the engine and is 4–5 dB louder in
+the left ear as it passes on the left, and the whine drops two octaves across it
+(3,047 Hz to 762 Hz: the octave cap either way). Receding, the whine sits under
+the player's own roar in the full mix; what is heard after the pass is the roar,
 an octave down.
 
 Cost, measured as offline render time of 20 s with everything else in the engine
@@ -1567,8 +1549,51 @@ made the cost hard to measure. Offline render times vary by ±20% run to run, so
 compare medians of interleaved runs. And Chromium loads its HRTF database on a
 background thread when an HRTF panner first appears, and drops it when no
 context holds one: timed renders that created a context's first HRTF panners ran
-about twice as slow, apparently while it loaded, until audio-check held a panner
-alive in another context while it timed.
+about twice as slow, apparently while it loaded, and an offline render that met
+its first one mid-render hung for good in 5 runs of 52, so audio-check holds a
+panner alive in another context from the start (62 runs, none hung). The check
+compares the fastest of seven runs of each, not the medians, which failed one of
+four runs on an unchanged game.
+
+**Rounds striking things, and enemy guns.** `hitMarker()` is a tone on the
+headset, at once, limited to one per 80 ms, and only says that a round hit. The
+blow itself is `snd.roundHit(kind, pos, vel, target)`: `metal` for an enemy,
+`dirt` or `water` for the ground (`roundHitsGround`, which also throws up the
+puff or splash, from tracers only and not while the particle pool is under
+`HIT_SPARK_FLOOR`). `snd.enemyGun(enemy, pos, vel)` is called for every round an
+enemy fires, and `snd.airframeHit()` for each that hits the player, dry, since
+it is heard through the airframe.
+
+- All of them are baked at load (`_bakeStrikes`, `_bakeEnemyGun`), four or five
+  of each, clusters and volleys mixed from single ones to keep that short. Metal
+  is a 1 ms crack, a crunch and a ring of seven inharmonic modes dying in 20–50
+  ms: longer or fewer modes make it a bell. Dirt is a low thud with grit
+  pattering after it, water a slap and a wash of spray. An enemy's round plays
+  four reports at 27 a second, about as long as the gap to its next round
+  (0.12–0.2 s), so a volley runs together into one burst.
+- **Rate limit.** Each enemy, the ground and the sea play one strike every
+  70–105 ms (`STRIKE_GAP`), about 11 a second under a full burst. Strikes left
+  out are heard as a cluster of four in the next one. Past `STRIKES[kind].range`
+  there is no sound.
+- **One voice per source.** Sounds from one source on their way together share a
+  voice (`_shot`), and `updateListener` moves it to where each came from 60 ms
+  before it arrives. A voice each cost four times as much: one enemy under fire
+  and one firing cost 1,500–1,800 ms per 20 s of offline render, nearly all of
+  it in making panners, against about 430 ms shared.
+- **Travel time** (`_travel`, for every world sound): a listener flying at 300
+  m/s toward a sound made 500 m ahead meets it after 500 / (343 + 300) s, not
+  500 / 343. Without that, a head-on enemy's guns were heard after it had
+  passed. Flying away the time is held at d / 343, since a jet faster than sound
+  would otherwise never hear what is behind it.
+
+Measured against the engine at 70%: hits on an enemy 100 m off 10 dB above, 800
+m off 8 dB below, duller, and arriving 2 s later (listener still); rounds in the
+ground at 300 m 5 dB above and in the sea 7 dB above; an enemy firing 5 dB above
+at 300 m and 1 dB above at 500 m, where it opens fire; a round hitting the
+player 5 dB above. Under the player's own cannon, hits are heard only to about
+200 m; from further off they come through when the trigger is released, and
+`hitMarker` covers the rest. Nobody has judged these by ear yet:
+`audio-check.mjs --render` writes `strikes.wav`.
 
 ---
 

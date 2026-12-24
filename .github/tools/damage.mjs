@@ -13,12 +13,12 @@
  * Then a tail chase at 150, 250 and 450 m, where the smoke lies between the camera and the
  * target: fails if it hides much of the aircraft you are shooting at.
  *
- * Also checks that the model and the trail change as the hit points cross each stage, that
+ * Also checks that the stage changes as the hit points cross each threshold, that
  * the enemy's own object is the same one throughout (sounds, missiles and the HUD hold it),
  * that a fresh enemy trails nothing, and that the smoke does not fade while paused.
  *
  * Writes to .github/tools/out/: damage-range-<tag>.png (1 km), damage-chase-<tag>.png and
- * damage-near-<tag>.png (the four models close up). Look at them after touching an enemy's
+ * damage-near-<tag>.png (the four stages close up). Look at them after touching an enemy's
  * model, its smoke or the particle shader.
  */
 import { join } from 'node:path';
@@ -34,7 +34,7 @@ const transform = html => {
   html = splice(html, 'while (terrainQueue.length && performance.now() < deadline) {', 'while (terrainQueue.length) {');
   // The camera goes where the test puts it, not behind the jet.
   html = splice(html, 'function updateCamera(dt){', 'function updateCamera(dt){if(window.__cam){window.__cam(camera);camera.updateProjectionMatrix();return}');
-  return splice(html, 'window.__g = {', 'window.__x={resetParticlePool,spawnEnemy,renderer,syncParticleBatches};window.__g = {');
+  return splice(html, 'window.__g = {', 'window.__x={resetParticlePool,spawnEnemy,renderer,syncParticleBatches,debrisPool};window.__g = {');
 };
 
 async function open() {
@@ -51,10 +51,13 @@ async function open() {
       // One enemy, alone, that ends at (0, 1200, 0) after `frames` on this course.
       fly(fraction, course, frames, speed = 250) {
         while (G.enemies.length) { G.enemies[0].mesh.removeFromParent(); G.enemies.shift(); }
-        X.resetParticlePool(); X.spawnEnemy({}); const e = G.enemies[0], dir = new T.Vector3(...course).normalize();
+        X.resetParticlePool(); X.debrisPool.forEach(d => { d.userData.active = d.visible = false; }); X.spawnEnemy({}); const e = G.enemies[0], dir = new T.Vector3(...course).normalize();
         e.hurtSide = 1; if (e.maxHp) e.hp = e.maxHp * fraction;
         e.straight = dir.clone().multiplyScalar(speed); e.mesh.quaternion.setFromUnitVectors(T0.fwd, dir);
         e.mesh.position.set(0, 1200, 0).addScaledVector(dir, -speed * frames / 60);
+        // Hurt by rounds from astern and above, to the right of its middle, so that is where the scars are.
+        const n = Math.ceil((1 - fraction) * 16), back = dir.clone().multiplyScalar(-60), right = new T.Vector3(1, 0, 0).applyQuaternion(e.mesh.quaternion);
+        if (e.hurt) for (let i = 0; i < n; i++) e.hurt.hit(e.mesh.position.clone().add(back).addScaledVector(right, 2 + i * 7 % 11).add(new T.Vector3(0, 24, 0)), dir.clone().multiplyScalar(60).setY(-24), e.maxHp * (1 - fraction) / n);
         for (let i = 0; i < frames; i++) { T0.park(); G.frame(1 / 60, false); }
         return e; },
       // The frame as it stands, at a fixed time of day, cloud drift and film grain.
@@ -106,11 +109,11 @@ const chaseAndNear = async game => game.page.evaluate(([stages, fractions]) => {
 /** The stage rules, one hit at a time. */
 const rules = async game => game.page.evaluate(() => {
   const G = window.__g, t = window.__t, em = G.emitters.enemyDamage, count = () => em ? em.requested : 0, out = {};
-  const e = t.fly(1, [0, 0, -1], 60), mesh = e.mesh, shape = () => { let n = 0; mesh.traverse(o => { if (o.isMesh) n += o.geometry.attributes.position.count; }); return n; };
+  const e = t.fly(1, [0, 0, -1], 60), mesh = e.mesh, shape = () => { let n = 0; mesh.traverseVisible(o => { if (o.isMesh) n += o.geometry.attributes.position.count; }); return n; };
   const before = count(); for (let i = 0; i < 120; i++) { t.park(); G.frame(1 / 60, false); } out.freshPuffs = count() - before;
-  out.steps = []; let last = e.damage; const model = () => mesh.children[0]; let was = model();
+  out.steps = []; out.fresh = shape(); let last = e.damage;
   while (e.hp > 2.5) { e.hp -= 2.5; t.park(); G.frame(1 / 60, false);
-    if (e.damage !== last || model() !== was) { out.steps.push([+(e.hp / e.maxHp).toFixed(3), e.damage, model() !== was, shape()]); last = e.damage; was = model(); } }
+    if (e.damage !== last) { out.steps.push([+(e.hp / e.maxHp).toFixed(3), e.damage, shape()]); last = e.damage; } }
   out.sameObject = e.mesh === mesh && mesh.parent !== null;
   for (let i = 0; i < 60; i++) { t.park(); G.frame(1 / 60, false); }
   window.__cam = c => { c.position.set(400, 1200, 0); };
@@ -140,8 +143,8 @@ check('a dying enemy marks at least 3 times the pixels of a fresh one in every v
 check('and at least 1.3 times those of a crippled one', least(3, 2, 'px') >= 1.3, least(3, 2, 'px'));
 check('a crippled enemy marks at least 1.5 times the pixels of a fresh one', least(2, 0, 'px') >= 1.5, least(2, 0, 'px'));
 check('in a tail chase the smoke hides under a third of the aircraft', Math.max(...Object.values(c.hidden).flat()) < .34, c.hidden);
-check('the model changes at 75%, 50% and 25%, to a different one each time', r.steps.length === 3 && r.steps.every(([f, stage, swapped], i) => stage === i + 1 && swapped && f <= [.75, .5, .25][i] && f > [.75, .5, .25][i] - .07)
-  && new Set(r.steps.map(s => s[3])).size === 3, r.steps);
+check('the stage changes at 75%, 50% and 25%, and parts of the model go at the last two', r.steps.length === 3 && r.steps.every(([f, stage], i) => stage === i + 1 && f <= [.75, .5, .25][i] && f > [.75, .5, .25][i] - .07)
+  && r.steps[0][2] === r.fresh && new Set(r.steps.map(s => s[2])).size === 3, [r.fresh, r.steps]);
 check('the enemy stays the same object through it', r.sameObject);
 check('a fresh enemy trails nothing', r.freshPuffs === 0, r.freshPuffs);
 check('smoke does not fade while paused', r.paused[0] > 0 && Math.abs(r.paused[0] - r.paused[1]) < 1e-3, r.paused);

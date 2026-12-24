@@ -242,6 +242,9 @@ diff. What worked during the rendering overhaul:
 - For how the enemies fly, `.github/tools/enemy-flight.mjs`: turn rate, roll
   rate, speed changes and terrain hops of every live enemy, every frame, at 60
   and at 30 fps.
+- For how damage shows on either aircraft, `.github/tools/battle-damage.mjs`: that a
+  scar is where the round struck, that what falls off is what is missing, and that a
+  repair or a restart leaves no trace.
 - For an enemy's model or its damage smoke, `.github/tools/damage.mjs`: how
   large a mark each damage stage makes on the screen at 1 km, and how much of
   the target its smoke hides in a tail chase.
@@ -970,29 +973,7 @@ false` is the fallback. This cannot be done in a headless container.
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it.
 
-### 5. Battle damage on the airframe — P3
-
-Enemies now go through four damage models and trails ("Reference: enemy
-damage"). What is left:
-
-- **The player's jet shows none on its airframe**, only smoke below 70 HP and
-  a flame from the tail that grows from 45 HP down.
-- **Where it was hit.** An enemy's holes and scorch are the same on every one
-  at a stage, whichever part the rounds struck, and always one wing goes.
-  A mask painted at the hit location could blend into the same maps
-  (`createDamageMaps`).
-- **What comes off.** At each stage an enemy sheds one to three pieces from the
-  debris pool, which are plain boxes. The wingtip that is missing afterwards
-  could be the piece that falls.
-
-Reuse the particle pool rather than adding another (see "Reference: the
-particle pool").
-
-**Done when:** an aircraft that has taken hits shows scorch where it was hit,
-heavy hits knock pieces off, a killed engine trails flame, no texture assets
-are added, and the soak still drops nothing outside the trails.
-
-### 6. Time of day — P3
+### 5. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1017,7 +998,7 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 7. Wingtip vortices and contrail polish — P3
+### 6. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** exists in `updatePlayer` under `// Wing vapor`: above 3 G it
 spawns pale smoke particles at both wingtips. It is a puff emitter, not a
@@ -1035,7 +1016,7 @@ contrails"). Remaining:
 **Done when:** a roll visibly twists the pair of wingtip contrails, and the
 vapour grows smoothly with G.
 
-### 8. More aircraft: sixth-generation designs — P3
+### 7. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1053,6 +1034,8 @@ and no state. What a second type still needs:
 
 - `craft` to be chosen at start rather than a constant: the camera, the gun and
   the handling constants copy from it at load.
+- To say what can be shot off it: `breaks` in its builder and `losses` and `big` in
+  its entry ("Reference: battle damage"). The cuts are made at load.
 - `moveSurfaces` to accept an aircraft without some of the surfaces. It expects
   `stab`, `aileron`, `flaperon`, `rudder` and `slat`; a tailless type has no
   stabilators or rudders, and yaws with split flaps instead.
@@ -1087,7 +1070,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 9. The flight model allows 30+ G — P4 (decision)
+### 8. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1135,7 +1118,7 @@ setting ("Settings screen"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 10. Settings screen — P4
+### 9. Settings screen — P4
 
 There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
 (`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
@@ -1162,7 +1145,7 @@ sets volume, mute, the graphics options and whichever of those other settings
 exist; they persist across a reload as volume does now, and `ui-test.mjs`
 covers them.
 
-### 11. Cloud and water quality — P4
+### 10. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1171,7 +1154,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 12. Small things to keep in mind — P4
+### 11. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1514,40 +1497,92 @@ player 5 dB above. Under the player's own cannon, hits are heard only to about
 
 ---
 
+## Reference: battle damage
+
+The player's jet and the enemies show damage the same way, with the code between
+"BATTLE DAMAGE" and "PLAYER JET". It is only seen: nothing about it changes how
+anything flies, and a dead engine gives as much thrust as a live one.
+
+- **Scars.** Each hit leaves a point in the aircraft's own axes, and the skin's shader
+  (`scarsAt`) draws soot, a hole and bare metal round it, with an edge that glows for a
+  few seconds. Points rather than paint, because the paint is mirrored left to right
+  and a mark in it would show on both wings. `Hurt.hit` picks the first skin on the
+  round's path, or the nearest to it: hits are a sphere round the aircraft, so many a
+  round that counts never touches the metal. There is room for nine scars (`MAX_HITS`);
+  after that the nearest grows.
+- **Pieces.** `breakUp` cuts the model at load along the lines its builder gives
+  (`breaks`), ragged by `RAG`. Losing a part hides those triangles and shows the stump,
+  and the piece that falls (`throwPart`) is the same triangles with the same scars.
+- **What each stage costs** is `losses` in the aircraft's definition: one part from each
+  group, the one nearest the hits, on the side that has taken the most.
+
+| hit points | the player's jet | an enemy |
+|---|---|---|
+| over 75% | scars | scars |
+| to 50% | a flaperon, rudder or stabilator | scars, thin pale smoke |
+| to 25% | a wingtip | a wingtip and a canard, dark smoke |
+| the rest | most of that wing and a fin | most of that wing and the fin's top, fire |
+
+- **The engine.** Below 45 HP the player's engine on that side goes dark and trails flame.
+  A dying enemy's single engine does the same.
+- **Repairs.** Clearing a wave gives back 25 HP. The scars never stand for more hit points
+  than are missing, oldest gone first, and parts return as the stage falls.
+- **Lamps** on a lost part go to no intensity rather than out of sight: the number of
+  lights is compiled into every lit shader, so hiding one stalls a frame in mid-fight.
+- `hurtRnd` is the damage's own random numbers, so that being hit does not shift the ones
+  the game flies by. 60 s of seeded flying, the player's hit points held full, ends in
+  the same state as before any of this.
+- From the cockpit view none of it can be seen on your own jet.
+
+**The enemy had been inside out.** Its body and wings were wound the wrong way round, so
+what was drawn was the far wall seen from within: you could look into the body, and the
+canopy was a hollow. `loftSkin` and `loftAerofoil` now face outwards, the wing section
+closes at the leading edge, and the intake's lip and the shroud round the nozzle have
+insides. `battle-damage.mjs` checks it by drawing both aircraft one-sided and two-sided,
+which has to look the same.
+
+`.github/tools/battle-damage.mjs` fires 60 rounds from all round at each. From the scar to
+where a ray along the round's path first meets the model, in units of a span of 20: median
+0.36 on the player's jet, 0.37 on an enemy. Load takes about a second either way under
+the software rasteriser: medians of eight loads, 1.01 s with this and 1.02 s before.
+
 ## Reference: enemy damage
 
-An enemy's damage shows twice: in its model, which says it up close, and in what
-it trails, which says it at range. An enemy at 1 km is under 20 pixels across
-at 1280x720, too few to show a missing wing, so models alone would not do.
+An enemy's damage shows twice: on its airframe ("Reference: battle damage"), which says it
+up close, and in what it trails, which says it at range. An enemy at 1 km is under 20
+pixels across at 1280x720, too few to show a missing wing, so the airframe alone would
+not do.
 
-`damageStage` turns `hp / maxHp` into a stage, and `updateEnemyDamage`, which
-runs after everything that can hurt an enemy, changes the model and emits.
+`damageStage` turns `hp / maxHp` into a stage, and `updateEnemyDamage`, which runs after
+everything that can hurt an enemy, changes the model and emits.
 
-| stage | hit points | model | trail |
-|---|---|---|---|
-| 0 fresh | over 75% | clean | none |
-| 1 hit | to 50% | holes, scorched paint | thin and pale |
-| 2 crippled | to 25% | a wingtip and a canard gone, blackened | dark smoke |
-| 3 dying | the rest | most of that wing and half the fin gone, embers | thick and black, with fire |
+| stage | hit points | trail |
+|---|---|---|
+| 0 fresh | over 75% | none |
+| 1 hit | to 50% | thin and pale |
+| 2 crippled | to 25% | dark smoke |
+| 3 dying | the rest | thick and black, with fire |
 
-- `e.mesh` is a group that stays the same object for the enemy's life, because
-  sounds, missiles and the HUD hold it. `setEnemyModel` swaps what is inside.
-- `hurtSide` mirrors the model, so they do not all lose the same wing.
+- `e.mesh` is a group that stays the same object for the enemy's life, because sounds,
+  missiles and the HUD hold it. Inside is one of `ENEMY_JETS` models built at load, each
+  with a skin of its own, which `spawnEnemy` takes as `e.hurt` and which goes back as new.
 - `hurtTrailFade` thins a puff as it comes to fill the view, and one lying
   between the camera and the enemy that left it. Without it the trail that
   reads well at 1 km was a black wall in a tail chase, with the target behind
   it. It is worked out afresh each frame, since it also runs while paused.
-- The damaged models' shader and textures are built at load. Built on first
-  use, that fell on the first good burst, in the middle of a fight.
+- The fire at the engine is smaller (`ENGINE_FLAME`) than at the wing. As large, it hid
+  63-86% of the target in a tail chase, being right behind it.
+- Everything is built and compiled at load. Built on first use, it fell on the first good
+  burst, in the middle of a fight.
 - Particle opacity is `density` times remaining life. Smoke is drawn over a sky
   brighter than white, so black smoke needs a density over 1 to look black.
 
 `.github/tools/damage.mjs` measures it. Pixels changed on a 1280x720 screen by
 one enemy at 1 km, least and most over eight views (crossing, running away,
-closing, dead astern; sky and land behind): fresh 46-69, hit 52-641, crippled
-258-887, dying 445-6,809. A hit enemy cannot be told from a fresh one against
+closing, dead astern; sky and land behind): fresh 45-71, hit 45-610, crippled
+274-1,011, dying 448-6,857. A hit enemy cannot be told from a fresh one against
 the sky at that range: its smoke is pale and so is the sky. In a tail chase the
-smoke and fire hide at most 12% of the aircraft.
+smoke and fire hide at most 24% of the aircraft.
 
 ## Reference: contrails
 
@@ -1615,7 +1650,9 @@ An F-22, built in `createPlayerJet` from numbers measured off a drawing.
   closes against. The whole aircraft is one texture painted at load
   (`createAirframePaint`), top and bottom seen flat, on the second set of UVs; the
   first set still carries the shared panel normal map. 24 meshes and 11,000
-  triangles against the old jet's 63 and 7,200, and about 15 ms more to build.
+  triangles against the old jet's 63 and 7,200, and about 15 ms more to build. Cut up for
+  battle damage it is 60 meshes, of which 40 and 12,700 triangles
+  are drawn while it is whole, against 22 and 10,600 before.
 - **Control surfaces** are in `userData.surfaces`, each a right and a left mesh whose
   origin is on its hinge line, turned by `moveSurfaces` from the keys through
   `smoothT`. Stabilators follow pitch and split for roll; ailerons and flaperons
@@ -1729,6 +1766,18 @@ trails and the flares, which matter more, so it must leave `HURT_TRAIL_YIELD`
 
 Runs differ a good deal (the damage trail lost 2-35% in single runs at 40), so
 read the differences between the yields as rough.
+
+Battle damage draws on the same pool. A falling piece smokes for 2.5 s through
+`enemyDamage`, a trail emitter; the player's own smoke and flame are `damage`, which is
+not one. Share of requests dropped in 10-minute soaks:
+
+| pilot | missile trail, before / after | flare smoke | outside the trails |
+|---|---|---|---|
+| bot | 3.4% / 2.2%, 3.4% | 10.0% / 6.5%, 8.6% | none |
+| bot, player held at 20 HP | 13.2% / 8.7%, 8.7% | 22.0% / 24.9%, 22.9% | none |
+| person-like | 1.1% / 0.5%, 0.7% | 4.6% / 2.7%, 2.8% | none |
+
+One run before and two after, so they show only that it is no worse.
 
 `MAX_PARTICLES` is unchanged: eviction made raising it unnecessary, and what the
 particle batches cost on a GPU is unmeasured ("GPU cost is unmeasured").

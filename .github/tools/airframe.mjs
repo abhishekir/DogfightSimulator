@@ -78,7 +78,7 @@ const shape = await p.evaluate(drawing => {
   // A copy of the aircraft on its own, white on black, without its lights and flames.
   const stage = new T.Scene(), copy = jet.clone(true); copy.position.set(0, 0, 0); copy.quaternion.identity(); copy.scale.setScalar(1); copy.visible = true;
   const white = new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, fog: false }); white.toneMapped = false;
-  const drop = []; copy.traverse(o => { if (o.isLight || (o.isMesh && (o.material.transparent || o.geometry.type === 'SphereGeometry'))) drop.push(o); else if (o.isMesh) { o.material = white; o.visible = true; } });
+  const drop = []; copy.traverse(o => { if (o.isLight || o.userData.stub || (o.isMesh && (o.material.transparent || o.geometry.type === 'SphereGeometry'))) drop.push(o); else if (o.isMesh) { o.material = white; o.visible = true; } });
   drop.forEach(o => o.removeFromParent()); stage.add(copy);
   const rt = new T.WebGLRenderTarget(W, H), half = 600 / PX, out = {}, sheet = document.createElement('canvas'); sheet.width = 1800; sheet.height = 1060;
   const s = sheet.getContext('2d'); s.fillStyle = '#fff'; s.fillRect(0, 0, 1800, 1060); let row = 0;

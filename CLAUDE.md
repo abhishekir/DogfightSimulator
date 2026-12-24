@@ -62,11 +62,12 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Thirteen more tools in `.github/tools/` go further. They run locally, not in CI,
+Fourteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done, and `--view cockpit` to run from the cockpit
-view instead of the chase view.
+view instead of the chase view (all but `ui-test.mjs`, which starts in the chase
+view and presses V itself).
 
 - `soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens]` — a
   bot flies the game at a fixed timestep (lead pursuit, guns, missiles, forced
@@ -124,13 +125,22 @@ view instead of the chase view.
   the hits and missiles without them mostly hit, and unless a missile fired
   from lock range catches an enemy running at top speed. Run it after touching flares
   or missile guidance.
+- `battle-damage.mjs [--tag name]` — hits the player's jet and an enemy with real rounds
+  and missiles and checks that each round's scar is where it met the skin and on that
+  side only; that each stage costs parts on the side that was hit, that a falling piece
+  put back makes the aircraft whole, and that a missile always knocks something off; that
+  the engine on that side dies and burns; that repairs, a restart and the next enemy to
+  fly the same model leave no trace; that no skin is seen from behind, whole or broken;
+  and that nothing is compiled in mid-fight. Writes each aircraft at five states from
+  four sides to `.github/tools/out/`. Run it, and look at them, after touching either
+  model, the hit code or the damage code.
 - `damage.mjs [--range 1000] [--tag name]` — renders one enemy at each damage
   stage 1 km away in eight views and counts the pixels it changes: fails unless
   a dying enemy marks several times what a fresh one does, and more than a
   crippled one. Then a tail chase at 150–450 m, failing if the smoke hides much
-  of the target; and that the model changes at each stage, a fresh enemy trails
-  nothing and smoke does not fade while paused. Writes the frames and the four
-  models close up to `.github/tools/out/`. Run it, and look at them, after
+  of the target; and that the stages change where they should and cost parts, a
+  fresh enemy trails nothing and smoke does not fade while paused. Writes the
+  frames and the four stages close up to `.github/tools/out/`. Run it, and look at them, after
   touching an enemy's model, its smoke or the particle shader.
 - `contrails.mjs [--altitude 3000] [--tag name]` — renders an enemy at 3,000 m
   from 1.5 to 15 km, crossing, going away and closing, with sky and with sea

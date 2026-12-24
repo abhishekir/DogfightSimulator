@@ -100,7 +100,7 @@ as a single artefact.
 | Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare |
 | Terrain | Procedural archipelago, streamed in 1 km chunks, triplanar rock, baked sun visibility, canopy vegetation |
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
-| Aircraft | The player's F-22, its outline measured off a US Air Force drawing, with control surfaces that move with the keys; a hostile tailless canard delta with four stages of damage |
+| Aircraft | The player's F-22, its outline measured off a US Air Force drawing, with control surfaces that move with the keys; a hostile tailless canard delta. Both are scarred where they are hit, and lose wingtips, fins and engines as it gets worse |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
 | Cockpit | A second view, on `V`: clear canopy, flight symbols on the HUD's glass that stay on the world behind it, working displays, everything outside heard muffled |
 | Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water, explosions with terrain echo |

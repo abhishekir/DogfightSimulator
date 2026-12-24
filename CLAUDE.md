@@ -50,6 +50,17 @@ detail behind everything below; read it before starting work.**
 - **Use `smoothT(k, dt)` for smoothing, never `lerp(a, b, k * dt)`.** The latter
   is frame-rate dependent and diverges outright once `k * dt` exceeds 2, which a
   single long frame is enough to trigger.
+- **One stick.** Keys, mouse and gamepad all fill `ctl`, and `updatePlayer` flies
+  from that and nothing else. Read a new control there, never `keys` further
+  down, and give it a row in `CONTROLS`, which draws the table on the start and
+  pause screens.
+- **An enemy's numbers come from `ENEMY_TYPES`**, scaled by `DIFF()`. Do not
+  test for a type by name in the combat code: add a column. A ship or a bomber
+  is long, so hits go through `touches`, and the seeker's reach through
+  `lockRange`.
+- **A buffer that is resized by hand must take its depth texture with it**
+  (`ScenePass.setSize`). It once kept the old size, and the world went black on
+  the first resize with nothing but a WebGL warning to say why.
 - `USE_VOLUMETRIC_CLOUDS = false` swaps the raymarched cloud layer for the older
   billboard field, for machines where the march is too expensive.
 
@@ -68,7 +79,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Ten more tools in `.github/tools/` go further. They run locally, not in CI,
+Thirteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -80,6 +91,8 @@ before/after comparison is done.
   explosion, impact or hit spark refused a particle. Ten game-minutes take
   about a minute. It also reports how close the particle pool came to empty
   and, per emitter, how many particles were requested, dropped and evicted.
+  `--mouse` has the person-like pilot fly with the mouse, and `--level
+  cadet|pilot|ace` sets the difficulty.
   `--pilot person` flies the person-like pilot (`person.mjs`: steers by the
   HUD, with a reaction delay and aim noise) instead, and for either pilot it
   reports how hard the game was: time to first kill, gun and missile kills per
@@ -109,6 +122,22 @@ before/after comparison is done.
   pull brings the cross onto the marker while firing and does nothing with the
   trigger up or the marker outside its cone. Run it after touching the
   gunsight, the camera or the guns.
+- `controls.mjs` — flies the jet with a made-up mouse and gamepad through the
+  game loop at 60 and 30 fps: how fast and how cleanly the nose goes to the aim,
+  that it holds, stays upright and inside its limits, which device has the stick
+  and when it changes hands, every pad and mouse button, and that the keys fly
+  the same with a pad plugged in. Run it after touching the controls.
+- `views.mjs [--no-render]` — the cockpit glass's symbols lie on what they stand
+  for; the target camera holds the target from every side, never goes through
+  the jet or the ground, and moves on when the target dies; the cockpit is seen
+  only from inside. Run it after touching the camera or the cockpit, and look at
+  its frames.
+- `missions.mjs` — flies every mission's rules through the game loop: phases,
+  resupply, the guarded ship, winning, losing, medals kept across a reload, a
+  retry, the way back to the menu. With `--fly id,id|all --runs 4 [--level ace]
+  [--mouse]` the person-like pilot flies them instead, and it reports how often
+  they are won, how long they take and what is left. Run the first after
+  touching missions, and the second after changing an enemy.
 - `handling.mjs` — holds each control key from rest in the game loop at 60 and
   30 fps and reports the steady rate, the time to 63% of it and to 90°, and the
   overrun after release; fails if the roll is not 90° in about 0.5 s at both.

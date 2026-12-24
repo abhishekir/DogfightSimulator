@@ -7,64 +7,68 @@
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{overflow:hidden;background:#000;font-family:ui-monospace,'Cascadia Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}
-canvas{display:block}
-.overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;cursor:pointer}
-#blocker{background:rgba(0,0,0,0.88)}
-#blocker h1{font-size:68px;color:#0ff;text-shadow:0 0 40px #0ff,0 0 80px #08f,0 0 120px #04a;letter-spacing:12px;margin-bottom:8px}
-#blocker h2{font-size:16px;color:#8ab;letter-spacing:6px;margin-bottom:40px;text-transform:uppercase}
-.controls-box{color:#6cf;font-size:13px;line-height:2.2;text-align:center;border:1px solid rgba(0,255,255,0.15);padding:24px 48px;border-radius:4px;background:rgba(0,255,255,0.02)}
-.controls-box span{color:#0ff;font-weight:bold}
-.start-msg{margin-top:35px;font-size:18px;color:#0f0;animation:pulse 1.8s ease-in-out infinite;letter-spacing:3px}
-@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
+canvas{display:block;cursor:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+/* The three screens. Each scrolls when the window is too small for it, and .in stays centred when it is not. */
+.overlay{position:fixed;inset:0;display:flex;z-index:100;cursor:pointer;overflow-y:auto;color:#a8dcec;font-size:13px}
+.in{margin:auto;padding:18px;width:min(1080px,100%);display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+#blocker{background:linear-gradient(rgba(3,10,17,.30),rgba(3,10,17,.80) 38%,rgba(3,10,17,.92))}
+#pause{background:rgba(3,10,17,.82);display:none}
+#game-over{background:rgba(24,4,4,.74);display:none;z-index:50}
+#game-over.won{background:rgba(3,14,20,.70)}
+.overlay h1{font-size:clamp(28px,5.4vw,58px);color:#e9fbff;letter-spacing:.22em;margin-right:-.22em;text-shadow:0 0 24px rgba(60,190,255,.55),0 2px 10px rgba(0,0,0,.6);font-weight:700;line-height:1.1}
+.overlay h2{font-size:12px;font-weight:400;color:#9fc6d6;letter-spacing:.42em;margin:-10px -.42em 0 0;text-transform:uppercase}
+#game-over h1{color:#ff6d5e;text-shadow:0 0 26px rgba(255,50,30,.5);letter-spacing:.12em;margin-right:-.12em}
+#game-over.won h1{color:#e9fbff;text-shadow:0 0 24px rgba(60,190,255,.55)}
+#game-over p{font-size:20px;color:#dbe9ee}#game-over p+p{font-size:13px;color:#a8c4cf;white-space:pre-wrap}
+#missions{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;width:100%}
+.card{text-align:left;padding:11px 12px 9px;border:1px solid rgba(120,200,230,.22);background:rgba(8,24,36,.72);border-radius:3px;display:grid;grid-template-columns:auto 1fr;gap:3px 9px;align-content:start;transition:border-color .12s,background .12s}
+.card b{font-size:19px;line-height:1.05;color:#5f93a8}.card h3{font-size:14px;letter-spacing:.06em;color:#e3f6fc}
+.card p{grid-column:1/3;font-size:12px;line-height:1.42;color:#97b7c4;min-height:4.3em}.card em{grid-column:1/3;font-style:normal;font-size:11px;letter-spacing:.08em;color:#cfe4ec;min-height:14px}
+.card.next{border-color:#59d18c;background:rgba(14,46,40,.74)}.card.next b{color:#59d18c}
+.card:hover,.card:focus-visible{border-color:#bfeeff;background:rgba(24,62,84,.85);outline:0}
+.medal{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#b9774a}.medal.m2{background:#c9d2d8}.medal.m3{background:#f0be42}
+.set{display:flex;gap:34px;align-items:flex-start;justify-content:center;width:100%;flex-wrap:wrap;cursor:default}
+.options>div{display:flex;align-items:center;gap:5px;margin-bottom:7px}
+.options label{width:178px;text-align:left;font-size:12px;color:#97b7c4}
+.options button{padding:4px 10px;border:1px solid rgba(120,200,230,.28);border-radius:3px;font-size:12px;color:#a8dcec;background:rgba(8,24,36,.6)}
+.options button.on{background:#a8dcec;color:#06202c;border-color:#a8dcec;font-weight:700}
+.options button:hover,.go:hover{border-color:#e9fbff}.options b{min-width:30px;color:#e3f6fc}
+.controls-box table{border-collapse:collapse;font-size:12px;text-align:left}.controls-box td,.controls-box th{padding:1.5px 16px 1.5px 0;color:#97b7c4;font-weight:400;white-space:nowrap}
+.controls-box th{color:#5f93a8;font-size:11px;letter-spacing:.1em}.controls-box td+td{color:#e3f6fc}
+.controls-box p{margin-top:7px;max-width:520px;text-align:left;font-size:11.5px;line-height:1.45;color:#7f9fac}
+.start-msg{font-size:16px;color:#6ee7a0;animation:pulse 1.8s ease-in-out infinite;letter-spacing:.14em}
+.go{padding:7px 18px;border:1px solid rgba(120,200,230,.35);border-radius:3px;letter-spacing:.08em;background:rgba(8,24,36,.6)}
+.row{display:flex;gap:10px}
+@keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+@media (max-width:900px){#missions{grid-template-columns:repeat(2,1fr)}.card p{min-height:0}}
+@media (max-width:520px){.controls-box td,.controls-box th{padding-right:8px;white-space:normal}}
 #hud{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10}
 #hud-canvas{width:100%;height:100%}
-#game-over{position:fixed;inset:0;background:rgba(0,0,0,0.85);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:50}
-#game-over h1{font-size:clamp(26px,7vw,52px);text-align:center;color:#f44;text-shadow:0 0 30px #f00,0 0 60px #800;margin-bottom:20px;letter-spacing:6px}
-#game-over p{color:#ccc;font-size:22px;margin-bottom:30px}
-#game-over .restart{color:#0f0;font-size:16px;cursor:pointer;pointer-events:all;animation:pulse 1.8s ease-in-out infinite;letter-spacing:3px}
-#pause{background:rgba(0,0,0,0.75);display:none}
-#pause h1{font-size:42px;color:#0ff;text-shadow:0 0 20px #0ff;letter-spacing:8px;margin-bottom:30px}
 </style>
 </head>
 <body>
-<div id="blocker" class="overlay">
+<div id="blocker" class="overlay"><div class="in">
   <h1>SKY STRIKE</h1>
   <h2>Fighter Jet Combat Simulator</h2>
-  <div class="controls-box">
-    <span>W / S</span> — Throttle Up / Down<br>
-    <span>A / D</span> — Yaw Left / Right<br>
-    <span>↑ / ↓</span> — Nose down / up (as a stick: push forward to dive)<br>
-    <span>← / →</span> — Roll Left / Right<br>
-    <span>SPACE</span> — Fire Cannons<br>
-    <span>F (hold)</span> — Lock on; fires when locked<br>
-    <span>MISSILES</span> — 12 in the rack, +2 per kill, full reload when a wave is cleared<br>
-    <span>C</span> — Flares, against a missile tracking you (8 salvos, reloaded when a wave is cleared)<br>
-    <span>− / +</span> — Volume &nbsp; <span>M</span> — Mute<br>
-    <span>ESC</span> — Pause
-  </div>
-  <div class="start-msg">[ CLICK TO LAUNCH ]</div>
-</div>
-<div id="game-over">
-  <h1>AIRCRAFT DESTROYED</h1>
+  <div class="start-msg" id="launch">LOADING</div>
+  <div id="missions"></div>
+  <div class="set"><div class="options"></div><div class="controls-box"></div></div>
+</div></div>
+<div id="game-over" class="overlay"><div class="in">
+  <h1 id="end-title">AIRCRAFT DESTROYED</h1>
+  <div id="end-medal"></div>
   <p>Final Score: <span id="final-score">0</span></p>
-  <div class="restart">[ CLICK TO RESTART ]</div>
-</div>
-<div id="pause" class="overlay">
+  <p id="end-stats"></p>
+  <div class="start-msg restart" id="end-go">[ CLICK TO RESTART ]</div>
+  <div class="row"><button class="go" data-go="retry">FLY IT AGAIN</button><button class="go" data-go="menu">ALL MISSIONS</button></div>
+</div></div>
+<div id="pause" class="overlay"><div class="in">
   <h1>PAUSED</h1>
-  <div class="controls-box">
-    <span>W / S</span> — Throttle Up / Down<br>
-    <span>A / D</span> — Yaw Left / Right<br>
-    <span>↑ / ↓</span> — Nose down / up (as a stick: push forward to dive)<br>
-    <span>← / →</span> — Roll Left / Right<br>
-    <span>SPACE</span> — Fire Cannons<br>
-    <span>F (hold)</span> — Lock on; fires when locked<br>
-    <span>MISSILES</span> — 12 in the rack, +2 per kill, full reload when a wave is cleared<br>
-    <span>C</span> — Flares, against a missile tracking you (8 salvos, reloaded when a wave is cleared)<br>
-    <span>− / +</span> — Volume &nbsp; <span>M</span> — Mute<br>
-    <span>ESC</span> — Resume
-  </div>
   <div class="start-msg">[ CLICK TO RESUME ]</div>
-</div>
+  <div class="set"><div class="options"></div><div class="controls-box"></div></div>
+  <div class="row"><button class="go" data-go="retry">START AGAIN</button><button class="go" data-go="menu">ALL MISSIONS</button></div>
+</div></div>
 <div id="hud"><canvas id="hud-canvas"></canvas></div>
 
 <script type="importmap">
@@ -97,6 +101,9 @@ const SPEED_OF_SOUND = 343;
 // The least time between two impact sounds on one target, or on one kind of ground, in seconds.
 const IMPACT_GAP = 0.07;
 const AUDIO_SETTINGS_KEY = 'skystrike.audio';
+// What the canopy takes off sounds from outside it (setCabin): for the engines, the weapons and
+// the world in turn, a shelf in dB above CABIN_HZ, and a level.
+const CABIN_HZ = 500, CABIN = [[-14, 0.8], [-10, 0.85], [-12, 0.75]];
 // Enemy engines (SoundEngine.enemyEngines): an enemy closer than ENEMY_ENGINE_RANGE can have
 // a voice, and loses it past that plus ENEMY_ENGINE_HYST, so one flying along the edge does
 // not start and stop a voice every frame. At most ENEMY_ENGINE_VOICES have one, the loudest
@@ -115,7 +122,7 @@ class SoundEngine {
     this.voices = []; this._engines = []; this._engineCands = [];
     this.listenerPos = new THREE.Vector3(); this.listenerVel = new THREE.Vector3(); this._listenerPlaced = false;
     this._fireDuck = 1; this._gun = null; this._strikeAt = {}; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
-    this.volume = 1; this.muted = false;
+    this.volume = 1; this.muted = false; this.inCabin = false;
     try {
       const s = JSON.parse(localStorage.getItem(AUDIO_SETTINGS_KEY));
       if (s && Number.isFinite(s.volume)) this.volume = THREE.MathUtils.clamp(s.volume, 0, 1);
@@ -143,10 +150,16 @@ class SoundEngine {
       // Gunfire and nearby blasts duck the engine bus, so they punch through it.
       this.blastDuck = ctx.createGain(); this.blastDuck.connect(this.master);
       this.fireDuck = ctx.createGain(); this.fireDuck.connect(this.blastDuck);
+      // Sound from outside the cockpit comes through the canopy: setCabin takes the top off it and
+      // brings it down. A shelf at 0 dB passes everything exactly, so outside it is not there.
+      this.cabin = [this.fireDuck, this.master, this.master].map(dest => { const f = ctx.createBiquadFilter();
+        f.type = 'highshelf'; f.frequency.value = CABIN_HZ; f.gain.value = 0;
+        const g = ctx.createGain(); f.connect(g); g.connect(dest); return { f, g }; });
       this.buses = {
-        engines: this._bus(this.fireDuck, 0.7), weapons: this._bus(this.master, 1),
-        world: this._bus(this.master, 1), cockpit: this._bus(this.master, 1)
+        engines: this._bus(this.cabin[0].f, 0.7), weapons: this._bus(this.cabin[1].f, 1),
+        world: this._bus(this.cabin[2].f, 1), cockpit: this._bus(this.master, 1)
       };
+      this._applyCabin(0);
       // The world bus's continuous sounds, the enemy engines, come in through here so a
       // nearby blast can duck them as it does the player's engine. The blasts themselves go
       // straight onto the bus: ducked with the rest, a blast would duck itself.
@@ -168,6 +181,12 @@ class SoundEngine {
       ctx.close().catch(() => {});
       throw error;
     }
+  }
+  // Inside the cockpit or out of it. Kept, so it holds across init and can be set before it.
+  setCabin(on) { this.inCabin = on; if (this.ctx) this._applyCabin(0.05); }
+  _applyCabin(tau) {
+    this.cabin.forEach(({ f, g }, i) => { const [shelf, level] = this.inCabin ? CABIN[i] : [0, 1], now = this.ctx.currentTime;
+      if (tau) { f.gain.setTargetAtTime(shelf, now, tau); g.gain.setTargetAtTime(level, now, tau); } else { f.gain.value = shelf; g.gain.value = level; } });
   }
   _bus(dest, level) { const g = this.ctx.createGain(); g.gain.value = level; g.connect(dest); return g; }
   // Looping noise. White is flat; pink falls 3 dB an octave and brown 6, which is where a
@@ -735,7 +754,7 @@ class SoundEngine {
     const E = this._engines, C = this._engineCands, far = ENEMY_ENGINE_RANGE + ENEMY_ENGINE_HYST;
     let n = 0;
     for (const e of list) {
-      if (!e.alive) continue;
+      if (!e.alive || (e.type && e.type.ship)) continue;
       let v = null;
       for (const w of E) if (w.enemy === e) { v = w; break; }
       const d = this.listenerPos.distanceTo(e.mesh.position);
@@ -934,7 +953,7 @@ let score = 0, kills = 0, gameTime = 0;
 let waveNumber=1,waveTotal=0,waveSpawned=0,waveKilled=0;
 let waveState='intermission',waveTimer=3,waveSpawnDelay=0;
 let waveDisplayText='',waveDisplayTimer=0;
-function getWaveConfig(w){return{count:Math.min(2+w,10),aggrMin:Math.min(.2+(w-1)*.07,.7),skillMin:Math.min(.2+(w-1)*.07,.7),speedBonus:(w-1)*8,hpBonus:(w-1)*5}}
+function getWaveConfig(w){return{count:Math.min(2+w,10),aggrMin:Math.min(.2+(w-1)*.1,.8),skillMin:Math.min(.2+(w-1)*.1,.8),speedBonus:(w-1)*8,hpBonus:(w-1)*5}}
 function startWave(w){const wc=getWaveConfig(w);waveTotal=wc.count;waveSpawned=0;waveKilled=0;waveState='active';waveSpawnDelay=0;waveDisplayText=`WAVE ${w}`;waveDisplayTimer=3}
 let sunDirection = new THREE.Vector3();
 let gForce = 1, screenShake = 0, hitFlash = 0, fovPulse = 0;
@@ -944,6 +963,9 @@ let lockTarget = null, lockProgress = 0;
 // 'range' (a target in the cone but beyond lock range), 'locking', 'locked' or 'empty'.
 let seekerState = null, rackEmptyFlash = 0;
 const LOCK_TIME = 1.5, LOCK_CONE = 0.85, LOCK_RANGE = 1500, LOCK_WAIT_PROGRESS = 0.99;
+// A big target shows up on the seeker from further off: at LOCK_RANGE a run on a ship has time for
+// one missile.
+const lockRange = e => e.type.ship ? 3000 : e.type.big ? 2200 : LOCK_RANGE;
 const MAX_PLAYER_HP = 100, MAX_MISSILE_AMMO = 12;
 // Flares. A salvo puts FLARE_SALVO decoys in the air, and every missile tracking the aircraft
 // that dropped it, within FLARE_RANGE and with one of them inside FLARE_SEEKER of its heading,
@@ -963,28 +985,107 @@ let missileThreat = 0, missileThreatDir = new THREE.Vector3();
 let deathCamTimer = 0, deathCamCenter = new THREE.Vector3(), deathCamAngle = 0;
 const killNotifications = [];
 let audioToastUntil = 0;
+/* ═══════════════════ SETTINGS ═══════════════════ */
+// The choices on the start and pause screens, kept between sessions where storage is allowed.
+const SETTINGS_KEY = 'skystrike.settings';
+const settings = { difficulty: 'pilot', mouse: true, sens: 1, invert: false, cockpit: false };
+try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+  for (const k in settings) if (typeof s[k] === typeof settings[k]) settings[k] = s[k];
+  settings.sens = THREE.MathUtils.clamp(settings.sens, .3, 3) || 1; } catch {}
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {} }
+const playing = () => gameStarted && !gameOver && !paused;
+
+/* ═══════════════════ CONTROLS ═══════════════════ */
+// Keys, mouse and gamepad all end up in `ctl`, which is all updatePlayer flies from: a stick
+// (pitch + is nose up, yaw + is left, roll + is left wing down; -1 to 1 each), a throttle
+// rate, and three held buttons. Whichever of the three moved the stick last has it, so there
+// is no mode to choose and an idle device changes nothing: with no mouse moved and no pad
+// plugged in, the keys fly exactly as they did before there was anything else.
+const ctl = { by: 'keys', pitch: 0, yaw: 0, roll: 0, throttle: 0, fire: false, lock: false, flare: false, lookX: 0, lookY: 0 };
 const keys = {};
-const gameKeys = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyF','KeyC']);
+const gameKeys = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyF','KeyC','KeyV','KeyT','Tab']);
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
-  if (gameKeys.has(e.code)) e.preventDefault();
-  if (e.code === 'Escape') togglePause();
+  if (gameKeys.has(e.code) && (playing() || e.code !== 'Tab')) e.preventDefault();
+  // Where the mouse is held (pointer lock), the browser takes Esc to let go of it, and the game
+  // pauses on that; a browser that passes the key on as well must not have it undo the pause.
+  if (e.code === 'Escape' && performance.now() - mouse.lostAt > 300) togglePause();
   if (e.code === 'KeyM' && !e.repeat) { snd.toggleMute(); audioToastUntil = performance.now() + 1500; }
   if (e.code === 'Minus' || e.code === 'NumpadSubtract') { snd.setVolume(snd.volume - .1); audioToastUntil = performance.now() + 1500; }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') { snd.setVolume(snd.volume + .1); audioToastUntil = performance.now() + 1500; }
+  if (!e.repeat && playing()) { if (e.code === 'KeyV') toggleCockpit(); if (e.code === 'KeyT') toggleTargetCam(); if (e.code === 'Tab') nextTarget(); }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// The mouse moves an aim point about the sky, a pixel of mouse to a pixel of screen at
+// sensitivity 1, and flyToAim turns the jet onto it. The aim is a direction in the world, so
+// letting go of the mouse holds the course. MOUSE_WAKE pixels in about a quarter of a second
+// take the stick from the keys or the pad, so a knocked desk does not.
+const MOUSE_WAKE = 6;
+const mouse = { dx: 0, dy: 0, wheel: 0, wake: 0, left: false, right: false, middle: false, held: false, letGo: false, lostAt: -1e9, aim: new THREE.Vector3(0, 0, -1), rate: new THREE.Vector3() };
+function lockMouse() { if (!settings.mouse || document.pointerLockElement) return;
+  try { const r = document.body.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} }
+// The browser says that the pointer is free some time after it was asked, and by then the game may
+// be running again, or have asked for it back. So only a pointer that was held (`held`, as of the
+// last event) and that the game did not let go of itself (`letGo`) means that the player pressed
+// Esc or left the window, and pauses the game.
+function unlockMouse() { if (document.pointerLockElement) { mouse.letGo = true; document.exitPointerLock(); } }
+document.addEventListener('pointerlockchange', () => {
+  const lost = mouse.held && !mouse.letGo; mouse.held = !!document.pointerLockElement;
+  if (mouse.held) { if (!playing()) unlockMouse(); return; }
+  mouse.letGo = false; if (!playing()) return;
+  if (lost) { mouse.lostAt = performance.now(); togglePause(); } else lockMouse(); });
+window.addEventListener('mousemove', e => { if (!playing() || !settings.mouse) return;
+  // A browser can report one enormous step as it takes hold of the pointer.
+  const dx = THREE.MathUtils.clamp(e.movementX || 0, -250, 250), dy = THREE.MathUtils.clamp(e.movementY || 0, -250, 250);
+  mouse.dx += dx; mouse.dy += dy; mouse.wake += Math.abs(dx) + Math.abs(dy); });
+function mouseButton(e, on) { if (e.button === 0) mouse.left = on; else if (e.button === 1) mouse.middle = on; else if (e.button === 2) mouse.right = on; }
+window.addEventListener('mousedown', e => { if (!playing() || !settings.mouse) return; mouseButton(e, true); lockMouse(); if (e.button === 1) e.preventDefault(); });
+window.addEventListener('mouseup', e => mouseButton(e, false));
+window.addEventListener('contextmenu', e => { if (gameStarted) e.preventDefault(); });
+window.addEventListener('wheel', e => { if (playing() && settings.mouse) mouse.wheel -= Math.sign(e.deltaY); }, { passive: true });
+
+// The gamepad, in the browser's standard layout. Buttons that act once are read on the way
+// down, in pollPad, which runs every frame, paused or not; the sticks and the held ones are
+// read by readControls.
+const PAD_DEAD = .14, pad = { p: null, was: [], woke: false };
+const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, START: 9, R3: 11, RIGHT: 15 };
+const padHeld = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.pressed || b.value > .5 : false; };
+const padValue = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.value : 0; };
+// Past the dead zone, gentler near the middle than at the edge: small corrections and a full turn
+// on the same half-inch of travel.
+function padAxis(i) { const v = pad.p && pad.p.axes[i] || 0, a = Math.min((Math.abs(v) - PAD_DEAD) / (.95 - PAD_DEAD), 1);
+  return a <= 0 ? 0 : Math.sign(v) * (.45 * a + .55 * a * a * a); }
+function pollPad() {
+  pad.p = null;
+  if (navigator.getGamepads) for (const p of navigator.getGamepads()) if (p && p.connected && (!pad.p || p.mapping === 'standard' && pad.p.mapping !== 'standard')) pad.p = p;
+  if (!pad.p) { pad.was.length = 0; return; }
+  const down = i => { const h = padHeld(i), d = h && pad.was[i] === false; pad.was[i] = h; return d; };
+  const start = down(PAD.START), a = down(PAD.A), y = down(PAD.Y), r3 = down(PAD.R3), right = down(PAD.RIGHT);
+  if (playing()) { if (start) togglePause(); if (y) toggleTargetCam(); if (r3) toggleCockpit(); if (right) nextTarget(); }
+  else if (start || a) menuGo();
+}
+function rumble(ms, strong, weak) { const v = ctl.by === 'pad' && pad.p && pad.p.vibrationActuator;
+  if (v && v.playEffect) try { v.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {}); } catch {} }
+
 // Losing focus swallows key-up events, which would leave the gun firing and the jet rolling
 // on return; and a hidden tab stops the frame loop but not the audio. So drop held keys on
 // blur, and pause when the page is hidden.
-window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+function releaseControls() { for (const k in keys) keys[k] = false; mouse.left = mouse.right = mouse.middle = false; mouse.dx = mouse.dy = mouse.wheel = mouse.wake = 0; }
+window.addEventListener('blur', releaseControls);
 document.addEventListener('visibilitychange', () => { if (document.hidden && !paused) togglePause(); });
+
+// A browser lets sound start only on a key or a click: a game launched from the gamepad gets its
+// sound at the first of either.
+for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, () => { if (playing() && snd.ctx && snd.ctx.state === 'suspended') snd.ctx.resume(); });
 
 function togglePause() {
   if (!gameStarted || gameOver) return;
   paused = !paused;
   snd.pause(paused);
   document.getElementById('pause').style.display = paused ? 'flex' : 'none';
+  if (paused) unlockMouse(); else lockMouse();
+  mouse.left = mouse.right = mouse.middle = false;
 }
 
 const hudCanvas = document.getElementById('hud-canvas');
@@ -1056,7 +1157,11 @@ const sceneRT = new THREE.WebGLRenderTarget(postSize(window.innerWidth), postSiz
 // EffectsPass tests against, so no pass ever samples a depth buffer it is drawing into.
 class ScenePass extends Pass {
   constructor(scene, camera) { super(); this.scene = scene; this.camera = camera; this.needsSwap = false; }
-  setSize(w, h) { sceneRT.setSize(w, h); }
+  // The depth texture is told its new size here because the water's reflection is drawn first in
+  // a frame and samples it (fxCloudFront): three would build it then, at the size it still said,
+  // and never resize it. The buffer was left incomplete, and the world black, from the first
+  // resize of the window, or going full screen.
+  setSize(w, h) { sceneRT.setSize(w, h); const i = sceneRT.depthTexture.image; i.width = w; i.height = h; }
   render(renderer) { renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.render(this.scene, this.camera); }
 }
 composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
@@ -1432,6 +1537,7 @@ const FX_PREMULTIPLIED_GLSL =
 // so it and an afterburner in front of it swapped places as the batch spread. (With the
 // billboard clouds the old sort stays, as those have to be drawn over effects behind them.)
 const FX_CONTRAIL = 3, FX_SMOKE = 4, FX_LIGHT = 5;
+const GLASS_ORDER = 7;     // the cockpit's combining glass, in front of all of them
 function asEffect(object, order = FX_LIGHT) { object.layers.set(FX_LAYER); if (USE_VOLUMETRIC_CLOUDS) object.renderOrder = order; return object; }
 // For built-in additive materials. clone() does not carry onBeforeCompile across, so a clone
 // has to go through here again.
@@ -2893,12 +2999,12 @@ function createPlayerJet(){
     [12.3, 0.30, 0.05, 0, 2.6]
   ], 18, true);
   const sp = new THREE.Mesh(spine, bodyMat); sp.position.y = 1.06; j.add(sp);
-  const cp = new THREE.Mesh(canopy, canopyMat); cp.position.y = 0.86; j.add(cp);
+  const cp = new THREE.Mesh(canopy, canopyMat); cp.position.y = 0.86; j.add(cp); j.userData.canopy = [cp];
   const frame = loftFuselage([
     [-5.05, 0.78, 0.64, 0.12, 2.8],
     [-4.85, 0.79, 0.65, 0.12, 2.8]
   ], 20);
-  const fr = new THREE.Mesh(frame, darkMat); fr.position.y = 0.86; j.add(fr);
+  const fr = new THREE.Mesh(frame, darkMat); fr.position.y = 0.86; j.add(fr); j.userData.canopy.push(fr);
 
   // Radome dielectric band and a pitot boom - small cues that read as a real aircraft nose.
   const band = loftFuselage([
@@ -2990,6 +3096,48 @@ const playerJet=createPlayerJet();playerJet.position.copy(SPAWN_POS);playerJet.q
 const player={minSpeed:40,maxSpeed:450,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:MAX_MISSILE_AMMO,
   missileSide:1,fWasDown:false,flares:MAX_PLAYER_FLARES,flareCooldown:0,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
+
+/* ═══════════════════ COCKPIT ═══════════════════ */
+// What the pilot sees from inside: a glare shield, a panel with three live screens, sills, the
+// canopy bow and a combining glass. It hangs on the jet, in the airframe's own units, and shows
+// only in the cockpit view, where the canopy outside, which is opaque, is hidden: nothing
+// see-through is left for the eye to sort, except the glass, which is drawn with the effects,
+// after the world and the clouds. The eye sits higher than a pilot's would under that canopy,
+// so that the panel clears the deck the canopy stands on.
+// Nothing here is nearer the eye than the camera's near plane (a metre; the airframe is drawn
+// at 1.8 times these units), and none of it takes shadows: the map's texels are nearly a metre.
+const COCKPIT_EYE=new THREE.Vector3(0,1.95,-4.6),JET_SCALE=playerJet.scale.x;
+const cockpitMat=new THREE.MeshStandardMaterial({color:0x15181b,roughness:.82,metalness:.05,envMapIntensity:.30,side:THREE.DoubleSide});
+const cockpitRimMat=new THREE.MeshStandardMaterial({color:0x2a2f34,roughness:.5,metalness:.35,envMapIntensity:.5});
+// The panel's screens, drawn by drawPanel; the glass's symbols, by drawGlass.
+const PANEL_W=1.56,PANEL_H=.52,panelCv=document.createElement('canvas');panelCv.width=1024;panelCv.height=341;
+const panelCtx=panelCv.getContext('2d'),panelTex=new THREE.CanvasTexture(panelCv);panelTex.colorSpace=THREE.SRGBColorSpace;panelTex.anisotropy=8;
+const GLASS_W=.78,GLASS_H=.62,GLASS_TILT=.14,GLASS_AT=new THREE.Vector3(0,1.97,-6.0),glassCv=document.createElement('canvas');glassCv.width=780;glassCv.height=620;
+const glassCtx=glassCv.getContext('2d'),glassTex=new THREE.CanvasTexture(glassCv);glassTex.colorSpace=THREE.SRGBColorSpace;glassTex.anisotropy=8;
+const cockpitLamp=[0xff2a18,0xffa21c].map(c=>new THREE.MeshBasicMaterial({color:c}));   // missile, hull: see drawPanel
+const cockpit=(()=>{const c=new THREE.Group(),add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);c.add(o);return o};
+  const tube=(pts,r,m)=>add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p))),40,r,8),m);
+  add(loftFuselage([[-7.3,.30,.04,1.52,3],[-6.9,.62,.07,1.55,3.2],[-6.3,.84,.07,1.58,3.6],[-5.78,.90,.045,1.60,3.8]],30,true),cockpitMat);
+  const panel=add(new THREE.PlaneGeometry(PANEL_W,PANEL_H),new THREE.MeshBasicMaterial({map:panelTex,fog:false}),0,1.31,-5.82);panel.rotation.x=-.34;
+  add(new THREE.BoxGeometry(2,.04,3.2),cockpitMat,0,1.10,-4.6);                      // the floor, over the deck
+  add(new THREE.BoxGeometry(.52,.70,.16),cockpitMat,0,1.45,-3.70);add(new THREE.BoxGeometry(.28,.28,.13),cockpitRimMat,0,1.92,-3.68);   // the seat, for looking back
+  for(const s of [-1,1]){
+    tube([[s*.60,1.52,-7.0],[s*.86,1.50,-6.2],[s*.98,1.49,-5.2],[s*1.0,1.49,-3.2]],.055,cockpitRimMat);
+    const wall=add(new THREE.BoxGeometry(.05,.50,3.3),cockpitMat,s*.98,1.24,-4.8);wall.rotation.y=s*-.02;
+    add(new THREE.BoxGeometry(.24,.26,2.6),cockpitMat,s*.86,1.24,-4.5)}
+  // The bow, a little ahead of the pilot: it frames the view and gives the eye something the
+  // world moves against.
+  tube(Array.from({length:13},(_,i)=>{const a=Math.PI*i/12;return [Math.cos(a)*.98,1.46+Math.sin(a)*1.16,-5.5+.25*Math.sin(a)]}),.034,cockpitRimMat);
+  add(new THREE.BoxGeometry(.30,.07,.26),cockpitMat,0,1.665,-6.08);                   // the projector under the glass
+  for(const s of [-1,1]){const p=add(new THREE.BoxGeometry(.018,GLASS_H,.03),cockpitRimMat,s*(GLASS_W/2+.009),GLASS_AT.y,GLASS_AT.z);p.rotation.x=GLASS_TILT}
+  for(const [i,x] of [[0,-.56],[1,.56]])add(new THREE.BoxGeometry(.11,.032,.02),cockpitLamp[i],x,1.665,-5.80);
+  // The glass: a faint tint, which gives the symbols something to stand on against a bright
+  // sky, then the symbols, added as light.
+  const g=new THREE.PlaneGeometry(GLASS_W,GLASS_H);
+  const tint=add(g,new THREE.MeshBasicMaterial({color:0x06140f,transparent:true,opacity:.34,depthWrite:false,fog:false}));
+  const sym=add(g,fxCloudAware(new THREE.MeshBasicMaterial({map:glassTex,color:new THREE.Color(1,1,1).multiplyScalar(3),transparent:true,blending:THREE.AdditiveBlending,depthWrite:false})));
+  for(const [i,o] of [tint,sym].entries()){o.position.copy(GLASS_AT);o.rotation.x=GLASS_TILT;asEffect(o,GLASS_ORDER+i)}
+  c.visible=false;playerJet.add(c);return c})();
 
 /* ═══════════════════ ENEMY JET ═══════════════════ */
 const eBMat=airframeMaterial(0x74413a,{roughness:.56});
@@ -3121,6 +3269,71 @@ function createEnemyJet(){
   j.scale.set(2,2,2);return j;
 }
 const enemyJetTemplate=createEnemyJet();
+
+/* ═══════════════════ OTHER AIRCRAFT AND SHIPS ═══════════════════ */
+// The interceptor: a long slab-sided twin with big square inlets, small high-set swept wings and
+// two upright fins. Everything about it that shows at a distance is unlike the fighter's delta.
+function finishCraft(j,scale){j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});j.scale.setScalar(scale);return j}
+function createInterceptor(){
+  const j=new THREE.Group(),body=airframeMaterial(0x4d5a60,{roughness:.5}),wing=airframeMaterial(0x3f4a50,{roughness:.52}),nose=airframeMaterial(0x1d2225,{roughness:.6});
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o};
+  add(loftFuselage([[-11.6,.40,.38,.02,2.2],[-10,.66,.60,.04,2.3],[-8,.86,.80,.08,2.5],[-5.6,.98,.94,.10,2.8],[-3,1.05,1.0,.06,3.2],[1,1.3,1.02,0,4],[6,1.5,.98,0,4.4],[10,1.55,.90,0,4.4],[11.4,1.5,.84,0,4.2]],28,true),body);
+  add(loftFuselage([[-14,.03,.03,0,2],[-12.9,.22,.21,.01,2],[-11.55,.41,.39,.02,2.2]],24),nose);
+  for(const s of [-1,1]){
+    // Inlets: square, raked, half the length of the aircraft.
+    const box=add(loftFuselage([[-4.4,.62,.78,0,6],[-4.1,.70,.86,0,6],[0,.74,.88,0,6],[5,.66,.80,0,5]],20),body,s*1.42,-.12,0);
+    add(loftFuselage([[-4.38,.60,.76,0,6],[-3.2,.52,.66,0,6],[-1,.40,.5,0,4]],20),intakeDuctMat,s*1.42,-.12,0);
+    const w=add(loftAerofoil([[1.2,-1.6,8.2,.060,.10],[2.4,-.8,7.2,.052,.08],[5.0,1.4,4.9,.045,.0],[7.6,3.6,2.9,.040,-.12],[8.2,4.2,2.2,.036,-.16]],'x'),wing,0,.52,0);w.scale.x=s;
+    const t=add(loftAerofoil([[1.3,7.6,4.2,.060,0],[2.8,8.7,3.2,.050,0],[4.6,10.1,1.9,.042,0]],'x',12),wing,0,-.1,0);t.scale.x=s;
+    const f=add(loftAerofoil([[.10,5.2,5.4,.070,0],[1.8,6.8,4.0,.058,0],[3.4,8.4,2.7,.048,0],[4.1,9.1,2.0,.042,0]],'y',16),wing,s*1.15,.75,0);f.rotation.z=s*-.10;
+    const n=buildNozzle(eGlowMat);n.position.set(s*.78,0,11.9);n.scale.setScalar(1.12);j.add(n);
+    const sh=new THREE.CylinderGeometry(.92,.90,1.7,20,1,true);sh.rotateX(Math.PI/2);add(sh,body,s*.78,0,11.4)}
+  add(loftFuselage([[-8.2,.05,.03,0,2.2],[-7.4,.42,.26,.04,2.4],[-6.2,.50,.36,.06,2.6],[-4.8,.42,.24,.04,2.6],[-4.2,.26,.08,0,2.4]],16,true),enemyCanopyMat,0,.92,0);
+  add(loftFuselage([[-5,.5,.12,0,2.8],[-2,.62,.24,0,3],[4,.6,.2,0,3],[9,.4,.08,0,2.8]],14,true),body,0,.98,0);
+  return finishCraft(j,2)}
+// The bomber: a long slender swing-wing with four engines slung in pairs. It is drawn to the
+// aircraft's scale here, which is about 2.5 times life: 110 m.
+function createBomber(){
+  const j=new THREE.Group(),body=airframeMaterial(0x5a554c,{roughness:.6}),wing=airframeMaterial(0x4a463f,{roughness:.6});
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o};
+  add(loftFuselage([[-17,.03,.03,-.1,2],[-16,.30,.28,-.08,2],[-14,.66,.62,0,2.1],[-11,.92,.92,.08,2.2],[-7,1.02,1.02,.10,2.3],[-2,1.10,1.02,.05,2.5],[4,1.08,.96,.05,2.5],[9,.88,.80,.14,2.3],[13,.52,.50,.26,2.1],[15.4,.18,.18,.34,2]],30,true),body);
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[.6,-8.6,17.5,.055,-.05],[2.2,-6.0,14.0,.062,-.04],[3.8,-2.2,8.4,.075,0],[8,.9,5.6,.062,.05],[12.5,4.2,3.6,.052,.12],[15.4,6.3,2.2,.045,.18]],'x'),wing,0,-.05,0);w.scale.x=s;
+    const t=add(loftAerofoil([[.1,10.4,3.8,.055,0],[2.4,11.6,2.8,.048,0],[5.0,13.0,1.6,.042,0]],'x',12),wing,0,1.9,0);t.scale.x=s;
+    add(loftFuselage([[-1.8,.98,.62,0,5],[-1.4,1.06,.70,0,5],[4,1.06,.70,0,4.6],[7.2,.98,.60,0,4]],22),body,s*2.75,-.92,0);
+    add(loftFuselage([[-1.78,.96,.60,0,5],[-.6,.86,.52,0,5],[1.4,.6,.36,0,4]],22),intakeDuctMat,s*2.75,-.92,0);
+    for(const e of [-.5,.5]){const n=buildNozzle(eGlowMat);n.position.set(s*2.75+e,-.92,7.4);n.scale.setScalar(.62);j.add(n)}}
+  add(loftAerofoil([[.2,8.0,6.6,.070,0],[1.9,9.6,4.8,.060,0],[3.8,11.3,3.3,.050,0],[5.2,12.6,2.2,.042,0]],'y',18),wing,0,.45,0);
+  add(loftFuselage([[-14.2,.05,.03,0,2.2],[-13.4,.40,.20,0,2.6],[-12.2,.46,.24,.02,2.8],[-11,.30,.10,0,2.6]],14,true),enemyCanopyMat,0,.72,0);
+  return finishCraft(j,3.4)}
+// A frigate, bow toward -z, waterline at y = 0. Flat-shaded, as a ship is built: plates.
+const shipPlate=(color,rough=.7)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:.2,envMapIntensity:.6,flatShading:true});
+function createFrigate(hull,deck,trim){
+  const j=new THREE.Group(),mh=shipPlate(hull),md=shipPlate(deck,.85),mt=shipPlate(trim),dark=shipPlate(0x15181b,.5);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  // Hull: half-width at the deck and at the keel, and the deck's height, at each station.
+  const S=[[-96,.3,.2,15],[-88,3.4,.8,13.6],[-74,7.4,2.6,12],[-52,10.6,6,10.6],[-20,12,9,9.6],[40,12,9.6,9.2],[78,11.2,8.8,9.2],[92,10.4,7.6,9.2]];
+  add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-5],[k,-5]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),mh);
+  box(md,19,.5,34,0,9.6,74);                                                // flight deck
+  box(mh,19,9,26,0,14,40);box(mh,20,8,48,0,13.6,-6);box(mh,17,8,18,0,21,-18);box(dark,17.2,1.8,14,0,23,-19.6);   // hangar, block, bridge and its windows
+  const slope=add(new THREE.CylinderGeometry(6.4,9,14,4),mh,0,32,-8);slope.rotation.y=Math.PI/4;                      // the mast's pyramid
+  for(let k=0;k<4;k++){const a=k*Math.PI/2,p=box(dark,6,6,.5,Math.sin(a)*5.7,31.5,-8+Math.cos(a)*5.7);p.rotation.y=a}      // its radar faces
+  add(new THREE.CylinderGeometry(.5,1,16,8),mt,0,46,-8);box(mt,9,.6,.6,0,48,-8);box(mt,6,.5,.5,0,44,-8);
+  const fun=box(mh,9,10,13,0,22,14);fun.rotation.x=-.08;box(dark,7,1.2,10,0,27.4,14.4);                              // funnel
+  const gun=add(new THREE.CylinderGeometry(3,4,4.4,8),mh,0,13.4,-60);gun.rotation.y=.39;const br=add(new THREE.CylinderGeometry(.35,.45,11,8),mt,0,14.2,-69);br.rotation.x=Math.PI/2-.12;
+  box(mt,9,1.6,13,0,11.4,-42);for(let a=0;a<4;a++)for(let b=0;b<2;b++)box(dark,1.8,.3,2.3,-3+2*a,12.3,-45+5*b);           // launch cells
+  for(const s of [-1,1]){const l=box(mt,2.4,2.4,9,s*6,19.4,26);l.rotation.y=s*.5;add(new THREE.SphereGeometry(2.1,12,8),mt,s*6.6,20.4,-4)}
+  return finishCraft(j,1)}
+// A template is built the first time its type is wanted, and at load for any the first mission
+// needs; `clone` shares its geometry and materials.
+const craftTemplates={},CRAFT={
+  fighter:()=>enemyJetTemplate,interceptor:createInterceptor,bomber:createBomber,
+  frigate:()=>createFrigate(0x5b5f58,0x3f423d,0x6d6a5e),ally:()=>createFrigate(0x76838e,0x525c64,0xa2adb6),
+  // The ace flies the fighter's airframe in black, with a gold fin and canards.
+  ace:()=>{const j=enemyJetTemplate.clone(),paint=new Map([[eBMat,airframeMaterial(0x17191c,{roughness:.42})],[eWMat,airframeMaterial(0x1f2226,{roughness:.42})]]),gold=airframeMaterial(0xd79a1e,{roughness:.4});
+    j.traverse(o=>{if(!o.isMesh)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox,accent=o.material===eWMat&&b.max.x<5||o.material===eBMat&&b.max.y>4;
+      o.material=accent?gold:paint.get(o.material)||o.material});return j}};
+function craft(name){return (craftTemplates[name]||(craftTemplates[name]=CRAFT[name]())).clone()}
 
 /* ═══════════════════ OBJECT POOLS ═══════════════════ */
 // The cannon is modelled on the M61 rotary cannon fighters carry: about 6,000 rounds a
@@ -3530,7 +3743,7 @@ function emitHit(pos,from,carry){let p;
 // fast the aircraft. `a.woundT` is the aircraft's own clock for it. The chase camera flies
 // through the player's, 46 m behind the tail, so those are smaller, closer together, and gone
 // soon after they pass it.
-const WOUND_ENEMY={rate:15,size:1,life:1,aft:18},WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
+const WOUND_ENEMY={rate:15,size:1,life:1,aft:18},WOUND_BIG={rate:15,size:2,life:1.3,aft:24},WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
 function emitWound(a,mesh,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
   a.woundT=(a.woundT||0)+dt*look.rate;const h=(hurt-.1)/.9;let p;
   while(a.woundT>=1){a.woundT-=1;
@@ -3584,28 +3797,52 @@ function resetContrails(){for(const c of contrails){c.owner=null;c.n=0}}
 
 /* ═══════════════════ ENEMIES ═══════════════════ */
 const MAX_ENEMIES=8, enemies=[];
-function spawnEnemy(wc){if(enemies.length>=MAX_ENEMIES)return;const m=enemyJetTemplate.clone();
+// What each type is. hp, speed (m/s) and skill are added to what the wave or mission asks for;
+// turn and roll scale the limits flyEnemy flies within; worth multiplies the score. hit is how
+// close a round must pass, half the length either side of the middle that counts as well (a
+// bomber is 110 m long, a frigate 190), blast how near a missile must pass. msl: launch between
+// `min` and `max` metres with the player within `face` (cosine) of the nose, every `every` to
+// `every`+`spread` seconds, if the pilot's aggression is over `nerve`; a
+// `pair` is two, .9 s apart, so that one salvo of flares does not answer both. reach: how far out an
+// attack may begin; off: how near it comes before it breaks away.
+const ENEMY_TYPES={
+  fighter:{name:'FIGHTER',craft:'fighter',hp:0,speed:0,skill:0,turn:1,roll:1,worth:1,hit:14,half:0,blast:22,flares:3,reach:1050,off:180,msl:{min:200,max:800,face:.9,every:9,spread:12,nerve:.5}},
+  // Fast and thin-skinned: it comes from far off, launches early, and runs.
+  interceptor:{name:'INTERCEPTOR',craft:'interceptor',hp:-10,speed:60,skill:.1,turn:.75,roll:.8,worth:1.5,hit:14,half:0,blast:22,flares:2,reach:2100,off:420,msl:{min:450,max:1900,face:.93,every:7,spread:6,nerve:0,pair:true}},
+  // The best pilot they have, in a jet that takes twice the damage.
+  ace:{name:'ACE',craft:'ace',hp:50,speed:35,skill:.6,turn:1.12,roll:1.1,worth:4,hit:14,half:0,blast:22,flares:6,reach:1350,off:150,msl:{min:250,max:1300,face:.88,every:5,spread:4,nerve:0,pair:true}},
+  // Flies straight for what it has come to hit, and guards its tail with a turret.
+  bomber:{name:'BOMBER',craft:'bomber',hp:50,speed:0,skill:0,turn:.16,roll:.16,worth:5,hit:20,half:42,blast:32,flares:4,big:true,act:flyBomber},
+  frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,act:sailShip}};
+const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3();
+// Whether point p is inside what counts as hitting e.
+function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.distanceTo(c)<t.hit;
+  _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_hitP.subVectors(p,c);const s=THREE.MathUtils.clamp(_hitP.dot(_hitF),-t.half,t.half);
+  return _hitP.addScaledVector(_hitF,-s).length()<t.hit}
+function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)return null;const type=ENEMY_TYPES[kind],m=craft(type.craft);
   const a=Math.random()*Math.PI*2,d=1500+Math.random()*800;
   const spawnAlt=Math.max(playerJet.position.y+200+Math.random()*400,300);
-  m.position.set(playerJet.position.x+Math.cos(a)*d,spawnAlt,playerJet.position.z+Math.sin(a)*d);
+  if(at)m.position.copy(at);else m.position.set(playerJet.position.x+Math.cos(a)*d,spawnAlt,playerJet.position.z+Math.sin(a)*d);
   wc=wc||{};
   const aggrMin=wc.aggrMin||.3,skillMin=wc.skillMin||.3;
-  const aggression=aggrMin+Math.random()*(1-aggrMin),skill=skillMin+Math.random()*(1-skillMin);
-  const baseSpeed=100+Math.random()*80+(wc.speedBonus||0);
-  const hp=40+(wc.hpBonus||0);
+  const aggression=aggrMin+Math.random()*(1-aggrMin),skill=Math.min(skillMin+Math.random()*(1-skillMin)+type.skill,1);
+  const baseSpeed=100+Math.random()*80+(wc.speedBonus||0)+type.speed;
+  const hp=40+type.hp+(wc.hpBonus||0);
   // Spawn pointing at the player, wings level, so the first thing it does is not a turn.
   _eLook.lookAt(m.position,playerJet.position,_axisY);m.quaternion.setFromRotationMatrix(_eLook);
-  const e={mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:null,
+  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:null,
     aggression,skill,baseSpeed,currentSpeed:baseSpeed,speedCmd:baseSpeed,rollRate:0,
-    turnMax:ENEMY_TURN_MAX*(.7+.25*skill),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill),
-    flares:FLARE_ENEMY_SALVOS,flareCooldown:0,flareReact:0,
+    turnMax:ENEMY_TURN_MAX*Math.min((.7+.25*skill)*type.turn,.985),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill)*type.roll,
+    flares:type.flares,flareCooldown:0,flareReact:0,
     state:'inbound',stateTimer:0,stateDuration:0,
     extendDir:new THREE.Vector3(),attackPoint:new THREE.Vector3(),attackAligned:false,
-    fireCooldown:1+Math.random()*2,burstCount:0,missileCooldown:8+Math.random()*12,
+    fireCooldown:1+Math.random()*2,burstCount:0,missileCooldown:type.msl&&type.msl.nerve?8+Math.random()*12:3+Math.random()*4,
     evadeDir:new THREE.Vector3(),wasHit:false,evadeCooldown:0,
     passSide:Math.random()>.5?1:-1,repositionForward:850,repositionLateral:250,repositionHeight:100};
-  scene.add(m);enemies.push(e);
+  scene.add(m);enemies.push(e);return e;
 }
+// The mix in the endless waves: an interceptor in every third from wave 2, an ace leading every fifth wave.
+function waveKind(w,i){return w%5===0&&i===0?'ace':w>=2&&i%3===2?'interceptor':'fighter'}
 
 /* ═══════════════════ VFX ═══════════════════ */
 const _fwd = new THREE.Vector3();
@@ -3672,10 +3909,10 @@ function killNoteY(i,ratio,cy){return cy-80-i*46+(1-ratio)*-20}
 // Its two lines are made and measured once, here, not each frame: the score line's strings and
 // widths for drawing, and each line's half-width, ascent and descent for the direction
 // indicators to keep off it (a rectangle each, so an arc can pass beside the shorter line).
-function addKillNotification(sv,missiles){const sc=`+${sv}`,ms=missiles>0?`+${missiles} MSL`:'RACK FULL';
-  hud.save();hud.font=HFB[22];const m1=hud.measureText('ENEMY DESTROYED');
+function addKillNotification(sv,missiles,type){const sc=`+${sv}`,text=type&&type!==ENEMY_TYPES.fighter?`${type.name} DESTROYED`:'ENEMY DESTROYED',ms=missiles>0?`+${missiles} MSL`:'RACK FULL';
+  hud.save();hud.font=HFB[22];const m1=hud.measureText(text);
   hud.font=HFB[16];const m0=hud.measureText(sc+'   '),scW=m0.width,m2=hud.measureText(ms),msW=m2.width;hud.restore();
-  killNotifications.push({text:'ENEMY DESTROYED',score:sv,missiles,timer:2.5,maxTimer:2.5,sc,ms,scW,msW,
+  killNotifications.push({text,score:sv,missiles,timer:2.5,maxTimer:2.5,sc,ms,scW,msW,
     tw:m1.width/2,ta:m1.actualBoundingBoxAscent,td:m1.actualBoundingBoxDescent,sw:(scW+msW)/2,
     sa:Math.max(m0.actualBoundingBoxAscent,m2.actualBoundingBoxAscent),sd:Math.max(m0.actualBoundingBoxDescent,m2.actualBoundingBoxDescent)})}
 
@@ -3689,21 +3926,88 @@ function addKillNotification(sv,missiles){const sc=`+${sv}`,ms=missiles>0?`+${mi
 const smoothT = (k, dt) => 1 - Math.exp(-k * dt);
 const camOff=new THREE.Vector3(0,10.5,46),camLookOff=new THREE.Vector3(0,2.5,-32);
 const camPos=new THREE.Vector3(),camLook=new THREE.Vector3();let camInit=false;
+// Views. V changes between the chase camera and the cockpit. T turns either onto the target:
+// the chase camera moves to the far side of the jet from it, so both are in the picture, and in
+// the cockpit the pilot's head turns, as far as a neck goes. A target that dies is watched for
+// TARGET_LINGER more, then the next one is picked up; with nobody left the view goes back.
+let targetCam=false,camTarget=null,camLinger=0;let camSwing=false,camRoom=1;const TARGET_LINGER=1.1,TARGET_CAM_BACK=100,TARGET_CAM_NEAR=42,TARGET_CAM_SWING=3.5;
+const camDir=new THREE.Vector3(),camRel=new THREE.Vector3(),camLookRel=new THREE.Vector3(),_camP=new THREE.Vector3();
+const _camAt=new THREE.Vector3(),_camD=new THREE.Vector3(),_camU=new THREE.Vector3(),_camQ=new THREE.Quaternion(),_camQ2=new THREE.Quaternion();
+const head={yaw:0,pitch:0,g:0,side:0},HEAD_DOWN=.075;   // the pilot looks a little down, so the panel is in the picture
+function toggleCockpit(){settings.cockpit=!settings.cockpit;saveSettings();camInit=false}
+function toggleTargetCam(){targetCam=!targetCam&&enemies.some(e=>e.alive);camTarget=null;camLinger=0}
+// Where the target view looks, in the world, or null when it is off.
+function targetView(dt){
+  if(!targetCam)return null;
+  if(camTarget&&camTarget.alive){const t=lockTarget&&lockTarget.alive?lockTarget:pickedTarget();if(t)camTarget=t;
+    _camAt.copy(camTarget.mesh.position);camLinger=TARGET_LINGER;return _camAt}
+  if(camTarget&&(camLinger-=dt)>0)return _camAt;
+  let best=pickedTarget(),md=Infinity;if(!best)for(const e of enemies){if(!e.alive)continue;const d=e.mesh.position.distanceTo(playerJet.position);if(d<md){md=d;best=e}}
+  if(!(camTarget=best)){targetCam=false;return null}
+  return targetView(dt);
+}
+// The outside of the jet or the inside: one or the other, never both.
+function showCockpit(on){if(cockpit.visible===on)return;cockpit.visible=on;for(const m of playerJet.userData.canopy)m.visible=!on;snd.setCabin(on)}
 function updateCamera(dt){
   if(gameOver && deathCamTimer>0)return;
-  const jw=new THREE.Vector3();playerJet.getWorldPosition(jw);
-  const behind=camOff.clone().applyQuaternion(playerJet.quaternion),tP=jw.clone().add(behind);
-  const ahead=camLookOff.clone().applyQuaternion(playerJet.quaternion),tL=jw.clone().add(ahead);
-  const lag=camInit?1-Math.pow(.008,dt):1;
-  if(!camInit){camPos.copy(tP);camLook.copy(tL);camInit=true}
-  camPos.lerp(tP,lag);camLook.lerp(tL,lag);
-  if(screenShake>0){camPos.x+=(Math.random()-.5)*screenShake*3;camPos.y+=(Math.random()-.5)*screenShake*3;screenShake*=Math.pow(.9,dt*60);if(screenShake<.01)screenShake=0}
-  camera.position.copy(camPos);camera.lookAt(camLook);
-  const baseFOV=68+12*player.throttle;
-  let targetFOV=baseFOV;
-  if(fovPulse>0){targetFOV-=fovPulse*8;fovPulse-=dt*2;if(fovPulse<0)fovPulse=0}
+  const jw=playerJet.position,at=targetView(dt);showCockpit(settings.cockpit);
+  if(settings.cockpit)cockpitCamera(dt,at);
+  else{
+    if(at){
+      // Behind the jet as seen from the target, about as far as the chase camera's lag leaves it
+      // at speed. Everything is measured from the jet, with no lag (which would leave the camera
+      // inside the jet when the target is astern), and it is the direction that is smoothed, so
+      // the camera swings round the jet and never through it. Short of straight up or down,
+      // where "up" fails.
+      _camD.subVectors(at,jw).normalize();if(Math.abs(_camD.y)>.94){const k=Math.sqrt((1-.94*.94)/Math.max(_camD.x*_camD.x+_camD.z*_camD.z,1e-9));_camD.set(_camD.x*k,Math.sign(_camD.y)*.94,_camD.z*k)}
+      if(!camSwing){camSwing=true;camRoom=1;camDir.subVectors(camInit?camLook:at,camInit?camPos:jw).normalize();camRel.subVectors(camInit?camPos:jw,jw);camLookRel.subVectors(camInit?camLook:at,jw)}
+      const turn=camDir.angleTo(_camD);
+      if(turn>1e-4){_camU.crossVectors(camDir,_camD);if(_camU.lengthSq()<1e-8)_camU.copy(_axisY);camDir.applyQuaternion(_camQ.setFromAxisAngle(_camU.normalize(),Math.min(turn*smoothT(6,dt),TARGET_CAM_SWING*dt))).normalize()}
+      _camU.copy(_axisY).addScaledVector(camDir,-camDir.y).normalize();
+      camRel.lerp(_camP.copy(camDir).multiplyScalar(-TARGET_CAM_BACK).addScaledVector(_camU,16),smoothT(9,dt));
+      const near=camRel.length();if(near<TARGET_CAM_NEAR)camRel.multiplyScalar(TARGET_CAM_NEAR/Math.max(near,1e-3));   // round the jet, never through it
+      camLookRel.lerp(_camP.copy(camDir).multiplyScalar(70).addScaledVector(_camU,5),smoothT(9,dt));
+      // With a hill in the way it moves in on the jet, before it is lifted over what is left (below).
+      let room=1;while(room>.45){_camP.copy(camRel).multiplyScalar(room).add(jw);if(_camP.y>getGroundHeight(_camP.x,_camP.z)+4)break;room-=.11}
+      camRoom+=(room-camRoom)*smoothT(10,dt);
+      camPos.copy(camRel).multiplyScalar(camRoom).add(jw);camLook.addVectors(jw,camLookRel);camInit=true;
+    }else{
+      camSwing=false;
+      // The pad's right stick looks round: it swings the camera about the jet.
+      const tP=camOff.clone(),tL=camLookOff.clone();
+      head.yaw+=(-ctl.lookX*2.6-head.yaw)*smoothT(8,dt);head.pitch+=(-ctl.lookY*1.1-head.pitch)*smoothT(8,dt);
+      if(Math.abs(head.yaw)+Math.abs(head.pitch)>.002){_camQ.setFromAxisAngle(_axisY,head.yaw).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch));tP.applyQuaternion(_camQ);tL.applyQuaternion(_camQ)}
+      tP.applyQuaternion(playerJet.quaternion).add(jw);tL.applyQuaternion(playerJet.quaternion).add(jw);
+      const lag=camInit?1-Math.pow(.008,dt):1;
+      if(!camInit){camPos.copy(tP);camLook.copy(tL);camInit=true}
+      camPos.lerp(tP,lag);camLook.lerp(tL,lag)}
+    // Swung under the jet low down, it would look out from inside the hill.
+    // (Raised, it goes on looking the same way, or the target would leave the picture.)
+    if(at||head.pitch){const up=getGroundHeight(camPos.x,camPos.z)+4-camPos.y;if(up>0){camPos.y+=up;if(at)camLook.y+=up}}
+    if(screenShake>0){camPos.x+=(Math.random()-.5)*screenShake*3;camPos.y+=(Math.random()-.5)*screenShake*3}
+    camera.position.copy(camPos);camera.lookAt(camLook)}
+  if(screenShake>0){screenShake*=Math.pow(.9,dt*60);if(screenShake<.01)screenShake=0}
+  // The view opens out with the throttle; not from the cockpit, where the panel would swim.
+  let targetFOV=settings.cockpit?74:68+12*player.throttle;
+  if(fovPulse>0){targetFOV-=fovPulse*(settings.cockpit?3:8);fovPulse-=dt*2;if(fovPulse<0)fovPulse=0}
   camera.fov=THREE.MathUtils.lerp(camera.fov,targetFOV,smoothT(3,dt));
   camera.updateProjectionMatrix();
+}
+// The pilot's head: fixed to the jet, turned toward the target or by the pad's right stick, and
+// pushed down and back a few centimetres by g. Shake turns the head as well as moving it: the
+// chase camera's metres would put the eye through the canopy.
+function cockpitCamera(dt,at){
+  const q=playerJet.quaternion;let ty=-ctl.lookX*2.6,tp=-HEAD_DOWN-ctl.lookY*1.1;
+  if(at){_camD.subVectors(at,playerJet.position).applyQuaternion(_camQ.copy(q).invert()).normalize();
+    ty=THREE.MathUtils.clamp(Math.atan2(-_camD.x,-_camD.z),-2.6,2.6);tp=THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(_camD.y,-1,1)),-.55,1.35)}
+  const k=smoothT(7,dt);head.yaw+=(ty-head.yaw)*k;head.pitch+=(tp-head.pitch)*k;
+  head.g+=(THREE.MathUtils.clamp(player.pitchRate*-.035,-.03,.05)-head.g)*smoothT(6,dt);head.side+=(player.rollRate*.012-head.side)*smoothT(6,dt);
+  const s=Math.min(screenShake,1.5);
+  // Past the shoulder, the pilot leans out to see round the seat.
+  const lean=-Math.sign(head.yaw)*.42*THREE.MathUtils.smoothstep(Math.abs(head.yaw),1.1,2.2);
+  camera.position.set(COCKPIT_EYE.x+head.side+lean+(Math.random()-.5)*s*.02,COCKPIT_EYE.y+head.g+(Math.random()-.5)*s*.02,COCKPIT_EYE.z).multiplyScalar(JET_SCALE).applyQuaternion(q).add(playerJet.position);
+  camera.quaternion.copy(q).multiply(_camQ.setFromAxisAngle(_axisY,head.yaw+(Math.random()-.5)*s*.02)).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch+(Math.random()-.5)*s*.02));
+  camInit=camSwing=false;
 }
 
 /* ═══════════════════ GAME LOGIC ═══════════════════ */
@@ -3716,6 +4020,13 @@ const _hudEuler=new THREE.Euler();
 // Throttle sets the speed the jet is flying toward, and the guns fire at it plus the muzzle speed.
 function commandedSpeed(){return player.minSpeed+(player.maxSpeed-player.minSpeed)*player.throttle}
 function findNearestEnemy(){let n=null,md=Infinity;for(const e of enemies){if(!e.alive)continue;const d=e.mesh.position.distanceTo(playerJet.position);if(d<md&&d<1500){md=d;n=e}}return n}
+// The target: what the seeker holds, else the one picked with Tab, else the nearest inside
+// 1,500 m. The gun sight, the round assist, the aim pull and the target box all go by this.
+let chosenTarget=null;
+function pickedTarget(){if(chosenTarget&&!chosenTarget.alive)chosenTarget=null;return chosenTarget}
+function gunTarget(){return lockTarget&&lockTarget.alive?lockTarget:pickedTarget()||findNearestEnemy()}
+function nextTarget(){const live=enemies.filter(e=>e.alive);if(!live.length)return;
+  const from=pickedTarget()||(targetCam&&camTarget)||findNearestEnemy();chosenTarget=live[(live.indexOf(from)+1)%live.length]}
 
 /* ═══════════════════ GUNSIGHT ═══════════════════ */
 // The chase camera sits about 12 m above and 46 m behind the jet and lags it through turns,
@@ -3764,9 +4075,9 @@ const _gsF=new THREE.Vector3(),_gsD=new THREE.Vector3(),_gsR=new THREE.Vector3()
 //   miss    how close the round will pass the target, and `tca` when;
 //   reach   whether a round aimed at the lead point gets there within its life.
 // One object is reused: read it before the next call.
-const _gunSol={solved:false,tof:0,range:0,off:Math.PI,miss:Infinity,tca:0,reach:false,lead:new THREE.Vector3(),muzzle:new THREE.Vector3()};
+const _gunSol={solved:false,hit:GUN_HIT_RADIUS,tof:0,range:0,off:Math.PI,miss:Infinity,tca:0,reach:false,lead:new THREE.Vector3(),muzzle:new THREE.Vector3()};
 function gunSolution(target){
-  const o=_gunSol,s=commandedSpeed()+GUN_MUZZLE_SPEED,V=target.velocity;
+  const o=_gunSol,s=commandedSpeed()+GUN_MUZZLE_SPEED,V=target.velocity;o.hit=target.type?target.type.hit:GUN_HIT_RADIUS;
   _gsF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   o.muzzle.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position);
   _gsD.subVectors(target.mesh.position,o.muzzle);
@@ -3786,16 +4097,17 @@ function gunSolution(target){
 }
 // Whether rounds fired now will hit, from either muzzle: the one rule the HUD's cue and
 // the tests go by. `miss` is from the gun line, and the muzzles are either side of it.
-function gunOnTarget(sol){return sol.solved&&sol.tca>0&&sol.tca<=GUN_ROUND_LIFE&&sol.miss<GUN_HIT_RADIUS-GUN_MUZZLE_OFFSET}
+function gunOnTarget(sol){return sol.solved&&sol.tca>0&&sol.tca<=GUN_ROUND_LIFE&&sol.miss<sol.hit-GUN_MUZZLE_OFFSET}
 // Whether the round assist aims rounds fired now at the lead point: the one rule the cannon
 // fires by and the cue shows.
 function gunAssisted(sol){return GUN_ASSIST>0&&sol.solved&&sol.reach&&sol.off<=GUN_ASSIST}
 function hudPoint(v,w,h){const p=_gsP.copy(v).project(camera);return p.z<1?{x:(p.x*.5+.5)*w,y:(-p.y*.5+.5)*h}:null}
+const _gunCrossAt=new THREE.Vector3();   // the cross in the world, for the cockpit's glass
 function gunSight(){
   const w=hudCanvas.width,h=hudCanvas.height;
   camera.updateMatrixWorld();
-  const target=lockTarget&&lockTarget.alive?lockTarget:findNearestEnemy();
-  const out={cross:null,ring:0,target,range:GUN_SIGHT_RANGE,tof:GUN_SIGHT_RANGE/(commandedSpeed()+GUN_MUZZLE_SPEED),inRange:false,box:null,lead:null,cue:false};
+  const target=gunTarget();
+  const out={cross:null,crossOn:true,ring:0,target,range:GUN_SIGHT_RANGE,tof:GUN_SIGHT_RANGE/(commandedSpeed()+GUN_MUZZLE_SPEED),inRange:false,box:null,lead:null,cue:false};
   let sol=null;
   if(target){sol=gunSolution(target);
     out.box=hudPoint(target.mesh.position,w,h);
@@ -3803,43 +4115,103 @@ function gunSight(){
   }
   _gsF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   _gsL.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(_gsF,out.range);
-  out.cross=hudPoint(_gsL,w,h)||{x:w/2,y:h/2};
-  out.ring=(h/2)/Math.tan(camera.fov*Math.PI/360)*Math.max(GUN_HIT_RADIUS/out.range,Math.tan(GUN_ASSIST));
+  // With the camera turned off the nose the cross can be off the screen, or behind it.
+  _gunCrossAt.copy(_gsL);out.cross=hudPoint(_gsL,w,h);
+  out.crossOn=!!out.cross&&out.cross.x>=0&&out.cross.x<=w&&out.cross.y>=0&&out.cross.y<=h;
+  if(!out.cross||(!out.crossOn&&(targetCam||settings.cockpit)))out.cross={x:w/2,y:h/2};
+  out.ring=(h/2)/Math.tan(camera.fov*Math.PI/360)*Math.max((sol?sol.hit:GUN_HIT_RADIUS)/out.range,Math.tan(GUN_ASSIST));
   return out;
 }
 
 // Roll: full rate in rad/s, how fast the rate follows the keys (1/s), and the share of the
 // rate left with the hull under 20 (the old per-frame damping gave about the same share).
 const ROLL_RATE=210*Math.PI/180,ROLL_RESPONSE=15,ROLL_DAMAGED=.63;
+// Pitch and yaw, the same way. (They used to add 5.5 and 3 rad/s^2 and keep 92% a frame, which
+// at 60 fps comes to these rates and this response, and at 30 fps to 4% less.)
+const PITCH_RATE=60.4*Math.PI/180,YAW_RATE=33*Math.PI/180,STICK_RESPONSE=5,PITCH_DAMAGED=.66;
+// One step of an axis: its rate approaches `to` at k per second, integrated exactly over the
+// step, so it responds the same at any frame rate. Returns the angle turned; the new rate is in
+// _axisRate.
+let _axisRate=0;
+function axisStep(rate,to,k,dt){const E=Math.exp(-k*dt);_axisRate=to+(rate-to)*E;return to*dt+(rate-to)*(1-E)/k}
+
+// Mouse flight. The aim leads the nose by at most AIM_LEAD, so the marker stays on the screen and
+// a long sweep of the mouse is a steady turn, and stays within AIM_STEEP of the horizon: the
+// chase camera keeps the world's up, so past the vertical the mouse's up would turn over. (For a
+// loop, use the keys: any arrow takes the stick.)
+const AIM_LEAD=30*Math.PI/180,AIM_STEEP=Math.sin(78*Math.PI/180),AIM_GAIN=6,AIM_ROLL_GAIN=6,AIM_TURN=40;
+const _mR=new THREE.Vector3(),_mU=new THREE.Vector3(),_mF=new THREE.Vector3(),_mD=new THREE.Vector3(),_mW=new THREE.Vector3(),_mQ=new THREE.Quaternion(),_mI=new THREE.Quaternion();
+function moveAim(dt){
+  const f=(window.innerHeight/2)/Math.tan(camera.fov*Math.PI/360),s=settings.sens/f,a=mouse.aim;
+  _mD.copy(a);
+  _mR.set(1,0,0).applyQuaternion(camera.quaternion);_mU.set(0,1,0).applyQuaternion(camera.quaternion);
+  a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-mouse.dx*s)).applyQuaternion(_mQ.setFromAxisAngle(_mR,(settings.invert?1:-1)*mouse.dy*s));
+  // A and D still turn the jet: they carry the aim round with them.
+  const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*YAW_RATE*dt));
+  if(Math.abs(a.y)>AIM_STEEP){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
+  _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
+  const off=_mF.angleTo(a);if(off>AIM_LEAD){_mW.crossVectors(_mF,a).normalize();a.copy(_mF).applyQuaternion(_mQ.setFromAxisAngle(_mW,AIM_LEAD))}
+  a.normalize();
+  // How fast the aim is being swept, smoothed: the turn the jet needs while it keeps up.
+  _mW.crossVectors(_mD,a).divideScalar(Math.max(dt,1e-3));mouse.rate.lerp(_mW,smoothT(6,dt));
+}
+// The stick that turns the nose onto the aim. Pitch and yaw close the angle at AIM_GAIN per
+// second, plus the sweep, up to the rates the keys have; the last term is the lead that cancels
+// the stick's own lag. Bank follows the turn: the lift wanted is the turn (AIM_TURN metres a
+// second of it, gentle enough not to rock the wings while aiming) against gravity, so with
+// nothing to turn for the wings come level. A dive is pushed, not rolled into: the jet pushes as
+// fast as it pulls.
+function flyToAim(){
+  _mI.copy(playerJet.quaternion).invert();
+  _mD.copy(mouse.aim).applyQuaternion(_mI);_mW.copy(mouse.rate).applyQuaternion(_mI);_mU.set(0,1,0).applyQuaternion(_mI);
+  const pE=Math.atan2(_mD.y,-_mD.z),yE=Math.atan2(-_mD.x,-_mD.z),c=THREE.MathUtils.clamp;
+  const axis=(err,sweep,rate,max)=>c((AIM_GAIN*err+sweep-AIM_GAIN*(rate-sweep)/STICK_RESPONSE)/max,-1,1);
+  ctl.pitch=axis(pE,_mW.x,player.pitchRate,PITCH_RATE);ctl.yaw=axis(yE,_mW.y,player.yawRate,YAW_RATE);
+  // Across the nose, in the jet's frame (x right, y toward the canopy): the turn, less any part
+  // of it that points down in the world, then gravity.
+  const un=Math.hypot(_mU.x,_mU.y)||1,ux=_mU.x/un,uy=_mU.y/un;
+  let tx=-(AIM_GAIN*yE+_mW.y)*AIM_TURN,ty=(AIM_GAIN*pE+_mW.x)*AIM_TURN;const down=Math.min(tx*ux+ty*uy,0);
+  tx-=ux*down;ty-=uy*down;tx+=_mU.x*9.81;ty+=_mU.y*9.81;
+  ctl.roll=c(AIM_ROLL_GAIN*Math.atan2(-tx,ty)/ROLL_RATE,-1,1);
+}
+// This frame's stick, throttle and buttons, from whichever device has them.
+function readControls(dt){
+  const k=c=>keys[c]?1:0,kp=k('ArrowDown')-k('ArrowUp'),kr=k('ArrowLeft')-k('ArrowRight'),ky=k('KeyA')-k('KeyD');
+  const flip=settings.invert?-1:1,pp=flip*padAxis(1),pr=-padAxis(0),py=(padHeld(PAD.LB)?1:0)-(padHeld(PAD.RB)?1:0);
+  if(kp||kr||(ky&&ctl.by!=='mouse'))ctl.by='keys';
+  else if(pp||pr||py)ctl.by='pad';
+  else if(mouse.wake>MOUSE_WAKE&&settings.mouse&&ctl.by!=='mouse'){ctl.by='mouse';mouse.aim.set(0,0,-1).applyQuaternion(playerJet.quaternion);mouse.rate.set(0,0,0)}
+  if(ctl.by==='mouse'&&settings.mouse){moveAim(dt);flyToAim()}
+  else if(ctl.by==='pad'){ctl.pitch=pp;ctl.roll=pr;ctl.yaw=py}
+  else{ctl.pitch=kp;ctl.yaw=ky;ctl.roll=kr}
+  mouse.wake*=Math.exp(-4*dt);mouse.dx=mouse.dy=0;
+  ctl.throttle=k('KeyW')-k('KeyS')+padValue(PAD.RT)-padValue(PAD.LT);
+  if(mouse.wheel){player.throttle=THREE.MathUtils.clamp(player.throttle+mouse.wheel*.06,0,1);mouse.wheel=0}
+  ctl.fire=!!keys['Space']||mouse.left||padHeld(PAD.A);ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X);ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B);
+  ctl.lookX=padAxis(2);ctl.lookY=padAxis(3);
+}
 function updatePlayer(dt){
   player.prevPosition.copy(playerJet.position);player.prevVelocity.copy(player.velocity);
-  if(keys['KeyW'])player.throttle=Math.min(player.throttle+dt*.5,1);
-  if(keys['KeyS'])player.throttle=Math.max(player.throttle-dt*.5,0);
+  readControls(dt);
+  if(ctl.throttle)player.throttle=THREE.MathUtils.clamp(player.throttle+THREE.MathUtils.clamp(ctl.throttle,-1,1)*dt*.5,0,1);
   const speed=commandedSpeed();
 
-  // Pitch (up arrow = nose dips down, down arrow = nose pulls up)
-  const pI=(keys['ArrowDown']?1:0)-(keys['ArrowUp']?1:0);
-  player.pitchRate+=pI*5.5*dt;player.pitchRate*=Math.pow(.92,dt*60);
-  // Yaw (A/D)
-  const yI=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);
-  player.yawRate+=yI*3.0*dt;player.yawRate*=Math.pow(.92,dt*60);
-  // Roll (arrow left/right). The rate approaches ROLL_RATE while a key is held and zero when
-  // it is let go, at ROLL_RESPONSE per second, and the roll is integrated exactly over the
-  // step, so it responds the same at any frame rate: 90 degrees from wings level in 0.5 s.
-  // (It used to add 6.5 rad/s^2 and decay 7% a frame: 82 deg/s at 60 fps, 80 at 30, and
-  // 1.3 s to 90 degrees, which made every gun solution late.)
-  const rI=(keys['ArrowLeft']?1:0)-(keys['ArrowRight']?1:0);
-  const rT=rI*ROLL_RATE*(player.hp<20?ROLL_DAMAGED:1),rE=Math.exp(-ROLL_RESPONSE*dt);
-  const rollStep=rT*dt+(player.rollRate-rT)*(1-rE)/ROLL_RESPONSE;player.rollRate=rT+(player.rollRate-rT)*rE;
-
-  if(player.hp<20)player.pitchRate*=.96;
+  // Pitch, yaw and roll. Each rate approaches the stick's share of its full rate, and the turn is
+  // integrated exactly over the step, so it responds the same at any frame rate: a roll of 90
+  // degrees from wings level in 0.5 s. (Roll used to add 6.5 rad/s^2 and decay 7% a frame: 82 deg/s
+  // at 60 fps, 80 at 30, and 1.3 s to 90 degrees, which made every gun solution late.)
+  const hurt=player.hp<20;
+  const pitchStep=axisStep(player.pitchRate,ctl.pitch*PITCH_RATE*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
+  const yawStep=axisStep(player.yawRate,ctl.yaw*YAW_RATE,STICK_RESPONSE,dt);player.yawRate=_axisRate;
+  const rollStep=axisStep(player.rollRate,ctl.roll*ROLL_RATE*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
   _qR.setFromAxisAngle(_axisZ,rollStep);
-  _qP.setFromAxisAngle(_axisX,player.pitchRate*dt);
-  _qY.setFromAxisAngle(_axisY,player.yawRate*dt);
+  _qP.setFromAxisAngle(_axisX,pitchStep);
+  _qY.setFromAxisAngle(_axisY,yawStep);
   playerJet.quaternion.multiply(_qY).multiply(_qP).multiply(_qR).normalize();
   // Aim pull, before the guns fire this frame (see GUN_PULL_CONE). Exponential in the angle,
-  // so the same at any frame rate.
-  if(keys['Space']&&GUN_PULL_MAX>0){const tgt=lockTarget&&lockTarget.alive?lockTarget:findNearestEnemy();
+  // so the same at any frame rate. In mouse flight the aim goes with the nose, or flyToAim would
+  // pull it straight back.
+  if(ctl.fire&&GUN_PULL_MAX>0){const tgt=gunTarget();
     if(tgt){const sol=gunSolution(tgt);
       if(sol.solved&&sol.reach&&sol.off>1e-5&&sol.off<=GUN_PULL_CONE){
         _fwd.set(0,0,-1).applyQuaternion(playerJet.quaternion);
@@ -3847,7 +4219,8 @@ function updatePlayer(dt){
         if(!(_pullAxis.y<_fwd.y&&playerClearanceAhead()<GUN_PULL_GROUND)){   // not nose-down near the ground
           _pullAxis.crossVectors(_fwd,_pullAxis).normalize();
           _tmpQ.setFromAxisAngle(_pullAxis,Math.min(sol.off*(1-Math.exp(-GUN_PULL_GAIN*dt)),GUN_PULL_MAX*dt));
-          playerJet.quaternion.premultiply(_tmpQ).normalize()}}}}
+          playerJet.quaternion.premultiply(_tmpQ).normalize();
+          if(ctl.by==='mouse')mouse.aim.applyQuaternion(_tmpQ)}}}}
   _fwd.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   _tmpV1.copy(_fwd).multiplyScalar(speed);player.velocity.lerp(_tmpV1,smoothT(2,dt));
   if(playerJet.position.y>5)player.velocity.y-=18*dt;
@@ -3878,13 +4251,13 @@ function updatePlayer(dt){
   // Cannon (space). Rounds alternate between the two muzzles. One fired partway through
   // the frame has already flown for the rest of it, so it is advanced by that much, which
   // keeps the stream evenly spaced whatever the frame rate.
-  const trigger=!!keys['Space'];
+  const trigger=ctl.fire;
   player.gunSpin=trigger?Math.min(player.gunSpin+dt/GUN_SPINUP,1):Math.max(player.gunSpin-dt/GUN_SPINDOWN,0);
   if(trigger){const rate=GUN_RATE*player.gunSpin;player.gunPhase+=rate*dt;
     if(player.gunPhase>=1){
       // Round assist: when the sight's solution on its target says so (gunAssisted, the rule
       // the cue shows), each round leaves its own muzzle aimed at the lead point.
-      const tgt=lockTarget&&lockTarget.alive?lockTarget:findNearestEnemy(),sol=tgt?gunSolution(tgt):null,assist=!!sol&&gunAssisted(sol);
+      const tgt=gunTarget(),sol=tgt?gunSolution(tgt):null,assist=!!sol&&gunAssisted(sol);
       if(assist)_gunAimAt.copy(sol.lead);
       while(player.gunPhase>=1){player.gunPhase-=1;
         _gunPos.set(player.gunRound&1?GUN_MUZZLE_OFFSET:-GUN_MUZZLE_OFFSET,0,0).add(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position);
@@ -3902,12 +4275,12 @@ function updatePlayer(dt){
   // player holding F while manoeuvring for a shot.)
   // Flares on C: a salvo every FLARE_COOLDOWN while it is held, from MAX_PLAYER_FLARES.
   player.flareCooldown=Math.max(0,player.flareCooldown-dt);
-  if(keys['KeyC']&&player.flareCooldown<=0&&player.flares>0){
+  if(ctl.flare&&player.flareCooldown<=0&&player.flares>0){
     if(dropFlares(playerJet.position,player.velocity,playerJet.quaternion,FLARE_DECOY_PLAYER,null)){
       player.flares--;player.flareCooldown=FLARE_COOLDOWN;snd.flares()}}
 
   player.missileCooldown-=dt;let seekSignal=-1;
-  const fDown=!!keys['KeyF'];
+  const fDown=ctl.lock;
   if(fDown&&!player.fWasDown&&player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}
   player.fWasDown=fDown;
   if(fDown&&player.missileAmmo>0){
@@ -3916,10 +4289,10 @@ function updatePlayer(dt){
     let best=null,bestD=LOCK_CONE,outOfRange=false;
     for(const e of enemies){if(!e.alive)continue;const dir=new THREE.Vector3().subVectors(e.mesh.position,playerJet.position).normalize();
       const dot=dir.dot(fwd),dist=e.mesh.position.distanceTo(playerJet.position);
-      if(dot>LOCK_CONE&&dist>=LOCK_RANGE)outOfRange=true;
-      if(dot>bestD&&dist<LOCK_RANGE){bestD=dot;best=e}}
+      if(dot>LOCK_CONE&&dist>=lockRange(e))outOfRange=true;
+      if(dot>bestD&&dist<lockRange(e)){bestD=dot;best=e}}
     // Seeker signal: stronger the more centred and the closer the target.
-    if(best)seekSignal=.15+.85*(.6*(bestD-LOCK_CONE)/(1-LOCK_CONE)+.4*(1-best.mesh.position.distanceTo(playerJet.position)/LOCK_RANGE));
+    if(best)seekSignal=.15+.85*(.6*(bestD-LOCK_CONE)/(1-LOCK_CONE)+.4*(1-best.mesh.position.distanceTo(playerJet.position)/lockRange(best)));
     else seekSignal=0;
     if(best){if(lockTarget!==best){lockTarget=best;lockProgress=0}
       lockProgress=Math.min(lockProgress+dt/LOCK_TIME,maxLockProgress)}
@@ -3956,7 +4329,7 @@ function updatePlayer(dt){
 }
 
 const _eFwd=new THREE.Vector3(),_eTarget=new THREE.Vector3(),_eTargetOffset=new THREE.Vector3(),_eLook=new THREE.Matrix4();
-const ENEMY_BREAK_DISTANCE=400,ENEMY_ATTACK_BREAK_DISTANCE=180,ENEMY_REENGAGE_DISTANCE=700;
+const ENEMY_BREAK_DISTANCE=400,ENEMY_GUN_RANGE=600,ENEMY_LEAD=.4,ENEMY_REENGAGE_DISTANCE=700;
 const ENEMY_INBOUND_TARGET_DISTANCE=600,ENEMY_REPOSITION_TARGET_DISTANCE=800;
 // Where the fight is held. Every height the AI picks is relative to the player, and climbing
 // costs neither side any speed, so the two used to lead each other upward: enemies set up
@@ -3965,8 +4338,12 @@ const ENEMY_INBOUND_TARGET_DISTANCE=600,ENEMY_REPOSITION_TARGET_DISTANCE=800;
 // ground, the enemies set up below the player instead, up to 800 m below, and extend level or
 // downward, which draws the fight back down. Below it nothing changes.
 const FIGHT_AGL=2500;
-function enemyAltitudeBias(){const agl=playerJet.position.y-getGroundHeight(playerJet.position.x,playerJet.position.z);
-  return -THREE.MathUtils.clamp((agl-FIGHT_AGL)*.3,0,800)}
+const fightAgl=()=>playerJet.position.y-getGroundHeight(playerJet.position.x,playerJet.position.z);
+function enemyAltitudeBias(){return -THREE.MathUtils.clamp((fightAgl()-FIGHT_AGL)*.3,0,800)}
+// Nor do they leave a pass upward: one that attacked from below went on up at 400 m/s, the player
+// after it, and the next pass did the same (a fight got to 32 km). The way out may climb freely at
+// FIGHT_AGL, is level 1.5 km above it, and leads down beyond.
+function levelOff(d){const most=THREE.MathUtils.clamp(1-(fightAgl()-FIGHT_AGL)/1500,-.6,1);if(d.y>most){d.y=0;if(d.lengthSq()<1e-4)d.copy(_eFwd).setY(0);d.normalize().multiplyScalar(Math.sqrt(1-most*most)).setY(most)}return d}
 // How an enemy flies (TODO.md, "Enemies fly twitchily"). The state machine chooses a point to
 // fly at, how keenly to turn for it, and a speed; flyEnemy gets there the way an aircraft does.
 // It rolls until its lift points where the turn needs it (tan(bank) = speed x turn rate / g in
@@ -4057,7 +4434,7 @@ function beginEnemyExtend(e){
   transitionEnemy(e,'extend',3+Math.random());
   const right=new THREE.Vector3(1,0,0).applyQuaternion(e.mesh.quaternion);
   e.extendDir.copy(_eFwd).addScaledVector(right,e.passSide*(.12+Math.random()*.12));
-  e.extendDir.y+=(.08+Math.random()*.12)*THREE.MathUtils.clamp(1+enemyAltitudeBias()/400,-1,1);e.extendDir.normalize();
+  e.extendDir.y+=(.08+Math.random()*.12)*THREE.MathUtils.clamp(1+enemyAltitudeBias()/400,-1,1);levelOff(e.extendDir.normalize());
 }
 function beginEnemyReposition(e){
   transitionEnemy(e,'reposition');e.passSide=Math.random()>.5?1:-1;
@@ -4069,14 +4446,111 @@ function enemyPositioningSpeed(e,dist,baseMultiplier,catchupWeight){
   const catchupSpeed=Math.max(baseSpeed,player.velocity.length()+closingBonus);
   return THREE.MathUtils.lerp(baseSpeed,catchupSpeed,catchupWeight);
 }
+/* ═══════════════════ MISSIONS ═══════════════════ */
+// How hard the enemy tries, chosen on the start and pause screens: what a hit takes off the hull,
+// how well their guns lead and how tightly they group (`aim`), how long they wait between
+// attacks (`pace`), and what a kill is worth.
+const DIFFICULTY={cadet:{name:'CADET',dmg:.5,aim:.7,pace:1.6,worth:.75},pilot:{name:'PILOT',dmg:1,aim:1,pace:1,worth:1},ace:{name:'ACE',dmg:1.5,aim:1.25,pace:.65,worth:1.5}};
+const DIFF=()=>DIFFICULTY[settings.difficulty]||DIFFICULTY.pilot;
+// A mission is a list of phases, each a set of enemies to destroy, resupplied between them; the
+// last one cleared wins it. `level` is the wave whose pilots and aircraft they match. With
+// `ally`, a frigate of ours lies near the start and the bombers are making for her: each that
+// gets through costs her 40 of 100. `par` is the time, in seconds, for the medal: one for
+// winning, one for time and one for coming home in good order (the ship unhurt, or 60% hull).
+const MISSIONS=[
+  {id:'contact',name:'FIRST CONTACT',brief:'Two fighters are patrolling the strait, with three more close behind. Clear the sky.',par:150,
+    phases:[{say:'SHOOT DOWN THE PATROL',level:1,foes:{fighter:2}},{say:'REINFORCEMENTS: SHOOT THEM DOWN',level:1,foes:{fighter:3}}]},
+  {id:'shield',name:'SHIELD',brief:'Bombers are making for the frigate Resolute. She can take two hits, not three.',par:210,ally:'RESOLUTE',
+    phases:[{say:'STOP THE BOMBERS',level:1,foes:{bomber:2}},{say:'MORE BOMBERS, WITH ESCORT',level:2,foes:{bomber:2,fighter:2}}]},
+  {id:'fast',name:'FAST MOVERS',brief:'Interceptors: quicker than you, and they fire missiles from long range. Keep your flares for them.',par:210,
+    phases:[{say:'DESTROY THE INTERCEPTORS',level:2,foes:{interceptor:2}},{say:'ANOTHER FLIGHT INBOUND',level:3,foes:{interceptor:3,fighter:1}}]},
+  {id:'strike',name:'SEA STRIKE',brief:'Two enemy frigates hold the channel. Sink both. Their missiles need height to find you, so go in low.',par:300,
+    phases:[{say:'SINK THE FRIGATE',level:2,foes:{frigate:1,fighter:2}},{say:'SINK THE SECOND FRIGATE',level:3,foes:{frigate:1,interceptor:1}}]},
+  {id:'stream',name:'THE STREAM',brief:'Six bombers in two waves, and this time they have an escort. Hold the line for Resolute.',par:300,ally:'RESOLUTE',
+    phases:[{say:'STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:1}},{say:'SECOND WAVE: STOP THE BOMBERS',level:3,foes:{bomber:3,interceptor:1}}]},
+  {id:'black',name:'BLACK SQUADRON',brief:'Their best pilots, in black jets with gold fins. Nobody has come back from meeting them.',par:330,
+    phases:[{say:'CLEAR THE SCREEN',level:3,foes:{fighter:3}},{say:'THE FIRST ACE',level:4,foes:{ace:1,interceptor:2}},{say:'BLACK SQUADRON',level:5,foes:{ace:3}}]}];
+// Which the next launch flies: an index into MISSIONS, or -1 for the endless waves.
+let selected=0,mission=null,endKind='dead';
+const PROGRESS_KEY='skystrike.progress',progress={medals:{},best:0,wave:0};
+try{const s=JSON.parse(localStorage.getItem(PROGRESS_KEY));if(s){if(s.medals&&typeof s.medals==='object')for(const m of MISSIONS)if(s.medals[m.id]>=1&&s.medals[m.id]<=3)progress.medals[m.id]=Math.floor(s.medals[m.id]);
+  for(const k of ['best','wave'])if(Number.isFinite(s[k]))progress[k]=s[k]}}catch{}
+function saveProgress(){try{localStorage.setItem(PROGRESS_KEY,JSON.stringify(progress))}catch{}}
+// The next one to fly: the first without a medal, and the waves once all have one.
+function nextMission(){return MISSIONS.findIndex(m=>!progress.medals[m.id])}
+
+// Open water, deep enough for a frigate and clear for `room` metres round: the nearest such spot
+// to (x0,z0) that is at least r0 away.
+function openSea(x,z,room){if(terrainRaw(x,z)>-8)return false;for(let k=0;k<10;k++){const a=k*Math.PI/5;for(const r of [room*.5,room])if(terrainRaw(x+Math.cos(a)*r,z+Math.sin(a)*r)>-3)return false}return true}
+function findSea(x0,z0,r0,r1=9000){for(const room of [260,170,120])for(let r=r0;r<=r1;r+=180)for(let k=0,n=Math.ceil(r/120);k<n;k++){const a=k/n*Math.PI*2+r,x=x0+Math.cos(a)*r,z=z0+Math.sin(a)*r;if(openSea(x,z,room))return new THREE.Vector3(x,0,z)}
+  return null}
+// Alongside open water: the heading with the longest run ahead before land.
+function seaHeading(p){let best=0,far=-1;for(let k=0;k<16;k++){const a=k*Math.PI/8;let d=0;while(d<2400&&terrainRaw(p.x-Math.sin(a)*(d+200),p.z-Math.cos(a)*(d+200))<-3)d+=120;if(d>far){far=d;best=a}}return best}
+function placeShip(mesh,p){mesh.position.set(p.x,WATER_LEVEL,p.z);mesh.quaternion.setFromAxisAngle(_axisY,seaHeading(p))}
+
+function startMission(def){
+  mission={def,phase:-1,state:'intro',t:3.2,time:0,queue:[],delay:0,ally:null,lost:0,rearm:0};
+  playerJet.position.y=900;player.prevPosition.copy(playerJet.position);
+  player.throttle=.6;player.velocity.set(0,0,-commandedSpeed()).applyQuaternion(playerJet.quaternion);
+  if(def.ally){const p=findSea(0,0,500),m=craft('ally');placeShip(m,p);scene.add(m);mission.ally={mesh:m,alive:true,hp:100,name:def.ally,woundT:0,velocity:new THREE.Vector3()}}
+  say(def.name,def.phases[0].say,3.2)}
+// The banner: a title and a line under it.
+let bannerSub='';
+function say(title,sub,t){waveDisplayText=title;bannerSub=sub;waveDisplayTimer=t}
+function nextPhase(){
+  const m=mission,ph=m.def.phases[++m.phase],wc=getWaveConfig(ph.level);m.state='fight';m.delay=0;m.queue.length=0;
+  // Bombers come in line abreast from 12 km out, somewhere ahead of the player, their escort with them.
+  const a=Math.atan2(_fwd.x,_fwd.z)+(Math.random()-.5)*1.4,from=m.ally?m.ally.mesh.position:playerJet.position,big=ph.foes.bomber||0;
+  const dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a)),across=new THREE.Vector3(dir.z,0,-dir.x);let k=0;
+  for(const kind in ph.foes)for(let i=0;i<ph.foes[kind];i++){let at=null;const type=ENEMY_TYPES[kind];
+    if(kind==='bomber')at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(big-1)/2)*330).setY(1000+Math.random()*250);
+    else if(big)at=from.clone().addScaledVector(dir,BOMBER_FROM-900).addScaledVector(across,(i-.5)*500).setY(1500+i*120);
+    else if(type.ship)at=findSea(playerJet.position.x+_fwd.x*4200,playerJet.position.z+_fwd.z*4200,0);
+    m.queue.push({kind,wc,at})}
+}
+const BOMBER_FROM=12000;
+function missionSpawn(s){
+  const e=spawnEnemy(s.wc,s.kind,s.at);if(!e)return false;
+  if(s.kind==='bomber'){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
+    e.baseSpeed=e.currentSpeed=e.speedCmd=BOMBER_SPEED;_eLook.lookAt(s.at,e.goal,_axisY);e.mesh.quaternion.setFromRotationMatrix(_eLook)}
+  if(e.type.ship)placeShip(e.mesh,s.at);
+  e.prevPosition.copy(e.mesh.position);return true}
+function resupply(){player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=MAX_MISSILE_AMMO;player.flares=MAX_PLAYER_FLARES}
+const REARM=14;
+function runMission(dt){
+  const m=mission;if(m.state!=='won')m.time+=dt;
+  // A mission has no wave's end to refill the rack, and its last phase could otherwise leave the
+  // player with nothing but the gun for as long as it lasts: an all but empty rack gets a missile
+  // back every REARM seconds.
+  if(player.missileAmmo<2){if((m.rearm+=dt)>=REARM){m.rearm=0;player.missileAmmo++}}else m.rearm=0;
+  if(m.ally){if(m.ally.alive&&insideShip(m.ally.mesh))player.hp=0;m.ally.mesh.position.y=WATER_LEVEL+.35*Math.sin(gameTime*.7);if(m.ally.alive)emitWound(m.ally,m.ally.mesh,NO_CARRY,(100-m.ally.hp)/100,dt,WOUND_BIG)}
+  if(m.state==='fight'){
+    if(m.queue.length&&(m.delay-=dt)<=0&&missionSpawn(m.queue[0])){m.queue.shift();m.delay=.35}
+    if(!m.queue.length&&!enemies.length&&!missilePool.some(k=>k.userData.active&&k.userData.isEnemy&&k.userData.tracking&&k.userData.target===m.ally&&m.ally)){
+      if(m.phase===m.def.phases.length-1){m.state='won';m.t=3;say('MISSION COMPLETE',m.ally&&m.ally.hp>=100?`${m.ally.name} IS SAFE`:'RETURN TO BASE',3)}
+      else{m.state='rest';m.t=4;resupply();say('AREA CLEAR',WAVE_CLEARED_TXT,3.4)}}}
+  else if((m.t-=dt)<=0){
+    if(m.state==='won'){endGame('won');return}
+    if(m.state==='rest')say(`PHASE ${m.phase+2}`,m.def.phases[m.phase+1].say,3);
+    nextPhase()}
+}
+// A bomber's missile has reached the ship.
+function hitAlly(at){const s=mission.ally;s.hp-=40;spawnExplosion(at,60,emitters.explosion);snd.explosion(at,1.2);shakeFrom(at,1);
+  if(s.hp>0){say(`${s.name} IS HIT`,s.hp>40?'SHE CAN TAKE ONE MORE':'THE NEXT ONE WILL SINK HER',2.6);return}
+  s.hp=0;s.alive=false;blowUp(s.mesh,NO_CARRY,80,4);sinkShip(s.mesh);endGame('lost')}
+// How the mission came out, 1 to 3.
+function missionMedal(){return 1+(mission.time<=mission.def.par?1:0)+((mission.ally?mission.ally.hp>=100:player.hp>=MAX_PLAYER_HP*.6)?1:0)}
+
 function updateEnemies(dt){
+  runTimers(dt);updateHulks(dt);
+  if(mission)runMission(dt);else{
   // Wave management
   if(waveState==='intermission'){waveTimer-=dt;if(waveTimer<=0)startWave(waveNumber);return}
   if(waveState==='cleared'){waveTimer-=dt;
     if(waveTimer<=0){waveNumber++;waveState='intermission';waveTimer=3;waveDisplayText=`WAVE ${waveNumber}`;waveDisplayTimer=3}return}
   // Staggered spawning during active wave
   if(waveSpawned<waveTotal&&enemies.length<MAX_ENEMIES){waveSpawnDelay-=dt;
-    if(waveSpawnDelay<=0){spawnEnemy(getWaveConfig(waveNumber));waveSpawned++;waveSpawnDelay=.8+Math.random()*.4}}
+    if(waveSpawnDelay<=0){spawnEnemy(getWaveConfig(waveNumber),waveKind(waveNumber,waveSpawned));waveSpawned++;waveSpawnDelay=.8+Math.random()*.4}}}
   for(let i=enemies.length-1;i>=0;i--){const e=enemies[i];if(!e.alive)continue;e.prevPosition.copy(e.mesh.position);
     e.stateTimer+=dt;e.fireCooldown-=dt;e.missileCooldown-=dt;e.evadeCooldown=Math.max(0,e.evadeCooldown-dt);
     const toP=new THREE.Vector3().subVectors(playerJet.position,e.mesh.position);const dist=toP.length();
@@ -4084,6 +4558,7 @@ function updateEnemies(dt){
     _eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
     const facingPlayer=_eFwd.dot(toPN);
 
+    const type=e.type;
     // Flares: once one of the player's missiles is tracking it inside FLARE_REACT_RANGE, after a
     // reaction time that shortens with skill, a salvo every FLARE_ENEMY_INTERVAL while it has any.
     e.flareCooldown=Math.max(0,e.flareCooldown-dt);
@@ -4094,6 +4569,10 @@ function updateEnemies(dt){
       else if((e.flareReact+=dt)>=.25+.6*(1-e.skill)&&e.flareCooldown<=0){
         if(dropFlares(e.mesh.position,e.velocity,e.mesh.quaternion,FLARE_DECOY_ENEMY,e))e.flares--;
         e.flareCooldown=FLARE_ENEMY_INTERVAL}}
+
+    // A bomber and a ship have their own business (flyBomber, sailShip), not a dogfight's.
+    if(type.act){type.act(e,dt,dist,toPN);emitWound(e,e.mesh,e.velocity,1-e.hp/e.hpMax,dt,WOUND_BIG);
+      if(e.left){e.alive=false;scene.remove(e.mesh);enemies.splice(i,1)}continue}
 
     // Hits during cooldown remain queued for the next available evade.
     if(e.wasHit&&e.state!=='evade'&&e.evadeCooldown<=0){e.wasHit=false;
@@ -4129,7 +4608,7 @@ function updateEnemies(dt){
             e.evadeDir.copy(perp).multiplyScalar(Math.random()>.5?1:-1).add(new THREE.Vector3(0,.8,0)).normalize();break}}}}
 
     // Any close merge becomes a fixed-vector extension, preventing another turn into the player.
-    const breakDistance=e.state==='attack'?ENEMY_ATTACK_BREAK_DISTANCE:ENEMY_BREAK_DISTANCE;
+    const breakDistance=e.state==='attack'?type.off:Math.max(type.off,ENEMY_BREAK_DISTANCE);
     if(dist<breakDistance&&e.state!=='extend'&&e.state!=='evade')beginEnemyExtend(e);
 
     // Commit to discrete attack passes so enemies do not settle into endless turn fights.
@@ -4146,29 +4625,27 @@ function updateEnemies(dt){
       const catchupWeight=THREE.MathUtils.smoothstep(playerFwd.dot(toPN),-.2,.8);
       e.speedCmd=enemyPositioningSpeed(e,dist,1.1,catchupWeight);turnRate=1+e.skill*.35;
       const presentationReady=playerBearing<-.55&&dist>500;
-      if(presentationReady&&dist<1050+e.aggression*200)beginEnemyAttack(e);
+      if(presentationReady&&dist<type.reach+e.aggression*200)beginEnemyAttack(e);
       else if(dist<ENEMY_INBOUND_TARGET_DISTANCE)beginEnemyReposition(e);
     }else if(e.state==='attack'){
       // Hold a fixed aim point so every attack becomes a committed fly-by instead of a pursuit turn.
       _eTarget.copy(e.attackPoint);
       e.speedCmd=enemyAttackSpeed(e);turnRate=.95+e.skill*.55;
       if(facingPlayer>.45)e.attackAligned=true;
-      if(dist<500&&facingPlayer>.85&&e.fireCooldown<=0){
+      if(dist<ENEMY_GUN_RANGE&&facingPlayer>.85&&e.fireCooldown<=0){
         e.fireCooldown=.12+.08*(1-e.skill);e.burstCount++;
-        const bs=350+e.skill*100,leadT=dist/bs*.5*e.skill;
-        const lead=playerJet.position.clone().add(player.velocity.clone().multiplyScalar(leadT));
-        const shootDir=new THREE.Vector3().subVectors(lead,e.mesh.position).normalize();
-        const inaccuracy=.08*(1-e.skill);
-        shootDir.x+=(Math.random()-.5)*inaccuracy;shootDir.y+=(Math.random()-.5)*inaccuracy;shootDir.z+=(Math.random()-.5)*inaccuracy;
-        shootDir.normalize();
+        const bs=350+e.skill*100,shootDir=new THREE.Vector3();
+        aimAtPlayer(shootDir,e.mesh.position,bs,Math.min((ENEMY_LEAD+(1-ENEMY_LEAD)*e.skill)*DIFF().aim,1),.01+.03*(1-e.skill));
         spawnBullet(e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12)),shootDir,bs,true);snd.enemyGun(e);
-        if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=1.5+Math.random()*2*(1-e.aggression);e.burstCount=0}
+        if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=(1.5+Math.random()*2*(1-e.aggression))*DIFF().pace;e.burstCount=0}
       }
-      if(e.aggression>.6&&dist<800&&dist>200&&facingPlayer>.9&&e.missileCooldown<=0){
+      const ms=type.msl;
+      if(e.aggression>ms.nerve&&dist<ms.max&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
+        const again=ms.pair&&!e.paired;e.paired=again;
         const mp=e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12));
         const carrierVelocity=_eFwd.clone().multiplyScalar(e.currentSpeed);
         const launched=spawnMissile(mp,_eFwd.clone(),carrierVelocity,{mesh:playerJet,alive:!gameOver},true);
-        if(launched){e.missileCooldown=10+Math.random()*15;snd.missileLaunch(launched)}
+        if(launched){e.missileCooldown=again?.9:(ms.every+Math.random()*ms.spread)*DIFF().pace;snd.missileLaunch(launched)}
       }
       const reachedAttackPoint=e.mesh.position.distanceTo(e.attackPoint)<140;
       if(reachedAttackPoint||e.stateTimer>e.stateDuration||(e.attackAligned&&facingPlayer<-.05))beginEnemyExtend(e);
@@ -4190,9 +4667,9 @@ function updateEnemies(dt){
       const playerBearing=playerFwd.dot(toPN);
       e.speedCmd=enemyPositioningSpeed(e,dist,.95+e.aggression*.08,1);turnRate=.75+e.skill*.35;
       const enemyAhead=playerBearing<-.65;
-      if(e.stateTimer>2&&enemyAhead&&dist>ENEMY_REENGAGE_DISTANCE&&dist<1300)beginEnemyAttack(e);
+      if(e.stateTimer>2&&enemyAhead&&dist>ENEMY_REENGAGE_DISTANCE&&dist<type.reach+250)beginEnemyAttack(e);
     }else if(e.state==='evade'){
-      _eTarget.copy(e.mesh.position).addScaledVector(e.evadeDir,600);
+      _eTarget.copy(e.mesh.position).addScaledVector(levelOff(e.evadeDir),600);
       e.speedCmd=e.baseSpeed*1.3;turnRate=2.4+e.skill*.8;
       if(e.stateTimer>e.stateDuration)beginEnemyExtend(e);
     }
@@ -4208,16 +4685,81 @@ function updateEnemies(dt){
   snd.enemyEngines(enemies,dt);
 }
 
-function killEnemy(e,sv){e.alive=false;spawnExplosion(e.mesh.position,sv>100?55:45,emitters.explosion,e.velocity);spawnWreck(e);
+// A bomber: straight and level for its target at `goal`, wide of the player's fight. Inside
+// BOMBER_RELEASE it looses its missile at the ship and turns for home, and once it is clear away
+// it is gone (`left`), which the mission counts. The turret covers everything behind the wing.
+const BOMBER_RELEASE=2200,BOMBER_SPEED=150,_bmT=new THREE.Vector3(),_bmD=new THREE.Vector3();
+function flyBomber(e,dt,dist,toPN){
+  const p=e.mesh.position,goal=e.goal||_bmT.copy(p).addScaledVector(_eFwd,4000);
+  _bmD.subVectors(goal,p).setY(0);const d=_bmD.length();e.speedCmd=BOMBER_SPEED+(e.dropped?60:0);
+  if(!e.dropped&&e.goal&&d<BOMBER_RELEASE&&mission&&mission.ally){
+    const m=spawnMissile(_bmT.set(0,-6,0).applyQuaternion(e.mesh.quaternion).add(p),_eFwd.clone(),e.velocity.clone(),mission.ally,true);
+    if(m){m.userData.life=12;m.userData.trackEnergy=9;snd.missileLaunch(m);e.dropped=true;e.goal.copy(e.exit)}}
+  else if(e.dropped&&(d<1500||p.distanceTo(mission&&mission.ally?mission.ally.mesh.position:p)>6500)){e.left=true;return}
+  _bmT.copy(goal);_bmT.y=e.cruise;if(_bmT.distanceTo(p)<800)_bmT.addScaledVector(_eFwd,800);
+  flyEnemy(e,_bmT,dt,.6);
+  turret(e,dist,toPN,700,.12,_eFwd.dot(toPN)<.35,-34,4,1.9);
+}
+// A frigate: slow ahead while the water lasts, guns inside 1,200 m, and a missile every eight to
+// thirteen seconds at anything from 900 m to 4 km, up off the deck and over.
+const FRIGATE_SPEED=6;
+function sailShip(e,dt,dist,toPN){
+  const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
+  const way=getGroundHeight(p.x+_eFwd.x*260,p.z+_eFwd.z*260)<=WATER_LEVEL;e.velocity.copy(_eFwd).multiplyScalar(way?FRIGATE_SPEED:0);p.addScaledVector(e.velocity,dt);
+  p.y=WATER_LEVEL+.35*Math.sin(gameTime*.7+p.x);
+  if(insideShip(e.mesh))player.hp=0;
+  turret(e,dist,toPN,1200,.075,true,0,26);
+  if(e.missileCooldown<=0&&dist>900&&dist<4000&&playerJet.position.y>40){
+    _bmT.set(0,24,-42).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.75).setY(Math.max(toPN.y,0)+.8).normalize();
+    const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
+    if(m){e.missileCooldown=(8+Math.random()*5)*DIFF().pace;m.userData.maxSpeed+=140;m.userData.trackEnergy=1.5;snd.missileLaunch(m)}else e.missileCooldown=1}
+}
+// Whether the player's jet is in the hull or the upper works.
+function insideShip(mesh){if(playerJet.position.distanceToSquared(mesh.position)>14400)return false;
+  const p=mesh.worldToLocal(_bmT.copy(playerJet.position));return Math.abs(p.x)<16&&Math.abs(p.z)<96&&p.y<(p.z>-32&&p.z<56?26:13)||Math.abs(p.x)<9&&Math.abs(p.z+8)<9&&p.y<50}
+// A turret: bursts of aimed rounds at the player inside `range`, `spread` radians or so off,
+// while `can` holds. aft and up: where on the aircraft or ship it is. rest: the least pause
+// between bursts (three bombers in company fire three times as much).
+function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
+  if(!can||dist>range||e.fireCooldown>0)return;
+  e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
+  _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
+  aimAtPlayer(_bmD,_bmT,420,1,spread);spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e);
+}
+// The direction from `from` that meets the player with a round at `speed`, `lead` of the way (1 is
+// all of it: a player who flies straight is hit), and up to `off` radians out either way.
+const _amV=new THREE.Vector3();
+function aimAtPlayer(out,from,speed,lead,off){
+  const t=playerJet.position.distanceTo(from)/speed;_amV.copy(playerJet.position).addScaledVector(player.velocity,t*lead);
+  const t2=_amV.distanceTo(from)/speed;out.copy(playerJet.position).addScaledVector(player.velocity,t2*lead).sub(from).normalize();
+  out.x+=(Math.random()-.5)*2*off;out.y+=(Math.random()-.5)*2*off;out.z+=(Math.random()-.5)*2*off;return out.normalize()}
+// Something to happen a moment from now, in game time; cleared with the game.
+const timers=[];
+function later(t,f){timers.push({t,f})}
+function runTimers(dt){for(let i=timers.length-1;i>=0;i--)if((timers[i].t-=dt)<=0){const f=timers[i].f;timers.splice(i,1);f()}}
+// A ship that has been sunk settles by the stern, burning, for HULK_TIME.
+const hulks=[],HULK_TIME=26;
+function sinkShip(mesh){hulks.push({mesh,t:0,woundT:0,vel:new THREE.Vector3()})}
+function updateHulks(dt){for(let i=hulks.length-1;i>=0;i--){const k=hulks[i];k.t+=dt;const u=k.t/HULK_TIME;
+  k.mesh.position.y=WATER_LEVEL-46*u*u;k.mesh.rotateX(.012*dt*(1+u));k.mesh.rotateZ(.008*dt);
+  if(u<.75)emitWound(k,k.mesh,k.vel,1,dt,WOUND_BIG);
+  if(u>=1){scene.remove(k.mesh);hulks.splice(i,1)}}}
+// The blasts that go through anything big, one after another along its length.
+function blowUp(mesh,vel,half,n){const at=mesh.position.clone(),q=mesh.quaternion.clone(),v=vel.clone();
+  for(let i=1;i<=n;i++)later(i*.28,()=>{const p=new THREE.Vector3((Math.random()-.5)*14,6,(Math.random()-.5)*2*half).applyQuaternion(q).add(at).addScaledVector(v,i*.28);
+    spawnExplosion(p,40,emitters.explosion,v);snd.explosion(p,.9);shakeFrom(p,1)})}
+
+function killEnemy(e,sv){e.alive=false;const big=e.type.big;spawnExplosion(e.mesh.position,big?95:sv>100?55:45,emitters.explosion,e.velocity);
+  if(big)blowUp(e.mesh,e.type.ship?NO_CARRY:e.velocity,e.type.half,3);if(!e.type.ship)spawnWreck(e);else sinkShip(e.mesh);sv=Math.round(sv*e.type.worth*DIFF().worth);
   shakeFrom(e.mesh.position,1);
   snd.explosion(e.mesh.position);snd.hitMarker();
-  scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
+  if(!e.type.ship)scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
   score+=sv;kills++;const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,MAX_MISSILE_AMMO);
-  addKillNotification(sv,player.missileAmmo-ammo);fovPulse=.3;
+  addKillNotification(sv,player.missileAmmo-ammo,e.type);fovPulse=.3;
   waveKilled++;
-  if(waveKilled>=waveTotal&&enemies.length===0){
+  if(!mission&&waveKilled>=waveTotal&&enemies.length===0){
     waveState='cleared';waveTimer=4;waveDisplayText=`WAVE ${waveNumber} CLEARED`;waveDisplayTimer=3;
-    player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=MAX_MISSILE_AMMO;player.flares=MAX_PLAYER_FLARES}}
+    resupply()}}
 
 // A blast shakes the camera, less with distance, and not at all past 500 m.
 function shakeFrom(pos,size){const d=pos.distanceTo(playerJet.position);if(d<500)screenShake=Math.max(screenShake,size*(1-d/500)**2)}
@@ -4232,10 +4774,10 @@ function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)cont
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
-  if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){player.hp-=5;b.userData.active=false;b.visible=false;
+  if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){player.hp-=5*DIFF().dmg;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
     emitHit(_rndA.lerpVectors(playerJet.position,b.position,.5),b.userData.vel,player.velocity);snd.metalHit(player,playerJet.position,player.velocity);
     screenShake=.5;hitFlash=.15}}
-  else{for(const e of enemies){if(!e.alive)continue;if(b.position.distanceTo(e.mesh.position)<GUN_HIT_RADIUS){
+  else{for(const e of enemies){if(!e.alive)continue;if(touches(e,b.position)){
     e.hp-=GUN_DAMAGE;e.wasHit=true;
     // Rounds count as hits anywhere within GUN_HIT_RADIUS; the sparks go halfway in, on the airframe.
     if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA.lerpVectors(e.mesh.position,b.position,.5),b.userData.vel,e.velocity);
@@ -4270,15 +4812,16 @@ function updateMissiles(dt){
   const flicker=.8+Math.random()*.4;u.flame.scale.set(flicker,flicker,.75+motor*.75);
   u.glow.scale.set(5+motor*3*flicker,5+motor*3*flicker,1);
   if(!u.isEnemy){let hitEnemy=null,firstHitTime=Infinity;
-    for(const e of enemies){if(!e.alive)continue;const hitTime=movingSphereHitTime(_missileStepStart,m.position,e.prevPosition,e.mesh.position,22);
+    for(const e of enemies){if(!e.alive)continue;const hitTime=movingSphereHitTime(_missileStepStart,m.position,e.prevPosition,e.mesh.position,e.type.blast);
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
       hitEnemy.hp-=50;hitEnemy.wasHit=true;u.active=false;m.visible=false;
       if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
-  if(u.active&&u.isEnemy){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
+  if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){if(m.position.distanceTo(u.target.mesh.position)<45){u.active=false;m.visible=false;hitAlly(m.position)}}
+  else if(u.active&&u.isEnemy){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
     m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);
-    player.hp-=30;m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
+    player.hp-=30*DIFF().dmg;rumble(350,1,.7);m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
   }
   if(u.active&&terrainHitTime<Infinity){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,terrainHitTime);
     u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5);shakeFrom(m.position,.6)}
@@ -4327,7 +4870,7 @@ function layContrail(owner,mesh,aft,dt){let c=owner.contrail;const life=contrail
   const i=c.n++;c.x[i]=_ctPos.x;c.y[i]=_ctPos.y;c.z[i]=_ctPos.z;c.age[i]=0;c.life[i]=life}
 function dropContrailPoint(c){for(const a of [c.x,c.y,c.z,c.age,c.life])a.copyWithin(0,1,c.n);c.n--}
 function updateContrails(dt){
-  layContrail(player,playerJet,22,dt);for(const e of enemies)if(e.alive)layContrail(e,e.mesh,23,dt);
+  layContrail(player,playerJet,22,dt);for(const e of enemies)if(e.alive&&!e.type.ship)layContrail(e,e.mesh,e.type.big?46:23,dt);
   let v=0;
   const put=(x,y,z,tx,ty,tz,w,a)=>{for(let s=-1;s<2;s+=2,v++){cPos.setXYZ(v,x,y,z);cTan.setXYZ(v,tx,ty,tz);cLook.setXYZ(v,s,w,a)}};
   for(const c of contrails){
@@ -4430,7 +4973,7 @@ function indKeepArrow(nk,cx,cy,a,tip,base,half,p){if(nk>=IND_KEEP_MAX)return nk;
   _indKeep[o]=cx+Math.min(x0,x1,x2)-p-1;_indKeep[o+1]=cy+Math.min(y0,y1,y2)-p-1;
   _indKeep[o+2]=cx+Math.max(x0,x1,x2)+p+1;_indKeep[o+3]=cy+Math.max(y0,y1,y2)+p+1;return nk+1}
 const _indF=new THREE.Vector3();
-function indicatorColour(d){return d<IND_GUN_RANGE?'#ff3b30':d<LOCK_RANGE?'#ffd21f':'#d2d8de'}
+function indicatorColour(d,lock){return d<IND_GUN_RANGE?'#ff3b30':d<lock?'#ffd21f':'#d2d8de'}
 // hw: half the width of each arc as drawn (its dark band, the widest stroke), set by
 // placeIndicators. It was a function returning it, and a double returned from a call that is
 // not inlined is boxed on the heap: in some runs, on one layout, it measured 12.5 B a call,
@@ -4579,7 +5122,7 @@ function drawEnemyIndicators(gs,nearest,nk){
     if(_hb[HB_FRONT]){const sx=_hb[HB_X],sy=_hb[HB_Y],dx=sx-gx,dy=sy-gy,onScreen=sx>=0&&sx<=w&&sy>=0&&sy<=h;
       if(dx*dx+dy*dy<R*R||(onScreen&&(e===nearest||(e===lockTarget&&lockTarget.alive))))continue}
     const c=d>=IND_FAR?0:1-d/IND_FAR;
-    I.a[n]=a;I.d[n]=d;I.len[n]=12+28*c;I.th[n]=2.5+2.5*c;I.col[n]=indicatorColour(d);
+    I.a[n]=a;I.d[n]=d;I.len[n]=12+28*c;I.th[n]=2.5+2.5*c;I.col[n]=indicatorColour(d,lockRange(e));
     // Behind the jet: from scalars rather than a vector written each enemy. With the write, a
     // copy of this function compiled with hudBearing inlined allocated 36 B an enemy.
     const J=playerJet.position;I.behind[n]=(p.x-J.x)*_indF.x+(p.y-J.y)*_indF.y+(p.z-J.z)*_indF.z<0?1:0;
@@ -4662,14 +5205,143 @@ function indKeepText(nk,o,x,y){if(nk>=IND_KEEP_MAX)return nk;const b=nk*4;
 // depends on the system), once each time its text changes: half-widths
 // about the centre, the title's ascent and descent, and each second line's descent.
 const WAVE_CLEARED_TXT='+25 HULL REPAIRED  |  MISSILES RESTOCKED';
-const _bn={t:null,n:-1,at:'',tw:0,ta:0,td:0,aw:0,ad:0,cw:0,cd:0};
-function bannerExtent(){if(_bn.t===waveDisplayText&&_bn.n===waveTotal)return;
-  _bn.t=waveDisplayText;_bn.n=waveTotal;_bn.at=`${waveTotal} HOSTILES INBOUND`;
+const _bn={t:null,n:-1,s:null,at:'',tw:0,ta:0,td:0,aw:0,ad:0,cw:0,cd:0};
+function bannerExtent(){if(_bn.t===waveDisplayText&&_bn.n===waveTotal&&_bn.s===bannerSub)return;
+  _bn.t=waveDisplayText;_bn.n=waveTotal;_bn.s=bannerSub;_bn.at=mission?bannerSub:`${waveTotal} HOSTILES INBOUND`;
   hud.save();hud.textAlign='center';hud.font=HFB[36];let m=hud.measureText(waveDisplayText);
   _bn.tw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ta=m.actualBoundingBoxAscent;_bn.td=m.actualBoundingBoxDescent;
   hud.font=HF[14];m=hud.measureText(_bn.at);_bn.aw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ad=m.actualBoundingBoxDescent;
   hud.font=HF[16];m=hud.measureText(WAVE_CLEARED_TXT);_bn.cw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.cd=m.actualBoundingBoxDescent;
   hud.restore()}
+// The mission's panel, top left: its name and the phase, what to do, and for the ship we are
+// guarding what is left of her and how near the closest bomber is. Under the heading tape's
+// level where the window is too narrow for both side by side.
+const OBJ_W=262,_obj={x:0,y:0,w:0,h:0,k:1};
+function objectiveBox(w,h){const o=_obj;o.k=hudPanelScale(w,h);o.w=OBJ_W*o.k;o.h=(mission.ally?82:44)*o.k;o.x=HUD_MX;o.y=HUD_MX+o.w>w/2-159?46:HUD_MY;return o}
+function objectiveText(){const m=mission;return m.phase<0?m.def.phases[0].say:m.state==='rest'?'AREA CLEAR':m.state==='won'?'MISSION COMPLETE':m.def.phases[m.phase].say}
+function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally;
+  hud.save();hud.translate(o.x,o.y);hud.scale(o.k,o.k);hud.fillStyle=HUD_SCRIM;hud.fillRect(0,0,OBJ_W,o.h/o.k);
+  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText(m.def.name,10,17);hud.textAlign='right';hud.fillText(`${Math.max(m.phase,0)+1}/${m.def.phases.length}`,OBJ_W-10,17);hud.textAlign='left';
+  hud.fillStyle=HUD_TXT;hud.fillText(objectiveText(),10,35);
+  if(a){hud.fillStyle=HUD_ALLY;hud.fillText(a.name,10,55);hud.fillStyle=HUD_FAINT;hud.fillRect(92,46,OBJ_W-102,8);
+    hud.fillStyle=a.hp>60?HUD_OK:a.hp>20?HUD_WARN:HUD_BAD;hud.fillRect(92,46,(OBJ_W-102)*a.hp/100,8);
+    let near=Infinity;for(const e of enemies)if(e.alive&&e.type===ENEMY_TYPES.bomber&&!e.dropped)near=Math.min(near,e.mesh.position.distanceTo(a.mesh.position));
+    hud.fillStyle=near<4000?HUD_BAD:near<7000?HUD_WARN:HUD_DIM;hud.fillText(near<Infinity?`BOMBERS ${(near/1000).toFixed(1)} km FROM HER`:'NO BOMBERS IN THE AIR',10,73)}
+  hud.restore()}
+// What the mission is about, marked in the world at any range: the ship we are guarding, and
+// the bombers, frigates and aces that are further off than the target box reaches.
+const HUD_ALLY='#6db8ff',_mk=new THREE.Vector3();
+function drawMarkers(w,h,boxed){
+  const mark=(at,color,text,up)=>{_mk.copy(at);_mk.y+=up;const d=_mk.distanceTo(playerJet.position),p=hudPoint(_mk,w,h);if(!p||p.x<8||p.x>w-8||p.y<8||p.y>h-8)return;
+    hud.strokeStyle=hud.fillStyle=color;hud.lineWidth=1.5;hud.beginPath();hud.moveTo(p.x,p.y+7);hud.lineTo(p.x-7,p.y);hud.lineTo(p.x,p.y-7);hud.lineTo(p.x+7,p.y);hud.closePath();hud.stroke();
+    hud.font=HF[12];hud.textAlign='center';hud.fillText(`${text} ${d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km'}`,p.x,p.y-13);hud.textAlign='left'};
+  if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
+  for(const e of enemies)if(e.alive&&e!==boxed&&(e.type.big||e.type===ENEMY_TYPES.ace))mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
+// The cockpit's combining glass. Its symbols lie on what they stand for: each is put where the
+// line from the eye to it crosses the glass, worked out from this frame's camera and jet, so the
+// head can move and shake and they stay on the world, as a real one's do by being focused at
+// infinity. Everything is one green, as on a real one.
+const _gl=new THREE.Vector3(),_glC=new THREE.Vector3(),_glQ=new THREE.Quaternion(),_glP={x:0,y:0},_glV=new THREE.Vector3();
+function glassDir(d){_gl.copy(d).applyQuaternion(_glQ);   // into the jet's frame, then onto the plane of the glass
+  const s=Math.sin(GLASS_TILT),c=Math.cos(GLASS_TILT),nd=-s*_gl.y+c*_gl.z;if(nd>-1e-3)return false;
+  const t=(-s*(GLASS_AT.y-_glC.y)+c*(GLASS_AT.z-_glC.z))/nd,x=_glC.x+_gl.x*t-GLASS_AT.x,y=_glC.y+_gl.y*t-GLASS_AT.y,z=_glC.z+_gl.z*t-GLASS_AT.z;
+  _glP.x=(x/GLASS_W+.5)*glassCv.width;_glP.y=(.5-(y*c+z*s)/GLASS_H)*glassCv.height;return t>0}
+const glassPoint=p=>glassDir(_glV.copy(p).sub(camera.position));
+function drawGlass(gs,pitch){
+  const g=glassCtx,W=glassCv.width,H=glassCv.height,G='#5dff9c';g.clearRect(0,0,W,H);
+  _glQ.copy(playerJet.quaternion).invert();_glC.copy(camera.position).sub(playerJet.position).applyQuaternion(_glQ).divideScalar(JET_SCALE);
+  g.strokeStyle=g.fillStyle=G;g.font=`bold 32px ${HUD_FACE}`;g.textBaseline='middle';
+  // The pitch ladder: a bar every 5 degrees either side of the nose's heading, at the angle it
+  // names, dashed below the horizon, which runs right across.
+  const hd=Math.atan2(_fwd.x,-_fwd.z),RAD=Math.PI/180,p5=Math.round(pitch/RAD/5)*5;
+  const at=(p,a)=>{const cp=Math.cos(p*RAD),h=hd+a*RAD/Math.max(cp,.2);return glassDir(_glV.set(Math.sin(h)*cp,Math.sin(p*RAD),-Math.cos(h)*cp))};
+  g.globalAlpha=.8;
+  for(let p=p5-15;p<=p5+15;p+=5){if(Math.abs(p)>85)continue;
+    g.setLineDash(p<0?[12,9]:[]);g.lineWidth=p?3.5:4.5;g.beginPath();
+    for(const s of [-1,1]){if(!at(p,s*(p?2.2:1.6)))continue;g.moveTo(_glP.x,_glP.y);if(!at(p,s*(p?6:16)))continue;g.lineTo(_glP.x,_glP.y);
+      if(p&&at(p-Math.sign(p)*.8,s*6))g.lineTo(_glP.x,_glP.y)}
+    g.stroke();
+    if(p&&at(p,7.4)){g.textAlign='center';g.fillText(`${Math.abs(p)}`,_glP.x,_glP.y)}}
+  g.setLineDash([]);g.globalAlpha=1;
+  // Where the jet is going, as against where it points.
+  if(glassDir(player.velocity)){const {x,y}=_glP;g.lineWidth=4.5;g.beginPath();g.arc(x,y,12,0,Math.PI*2);g.moveTo(x-12,y);g.lineTo(x-30,y);g.moveTo(x+12,y);g.lineTo(x+30,y);g.moveTo(x,y-12);g.lineTo(x,y-24);g.stroke()}
+  // The gun: the cross with its ring, and the lead marker, the same as the chase view's.
+  if(glassPoint(_gunCrossAt)){const {x,y}=_glP,r=Math.max(gs.ring*glassPxPer(),8);g.lineWidth=gs.cue?7:5;
+    g.beginPath();g.arc(x,y,r,0,Math.PI*2);for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(x+dx*(r+5),y+dy*(r+5));g.lineTo(x+dx*(r+20),y+dy*(r+20))}g.moveTo(x-3,y);g.lineTo(x+3,y);g.stroke();
+    if(gs.cue&&gameTime%.24<.16){g.font=`bold 40px ${HUD_FACE}`;g.textAlign='center';g.fillText('SHOOT',x,y+r+50)}}
+  // Speed left, altitude right, and under them what qualifies each.
+  const box=(x,al,v,sub)=>{g.textAlign=al;g.font=`bold 44px ${HUD_FACE}`;g.fillText(v,x,H*.36);g.font=`bold 32px ${HUD_FACE}`;g.fillText(sub,x,H*.36+44)};
+  const v=player.velocity.length();
+  box(14,'left',`${Math.round(v*1.94384)}`,`M ${(v/SPEED_OF_SOUND).toFixed(2)}`);box(W-14,'right',`${Math.round(playerJet.position.y)}`,`${gForce.toFixed(1)} G`);
+  g.font=`bold 32px ${HUD_FACE}`;g.textAlign='left';g.fillText(`MSL ${player.missileAmmo}`,14,H-90);g.textAlign='right';g.fillText(gs.target?`${Math.round(gs.range)} m`:'',W-14,H-90);
+  g.textBaseline='alphabetic';g.textAlign='left';glassTex.needsUpdate=true;
+}
+// Canvas pixels on the glass to a pixel of screen, looking straight ahead at it.
+function glassPxPer(){return glassCv.width/GLASS_W*Math.abs(GLASS_AT.z-COCKPIT_EYE.z)*Math.tan(camera.fov*Math.PI/360)/(hudCanvas.height/2)}
+// The panel: engine and stores, the radar, and an attitude indicator, redrawn 20 times a second.
+let _panelAt=-1;
+function drawPanel(){
+  const warn=missileThreat>0,hurt=player.hp<30;
+  cockpitLamp[0].color.setRGB(...(warn&&gameTime%.3<.15?[6,.5,.2]:[.10,.02,.015]));cockpitLamp[1].color.setRGB(...(hurt&&gameTime%.6<.3?[5,2.4,.2]:[.09,.055,.015]));
+  if(gameTime<_panelAt+.05&&gameTime>=_panelAt)return;_panelAt=gameTime;
+  const g=panelCtx,W=panelCv.width,H=panelCv.height;g.textBaseline='alphabetic';
+  g.fillStyle='#0c0e10';g.fillRect(0,0,W,H);
+  const S=[[48,38,264],[372,30,280],[712,38,264]];
+  for(const [x,y,s] of S){g.fillStyle='#1c2024';g.fillRect(x-16,y-16,s+32,s+32);g.fillStyle='#02090c';g.fillRect(x,y,s,s);
+    g.fillStyle='#2b3035';for(let i=0;i<5;i++){g.fillRect(x+s*(.1+.2*i)-9,y-13,18,9);g.fillRect(x+s*(.1+.2*i)-9,y+s+4,18,9)}}
+  // Left: throttle, burner, hull, and what is left in the rack.
+  {const [x,y,s]=S[0];g.font=`bold 22px ${HUD_FACE}`;
+    const bar=(i,name,v,c)=>{const by=y+28+i*50;g.fillStyle=HUD_DIM;g.fillText(name,x+14,by);g.fillStyle=HUD_FAINT;g.fillRect(x+14,by+8,s-28,12);g.fillStyle=c;g.fillRect(x+14,by+8,(s-28)*THREE.MathUtils.clamp(v,0,1),12)};
+    bar(0,`RPM ${Math.round(62+38*player.throttle)}%`,player.throttle,player.throttle>.8?HUD_WARN:HUD_OK);
+    bar(1,`HULL ${Math.max(0,Math.round(player.hp))}`,player.hp/MAX_PLAYER_HP,player.hp>50?HUD_OK:player.hp>25?HUD_WARN:HUD_BAD);
+    g.fillStyle=HUD_DIM;g.fillText('AAM',x+14,y+152);g.fillText('FLR',x+14,y+206);
+    for(let i=0;i<MAX_MISSILE_AMMO;i++){g.fillStyle=i<player.missileAmmo?HUD_TXT:HUD_FAINT;g.fillRect(x+64+i*16,y+134,9,24)}
+    for(let i=0;i<MAX_PLAYER_FLARES;i++){g.fillStyle=i<player.flares?HUD_TXT:HUD_FAINT;g.fillRect(x+64+i*16,y+188,9,24)}}
+  {const [x,y,s]=S[1];g.save();g.beginPath();g.rect(x,y,s,s);g.clip();g.translate(x+s/2,y+s/2);const k=s/180;g.scale(k,k);drawRadar(g,0,0,85);g.restore()}
+  {const [x,y,s]=S[2],R=s*.42;_hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');const pp=_hudEuler.x*R/(Math.PI/4);
+    g.save();g.translate(x+s/2,y+s/2);g.beginPath();g.arc(0,0,R,0,Math.PI*2);g.clip();g.rotate(-_hudEuler.z);
+    g.fillStyle='#1d6fa8';g.fillRect(-s,-s*3,s*2,s*3+pp);g.fillStyle='#6b4a26';g.fillRect(-s,pp,s*2,s*3);
+    g.strokeStyle='#e8f4ff';g.lineWidth=3;g.beginPath();g.moveTo(-s,pp);g.lineTo(s,pp);for(const d of [-20,-10,10,20]){const yy=pp-d*R/45;g.moveTo(-26,yy);g.lineTo(26,yy)}g.stroke();g.restore();
+    g.save();g.translate(x+s/2,y+s/2);g.strokeStyle='#ffc03a';g.lineWidth=5;g.beginPath();g.moveTo(-60,0);g.lineTo(-22,0);g.lineTo(-14,12);g.moveTo(60,0);g.lineTo(22,0);g.lineTo(14,12);g.stroke();g.restore()}
+  panelTex.needsUpdate=true;
+}
+// The radar: nose up, contacts to 3 km. Drawn on the HUD, or on the cockpit's panel, so the
+// canvas is a parameter.
+function drawRadar(hud,rX,rY,rR){
+  // Nose up, looking straight down: contacts are placed by the heading alone. They used to be
+  // placed along the jet's own right and forward axes, so in a 90 degree bank, mid-turn, one
+  // level with the jet and off to the side was drawn on the centre line.
+  const radarRange=3000;
+  let fX=_fwd.x,fZ=_fwd.z;
+  if(Math.hypot(fX,fZ)<.2){_hudV.set(0,_fwd.y>0?-1:1,0).applyQuaternion(playerJet.quaternion);fX=_hudV.x;fZ=_hudV.z}   // near vertical: by the canopy
+  { const n=Math.hypot(fX,fZ)||1;fX/=n;fZ/=n }
+  hud.fillStyle=HUD_SCRIM;hud.beginPath();hud.arc(rX,rY,rR+2,0,Math.PI*2);hud.fill();
+  hud.strokeStyle='rgba(168,222,238,.42)';hud.lineWidth=1.5;hud.beginPath();hud.arc(rX,rY,rR,0,Math.PI*2);hud.stroke();
+  hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;
+  for(let i=1;i<3;i++){hud.beginPath();hud.arc(rX,rY,rR*i/3,0,Math.PI*2);hud.stroke()}
+  hud.beginPath();hud.moveTo(rX-rR,rY);hud.lineTo(rX+rR,rY);hud.moveTo(rX,rY-rR);hud.lineTo(rX,rY+rR);hud.stroke();
+  hud.fillStyle=HUD_DIM;hud.font=HF[10];hud.fillText('1',rX+3,rY+rR/3-3);hud.fillText('2 km',rX+3,rY+rR*2/3-3);
+  // North is wherever it is from the nose: forward is up, right is (-fZ, fX).
+  hud.textAlign='center';hud.fillText('N',rX-fX*(rR-9),rY+fZ*(rR-9)+3.5);hud.textAlign='left';
+  hud.fillStyle=HUD_TXT;hud.beginPath();hud.moveTo(rX,rY-6);hud.lineTo(rX-4,rY+4);hud.lineTo(rX+4,rY+4);hud.closePath();hud.fill();
+  // Enemies: triangles pointing the way each is flying.
+  for(const e of enemies){if(!e.alive)continue;const px=e.mesh.position.x-playerJet.position.x,pz=e.mesh.position.z-playerJet.position.z;
+    if(px*px+pz*pz>radarRange*radarRange)continue;
+    const ex=rX+(pz*fX-px*fZ)/radarRange*rR,ey=rY-(px*fX+pz*fZ)/radarRange*rR;
+    _hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
+    hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
+    hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5);hud.lineTo(-3.2,3.2);hud.lineTo(3.2,3.2);hud.closePath();hud.fill();hud.restore();
+    if(px*px+pz*pz<640000&&Math.sin(Date.now()*.008)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7,0,Math.PI*2);hud.stroke()}}
+  // The ship we are guarding: a square, on the rim when she is further off.
+  if(mission&&mission.ally&&mission.ally.alive){const p=mission.ally.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,k=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
+    hud.fillStyle=HUD_ALLY;hud.fillRect(rX+(pz*fX-px*fZ)*k-3.5,rY-(px*fX+pz*fZ)*k-3.5,7,7)}
+  // Missiles in flight: diamonds, grey once they have lost their target.
+  for(const m of missilePool){if(!m.userData.active)continue;const px=m.position.x-playerJet.position.x,pz=m.position.z-playerJet.position.z;
+    if(px*px+pz*pz>radarRange*radarRange)continue;
+    const mx=rX+(pz*fX-px*fZ)/radarRange*rR,my=rY-(px*fX+pz*fZ)/radarRange*rR;
+    hud.fillStyle=m.userData.tracking?'#ffe14d':'#8a8f94';hud.beginPath();
+    hud.moveTo(mx,my-3);hud.lineTo(mx+3,my);hud.lineTo(mx,my+3);hud.lineTo(mx-3,my);hud.closePath();hud.fill()}
+}
 function drawHUD(){
   const w=hudCanvas.width,h=hudCanvas.height;hud.clearRect(0,0,w,h);
   if(!gameStarted||(gameOver&&deathCamTimer<=0))return;
@@ -4682,6 +5354,9 @@ function drawHUD(){
   _hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');
   const pitch=_hudEuler.x,roll=_hudEuler.z;
   const hdg=Math.round(((Math.atan2(_fwd.x,-_fwd.z)*180/Math.PI)+360)%360);
+  // From the cockpit the attitude and the gun cross are on the combining glass (drawGlass).
+  const inside=settings.cockpit;
+  if(!inside&&!targetCam){
   const ahS=70;hud.save();hud.translate(cx,cy);hud.rotate(-roll);
   hud.beginPath();hud.rect(-ahS,-ahS,ahS*2,ahS*2);hud.clip();
   const pPx=pitch*(ahS/(Math.PI/4));
@@ -4696,6 +5371,7 @@ function drawHUD(){
   hud.strokeStyle='rgba(160,240,255,.35)';hud.lineWidth=1.5;
   hud.beginPath();hud.moveTo(cx-28,cy);hud.lineTo(cx-10,cy);hud.lineTo(cx-8,cy+5);hud.stroke();
   hud.beginPath();hud.moveTo(cx+28,cy);hud.lineTo(cx+10,cy);hud.lineTo(cx+8,cy+5);hud.stroke();
+  }
 
   // The gunsight (see gunSight): the gun cross where the rounds will be at the target's
   // range, its ring the hit radius there or the round assist's cone, whichever is wider, and
@@ -4703,25 +5379,38 @@ function drawHUD(){
   // is worked out in world space, not from the marker being inside the ring on screen: red
   // means rounds fired now will hit, or be aimed by the assist, if the target holds its
   // velocity. The cue is cautious, so a shot with it unlit can still hit.
-  const gs=gunSight(),nearest=findNearestEnemy(),overE=gs.cue&&gs.target===nearest;
+  const gs=gunSight(),nearest=pickedTarget()||findNearestEnemy(),overE=gs.cue&&gs.target===nearest;
   if(gs.box&&gs.lead){const lc=gs.cue?'#ff3333':gs.inRange?'#ffcc00':'rgba(255,204,0,.35)';
     hud.strokeStyle=lc;hud.lineWidth=1;hud.setLineDash([3,4]);hud.beginPath();hud.moveTo(gs.box.x,gs.box.y);hud.lineTo(gs.lead.x,gs.lead.y);hud.stroke();hud.setLineDash([]);
     hud.lineWidth=2;hud.shadowColor=lc;hud.shadowBlur=gs.inRange?6:0;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,6,0,Math.PI*2);hud.stroke();
     hud.fillStyle=lc;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,1.5,0,Math.PI*2);hud.fill();hud.shadowBlur=0}
-  { const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':'#00ffcc';
+  if(inside){drawGlass(gs,pitch);drawPanel()}
+  else if(gs.crossOn){ const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':'#00ffcc';
     hud.strokeStyle=cC;hud.lineWidth=gs.cue?2.5:1.5;hud.shadowColor=cC;hud.shadowBlur=gs.cue?10:6;
     hud.beginPath();hud.arc(gx,gy,r,0,Math.PI*2);hud.stroke();
     hud.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){hud.moveTo(gx+dx*(r+4),gy+dy*(r+4));hud.lineTo(gx+dx*(r+16),gy+dy*(r+16))}hud.stroke();
     hud.shadowBlur=0 }
+  // With the camera turned off the nose: which way the nose is, at the edge of the picture.
+  if(!gs.crossOn){hudBearing(_gunCrossAt,cx,cy);const a=_hb[HB_A],r=h*.40;
+    hud.save();hud.translate(cx,cy);hud.rotate(a);hud.strokeStyle='#00ffcc';hud.lineWidth=2;hud.beginPath();hud.moveTo(-9,-r);hud.lineTo(0,-r-9);hud.lineTo(9,-r);hud.stroke();
+    hud.beginPath();hud.arc(0,-r+9,4,0,Math.PI*2);hud.stroke();hud.restore()}
+  // Mouse flight: the point the jet is being flown onto, with a line from the cross while the
+  // nose is still on its way.
+  if(ctl.by==='mouse'&&settings.mouse){_gsL.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(mouse.aim,gs.range);
+    const m=hudPoint(_gsL,w,h);if(m){const dx=m.x-gs.cross.x,dy=m.y-gs.cross.y,d=Math.hypot(dx,dy);
+      hud.strokeStyle='rgba(255,255,255,.85)';hud.lineWidth=1.5;hud.beginPath();hud.arc(m.x,m.y,9,0,Math.PI*2);hud.stroke();
+      hud.fillStyle='rgba(255,255,255,.85)';hud.beginPath();hud.arc(m.x,m.y,1.5,0,Math.PI*2);hud.fill();
+      if(gs.crossOn&&d>gs.ring+16){hud.strokeStyle='rgba(255,255,255,.28)';hud.lineWidth=1;hud.beginPath();hud.moveTo(gs.cross.x+dx/d*(gs.ring+4),gs.cross.y+dy/d*(gs.ring+4));hud.lineTo(m.x-dx/d*10,m.y-dy/d*10);hud.stroke()}}}
 
+  drawMarkers(w,h,nearest);
   if(nearest&&nearest.alive){const sp=nearest.mesh.position.clone().project(camera);
-    if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;hud.strokeStyle=overE?'#ff0000':'#ff8800';hud.lineWidth=1.5;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=8;const s=overE?20:26;
+    if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;hud.strokeStyle=overE?'#ff0000':'#ff8800';hud.lineWidth=1.5;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=8;const dd=nearest.mesh.position.distanceTo(playerJet.position),ppm=h/2/Math.tan(camera.fov*Math.PI/360)/dd,s=Math.max(overE?20:26,Math.min(nearest.type.half*ppm*.8,h*.24));
       hud.beginPath();hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s+10,sy-s);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s-10,sy-s);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s-10,sy+s);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s+10,sy+s);
       hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s,sy-s+10);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s,sy-s+10);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s,sy+s-10);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s,sy+s-10);hud.stroke();
-      hud.font=HF[12];hud.fillStyle=hud.strokeStyle;const dd=Math.round(nearest.mesh.position.distanceTo(playerJet.position));
+      hud.font=HF[12];hud.fillStyle=hud.strokeStyle;
       // The labels go on the side away from the lead marker, so they never cover it.
       const left=gs.target===nearest&&gs.lead&&gs.lead.x>sx,lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
-      hud.fillText(`${dd} m`,lx,sy-4);hud.fillText(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
+      if(nearest.type!==ENEMY_TYPES.fighter)hud.fillText(nearest.type.name,lx,sy-19);hud.fillText(`${Math.round(dd)} m`,lx,sy-4);hud.fillText(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
 
   if(lockTarget&&lockTarget.alive){const sp=lockTarget.mesh.position.clone().project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;const sz=45*(1-lockProgress*.6);
@@ -4745,10 +5434,11 @@ function drawHUD(){
   // decided once from it, for its keep-out and its painting below alike: stepped at the
   // painting, the keep-out kept room for a second line one frame after it stopped (a review).
   if(waveDisplayTimer>0)waveDisplayTimer-=1/60;
-  const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
+  const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:mission?(bannerSub?1:0):waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
   if(bnOn&&nk<IND_KEEP_MAX){bannerExtent();const sub=bnSub,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
     K[nk*4]=cx-bw;K[nk*4+1]=cy-140-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?cy-110+_bn.cd+3:sub===1?cy-110+_bn.ad+3:cy-140+_bn.td+3;nk++}
+  if(mission&&nk<IND_KEEP_MAX){const o=objectiveBox(w,h),b=nk++*4;K[b]=o.x;K[b+1]=o.y;K[b+2]=o.x+o.w;K[b+3]=o.y+o.h}
   // The heading tape (its box and the caret under it) and the radar's disc, 3 px clear all
   // round (everything the radar draws is inside it), both drawn after the indicators.
   K[nk*4]=cx-151;K[nk*4+1]=7;K[nk*4+2]=cx+151;K[nk*4+3]=39;nk++;
@@ -4811,7 +5501,7 @@ function drawHUD(){
   hud.fillStyle=empty?(blink?'transparent':HUD_BAD):HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-42);
   hud.fillStyle=player.flares>0?HUD_TXT:HUD_BAD;hud.fillText(`${player.flares}`,180,-25);
   hud.textAlign='left';
-  let sk='HOLD F TO LOCK';hud.fillStyle=HUD_DIM;
+  let sk=ctl.by==='mouse'?'RIGHT BTN TO LOCK':ctl.by==='pad'?'HOLD X TO LOCK':'HOLD F TO LOCK';hud.fillStyle=HUD_DIM;
   if(empty){sk='NO MISSILES';hud.fillStyle=blink?'transparent':HUD_BAD}
   else if(seekerState==='search'){sk='SEARCHING';hud.fillStyle=HUD_TXT}
   else if(seekerState==='range'){sk='OUT OF RANGE';hud.fillStyle=HUD_WARN}
@@ -4823,10 +5513,10 @@ function drawHUD(){
   hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
   hud.fillStyle=HUD_SCRIM;hud.fillRect(-HUD_PW,-HUD_RH,HUD_PW,HUD_RH);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SCORE',-178,-65);hud.fillText('KILLS',-178,-49);hud.fillText('TIME',-178,-33);hud.fillText('HULL',-178,-10);
-  hud.font=HFB[14];hud.fillStyle=HUD_TXT;hud.fillText(`WAVE ${waveNumber}`,-178,-86);
-  const remaining=waveTotal-waveKilled,elapsed=Math.floor(gameTime),hpR=Math.max(player.hp/MAX_PLAYER_HP,0);
+  hud.font=HFB[14];hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,-178,-86);
+  const remaining=mission?mission.queue.length+enemies.length:waveTotal-waveKilled,elapsed=Math.floor(gameTime),hpR=Math.max(player.hp/MAX_PLAYER_HP,0);
   hud.font=HF[12];hud.textAlign='right';
-  if(waveState==='active'){hud.fillStyle=remaining>0?HUD_WARN:HUD_OK;hud.fillText(`${remaining} LEFT`,-10,-86)}
+  if(mission?mission.state==='fight':waveState==='active'){hud.fillStyle=remaining>0?HUD_WARN:HUD_OK;hud.fillText(`${remaining} LEFT`,-10,-86)}
   hud.fillStyle=HUD_TXT;hud.fillText(`${score}`,-10,-65);hud.fillText(`${kills}`,-10,-49);
   hud.fillText(`${String(Math.floor(elapsed/60)).padStart(2,'0')}:${String(elapsed%60).padStart(2,'0')}`,-10,-33);
   hud.fillText(`${Math.round(hpR*100)}%`,-10,-10);hud.textAlign='left';
@@ -4834,37 +5524,9 @@ function drawHUD(){
   hud.fillStyle=hpR>.5?HUD_OK:hpR>.25?HUD_WARN:HUD_BAD;hud.fillRect(-143,-19,90*hpR,8);
   hud.restore();
 
-  // ── RADAR (bottom centre) ──
-  // Nose up, looking straight down: contacts are placed by the heading alone. They used to be
-  // placed along the jet's own right and forward axes, so in a 90 degree bank, mid-turn, one
-  // level with the jet and off to the side was drawn on the centre line.
-  const rR=85,rX=cx,rY=h-105,radarRange=3000;
-  let fX=_fwd.x,fZ=_fwd.z;
-  if(Math.hypot(fX,fZ)<.2){_hudV.set(0,_fwd.y>0?-1:1,0).applyQuaternion(playerJet.quaternion);fX=_hudV.x;fZ=_hudV.z}   // near vertical: by the canopy
-  { const n=Math.hypot(fX,fZ)||1;fX/=n;fZ/=n }
-  hud.fillStyle=HUD_SCRIM;hud.beginPath();hud.arc(rX,rY,rR+2,0,Math.PI*2);hud.fill();
-  hud.strokeStyle='rgba(168,222,238,.42)';hud.lineWidth=1.5;hud.beginPath();hud.arc(rX,rY,rR,0,Math.PI*2);hud.stroke();
-  hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;
-  for(let i=1;i<3;i++){hud.beginPath();hud.arc(rX,rY,rR*i/3,0,Math.PI*2);hud.stroke()}
-  hud.beginPath();hud.moveTo(rX-rR,rY);hud.lineTo(rX+rR,rY);hud.moveTo(rX,rY-rR);hud.lineTo(rX,rY+rR);hud.stroke();
-  hud.fillStyle=HUD_DIM;hud.font=HF[10];hud.fillText('1',rX+3,rY+rR/3-3);hud.fillText('2 km',rX+3,rY+rR*2/3-3);
-  // North is wherever it is from the nose: forward is up, right is (-fZ, fX).
-  hud.textAlign='center';hud.fillText('N',rX-fX*76,rY+fZ*76+3.5);hud.textAlign='left';
-  hud.fillStyle=HUD_TXT;hud.beginPath();hud.moveTo(rX,rY-6);hud.lineTo(rX-4,rY+4);hud.lineTo(rX+4,rY+4);hud.closePath();hud.fill();
-  // Enemies: triangles pointing the way each is flying.
-  for(const e of enemies){if(!e.alive)continue;const px=e.mesh.position.x-playerJet.position.x,pz=e.mesh.position.z-playerJet.position.z;
-    if(px*px+pz*pz>radarRange*radarRange)continue;
-    const ex=rX+(pz*fX-px*fZ)/radarRange*rR,ey=rY-(px*fX+pz*fZ)/radarRange*rR;
-    _hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
-    hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
-    hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5);hud.lineTo(-3.2,3.2);hud.lineTo(3.2,3.2);hud.closePath();hud.fill();hud.restore();
-    if(px*px+pz*pz<640000&&Math.sin(Date.now()*.008)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7,0,Math.PI*2);hud.stroke()}}
-  // Missiles in flight: diamonds, grey once they have lost their target.
-  for(const m of missilePool){if(!m.userData.active)continue;const px=m.position.x-playerJet.position.x,pz=m.position.z-playerJet.position.z;
-    if(px*px+pz*pz>radarRange*radarRange)continue;
-    const mx=rX+(pz*fX-px*fZ)/radarRange*rR,my=rY-(px*fX+pz*fZ)/radarRange*rR;
-    hud.fillStyle=m.userData.tracking?'#ffe14d':'#8a8f94';hud.beginPath();
-    hud.moveTo(mx,my-3);hud.lineTo(mx+3,my);hud.lineTo(mx,my+3);hud.lineTo(mx-3,my);hud.closePath();hud.fill()}
+  if(mission)drawObjective(w,h);
+  // The radar, bottom centre; in the cockpit it is the panel's middle screen instead.
+  if(!settings.cockpit)drawRadar(hud,cx,h-105,85);
 
   if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,60);hud.textAlign='left'}
   if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[1],cx,80);hud.textAlign='left'}
@@ -4888,7 +5550,7 @@ function drawHUD(){
     hud.textAlign='center';hud.font=HFB[20];hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.shadowColor='#ff0000';hud.shadowBlur=12;hud.fillText(`MISSILE ${Math.round(missileThreat)}m`,cx,y0+20);hud.shadowBlur=0;
     hud.font=HFB[13];hud.fillStyle=player.flares>0?'#fd6':'#f44';
-    hud.fillText(player.flares>0?`C — FLARES (${player.flares})`:'NO FLARES — BREAK',cx,y0+37);hud.textAlign='left';
+    hud.fillText(player.flares>0?`${ctl.by==='pad'?'B':'C'} — FLARES (${player.flares})`:'NO FLARES — BREAK',cx,y0+37);hud.textAlign='left';
     hud.save();hud.translate(cx,cy);hud.rotate(mslA);hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.beginPath();hud.moveTo(0,-78);hud.lineTo(-9,-62);hud.lineTo(9,-62);hud.closePath();hud.fill();hud.restore()}
 
@@ -4918,9 +5580,28 @@ function drawHUD(){
 }
 
 /* ═══════════════════ GAME STATE ═══════════════════ */
-function checkGameOver(){if(player.hp<=0&&!gameOver){gameOver=true;snd.silence();deathCamTimer=3;deathCamCenter.copy(playerJet.position);deathCamAngle=0;
+// The game ends three ways: 'dead', 'lost' (the ship we were guarding went down) and 'won'. Each
+// has three seconds of an orbiting camera, round the wreck, the ship or the jet flying home,
+// before the screen that says so.
+function endGame(kind){
+  if(gameOver)return;
+  gameOver=true;endKind=kind;snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
+  deathCamCenter.copy(kind==='lost'?mission.ally.mesh.position:playerJet.position);
+  if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);saveProgress()}
+  if(!mission){progress.best=Math.max(progress.best,score);progress.wave=Math.max(progress.wave,waveNumber);saveProgress()}
+  if(kind!=='dead')return;
+  rumble(600,1,1);
   spawnExplosion(playerJet.position,60,emitters.explosion,_tmpV1.copy(player.velocity).multiplyScalar(player.onGround?.1:.5));
-  spawnDebris(playerJet.position,8,_tmpV1,burntGrey);snd.explosion(playerJet.position,2);playerJet.visible=false}}
+  spawnDebris(playerJet.position,8,_tmpV1,burntGrey);snd.explosion(playerJet.position,2);playerJet.visible=false}
+function checkGameOver(){if(mission&&mission.state==='won')player.hp=Math.max(player.hp,1);else if(player.hp<=0)endGame('dead')}
+function endCamera(dt){
+  const u=(3-deathCamTimer)/3,R=endKind==='lost'?420:endKind==='won'?95:60+u*40,up=endKind==='lost'?130:20+u*15;
+  deathCamTimer-=dt;deathCamAngle+=dt*(endKind==='dead'?1.5:.5);runTimers(dt);updateHulks(dt);
+  if(endKind==='won'){player.velocity.y=Math.max(player.velocity.y,30);playerJet.position.addScaledVector(player.velocity,dt);deathCamCenter.copy(playerJet.position);updateTerrain(playerJet.position.x,playerJet.position.z)}
+  camera.position.set(deathCamCenter.x+Math.cos(deathCamAngle)*R,deathCamCenter.y+up,deathCamCenter.z+Math.sin(deathCamAngle)*R);
+  camera.position.y=Math.max(camera.position.y,getGroundHeight(camera.position.x,camera.position.z)+6);
+  camera.lookAt(deathCamCenter);
+  if(deathCamTimer<=0)showEnd()}
 
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
 function resetGame(){player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
@@ -4932,18 +5613,69 @@ function resetGame(){player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
   waveDisplayText='WAVE 1';waveDisplayTimer=3;
+  chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=head.g=head.side=0;ctl.by='keys';
   deathCamTimer=0;killNotifications.length=0;resetContrails();player.contrail=null;player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
-  for(const e of enemies)scene.remove(e.mesh);enemies.length=0;
+  for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
+  if(mission&&mission.ally)scene.remove(mission.ally.mesh);mission=null;endKind='dead';bannerSub='';
   resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(wreckPool);
   document.getElementById('game-over').style.display='none';
   document.getElementById('pause').style.display='none';
   clock=new THREE.Clock()}
 
-function startGame(){try{snd.init()}finally{resetGame()}}
-document.getElementById('blocker').addEventListener('click',()=>{document.getElementById('blocker').style.display='none';gameStarted=true;startGame()});
-document.getElementById('game-over').addEventListener('click',startGame);
-document.getElementById('pause').addEventListener('click',()=>{togglePause()});
+function startGame(){try{snd.init()}finally{resetGame();if(selected>=0)startMission(MISSIONS[selected]);lockMouse()}}
+
+/* ═══════════════════ SCREENS ═══════════════════ */
+// The start, pause and end screens. A click anywhere on one does the obvious thing (launch,
+// resume, on to the next); cards, options and buttons are the exceptions. The options and the
+// table of controls are written once, here, into both the start and the pause screen.
+const $=id=>document.getElementById(id),show=(id,on)=>{$(id).style.display=on?'flex':'none'};
+const CONTROLS=[['Throttle up / down','W / S','Wheel','RT / LT'],['Nose down / up','↑ / ↓','2:Point where to fly','Left stick'],['Roll','← / →',null,'Left stick'],['Yaw','A / D','','LB / RB'],
+  ['Guns','SPACE','Left button','A'],['Lock on; fires when locked','hold F','hold right button','hold X'],['Flares, against a missile','C','Middle button','B'],
+  ['Cockpit or chase view','V','','Press right stick'],['Camera on the target','T','','Y'],['Next target','TAB','','D-pad right'],['Look round','','','Right stick'],['Volume, mute','− / +, M','',''],['Pause','ESC','','Start']];
+const MEDALS=['','BRONZE','SILVER','GOLD'],medal=n=>n?`<i class="medal m${n}"></i>${MEDALS[n]}`:'';
+function drawOptions(){
+  const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
+  const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
+    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']]);
+  for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
+function drawMenu(){
+  const next=nextMission(),card=(i,no,name,brief,mark)=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p><em>${mark}</em></button>`;
+  $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]))).join('')+
+    card(-1,'∞','SURVIVAL','Wave after wave, each harder than the last, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'');
+  $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
+function launch(i){selected=i;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
+function toMenu(){show('game-over',false);show('pause',false);snd.silence();if(paused){paused=false}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
+function showEnd(){
+  const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+  $('end-title').textContent=won?'MISSION COMPLETE':endKind==='lost'?`${m.ally.name} LOST`:'AIRCRAFT DESTROYED';$('game-over').classList.toggle('won',won);
+  $('end-medal').innerHTML=won?medal(m.medal):'';$('final-score').textContent=score;
+  $('end-stats').textContent=(m?`${m.def.name}   `:`WAVE ${waveNumber}   `)+`${kills} KILLS   ${mm(m?m.time:gameTime)}`+(won?`   (GOLD: ${mm(m.def.par)}, ${m.ally?'SHIP UNHURT':'60% HULL'})`:!m&&progress.best?`   BEST ${progress.best}, WAVE ${progress.wave}`:'');
+  $('end-go').textContent=won?(selected+1<MISSIONS.length?`[ CLICK FOR ${MISSIONS[selected+1].name} ]`:'[ CLICK FOR SURVIVAL ]'):'[ CLICK TO RESTART ]';show('game-over',true)}
+function endClick(){if(endKind==='won')launch(selected+1<MISSIONS.length?selected+1:-1);else launch(selected)}
+$('blocker').addEventListener('click',()=>launch(nextMission()));
+$('game-over').addEventListener('click',endClick);
+$('pause').addEventListener('click',()=>{togglePause()});
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();b.blur();const d=b.dataset;
+  if(d.fly!==undefined)launch(+d.fly);
+  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';drawOptions()}
+  else if(d.sens){settings.sens=Math.round(THREE.MathUtils.clamp(settings.sens+.1*d.sens,.3,3)*10)/10;saveSettings();drawOptions()}
+  else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu()},true);
+// Enter on the keyboard, and A or Start on the pad, do what a click on the screen does.
+const screenUp=()=>['blocker','game-over','pause'].find(id=>getComputedStyle($(id)).display!=='none');
+function menuGo(){const id=screenUp();if(id)$(id).click()}
+window.addEventListener('keydown',e=>{if(e.code==='Enter'&&!e.repeat&&screenUp()){e.preventDefault();menuGo()}});
+for(const el of document.querySelectorAll('.controls-box'))el.innerHTML='<table><tr><th></th><th>KEYS</th><th>MOUSE</th><th>GAMEPAD</th></tr>'+CONTROLS.map(([what,...by])=>`<tr><td>${what}</td>${by.map(b=>b===null?'':b[1]===':'?`<td rowspan="${b[0]}">${b.slice(2)}</td>`:`<td>${b}</td>`).join('')}</tr>`).join('')+
+  '</table><p>12 missiles in the rack, +2 per kill. Missiles and flares (8 salvos) are reloaded when a wave or a phase is cleared.</p>';
+drawMenu();
+// Behind the start screen the jet flies a wide circle with the camera going slowly round it.
+function menuCamera(dt){
+  menuT+=dt;const q=playerJet.quaternion,a=menuT*.05;q.setFromAxisAngle(_axisY,a).multiply(_tmpQ.setFromAxisAngle(_axisZ,.28));
+  playerJet.position.set(Math.cos(a)*3000-3000,820,-Math.sin(a)*3000);
+  const c=menuT*.11+2.2;camera.position.set(Math.sin(c)*74,16+8*Math.sin(menuT*.07),Math.cos(c)*74).add(playerJet.position);
+  camera.fov=46;camera.updateProjectionMatrix();camera.lookAt(playerJet.position);
+  updateTerrain(playerJet.position.x,playerJet.position.z);updateClouds(playerJet.position.x,playerJet.position.z,dt)}
+let menuT=0;
 
 /* ═══════════════════ INIT ═══════════════════ */
 updateTerrain(0,0);initClouds();
@@ -5401,6 +6133,7 @@ function updateWorldAnchors(elapsed){
   sunLight.target.position.copy(playerJet.position);
 }
 function animate(){requestAnimationFrame(animate);
+  pollPad();
   if (paused) { updateWorldAnchors(clock.getElapsedTime()); drawHUD(); composer.render(); return; }
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
   if(gameStarted&&!gameOver){
@@ -5411,12 +6144,9 @@ function animate(){requestAnimationFrame(animate);
     checkGameOver();
     syncParticleBatches();
   } else if(gameOver&&deathCamTimer>0){
-    deathCamTimer-=dt;deathCamAngle+=dt*1.5;const oD=60+((3-deathCamTimer)/3)*40;
-    camera.position.set(deathCamCenter.x+Math.cos(deathCamAngle)*oD,deathCamCenter.y+20+((3-deathCamTimer)/3)*15,deathCamCenter.z+Math.sin(deathCamAngle)*oD);
-    camera.lookAt(deathCamCenter);updateParticles(dt);updateDebris(dt);
+    updateParticles(dt);updateDebris(dt);endCamera(dt);
     syncParticleBatches();
-    if(deathCamTimer<=0){document.getElementById('final-score').textContent=score;document.getElementById('game-over').style.display='flex'}
-  }
+  } else if(!gameStarted)menuCamera(dt);
   snd.updateListener(camera,dt);
   stepTerrainBuild();
   stepVegetationBuild();

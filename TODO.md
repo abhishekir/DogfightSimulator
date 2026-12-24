@@ -75,15 +75,21 @@ Line numbers drift; search by symbol name.
 
 Where the gameplay lives, for anyone changing how the game plays:
 
+- **Two games.** `mission` is null in the endless waves and holds the mission being flown
+  otherwise; `updateEnemies` runs one or the other (`runMission`). See "Reference:
+  missions, enemy types and difficulty".
 - **Waves** (`updateEnemies`, `getWaveConfig`). Wave *w* has `min(2 + w, 10)`
   enemies, at most 8 alive at once, spawned 0.8–1.2 s apart and 1,500–2,300 m
   out. Each wave adds 8 m/s of enemy speed and 5 HP to the base 40, and raises
-  the floor of their aggression and skill by 0.07, up to 0.7. A 3 s intermission
+  the floor of their aggression and skill by 0.1, up to 0.8. From wave 2 every
+  third enemy is an interceptor, and every fifth wave brings an ace
+  (`waveKind`). A 3 s intermission
   comes before each wave; clearing one restores 25 hull and refills the missile
   rack.
 - **Enemy behaviour** (`updateEnemies`). A state machine built to avoid turn
   fights. *inbound* sets up ahead of the player. *attack* flies a committed pass
-  at a fixed aim point, shooting inside 500 m when nearly facing the player.
+  at a fixed aim point, shooting inside 600 m (`ENEMY_GUN_RANGE`) when nearly
+  facing the player.
   After the merge, *extend* runs straight, at least 140 m/s faster than the
   player (650 m/s at most), for 3–4 s and until it is 700 m away. *reposition*
   sets up the next pass in the player's forward view.
@@ -107,8 +113,12 @@ Where the gameplay lives, for anyone changing how the game plays:
   speed, so the two can lead each other upward. With enemies that turn within
   limits they did: the person-like pilot's fight drifted to 10–60 km. Above
   2,500 m over the ground the enemies now set up below the player instead, up
-  to 800 m below, and extend level or downward. `soak.mjs` reports the
-  player's altitude, so drift shows in the figures.
+  to 800 m below, and extend level or downward. That was not enough: one that
+  attacked from below went on upward after the pass at 400 m/s, the player
+  followed, and a fight reached 32 km. `levelOff` now caps how steeply the way
+  out of a pass or an evasion may climb: freely at `FIGHT_AGL`, level 1.5 km
+  above it, downward beyond. `soak.mjs` reports the player's altitude, so drift
+  shows in the figures.
 - **Flares** (`dropFlares`, `updateFlares`). A salvo is two decoys that shed
   the aircraft's speed, fall and burn out in about 2.6 s. Every missile
   tracking the aircraft that dropped it, within 2 km and with a flare inside
@@ -135,23 +145,26 @@ Where the gameplay lives, for anyone changing how the game plays:
   enemy rounds within 120 m.) `.github/tools/flares.mjs` measures what flares
   do, both ways.
 - **Damage.** The player has 100 HP. An enemy round costs 5, an enemy missile
-  30, and touching the terrain is fatal in under half a second. A player round
+  30 (both scaled by the difficulty), and touching the terrain is fatal in under half a second. A player round
   does 2.5 (`GUN_DAMAGE`), so a wave-1 enemy takes 16 hits; a missile does 50,
   which kills outright through wave 3. An aircraft trails smoke in proportion to
   the damage it has taken, readable from about 1 km (`emitWound`).
 - **Scoring and resupply** (`killEnemy`). A gun kill scores 100 and a missile
-  kill 200. Every kill adds 2 missiles, up to 12.
+  kill 200, times the type's and the difficulty's `worth`. Every kill adds 2 missiles, up to 12.
 - **Flight and weapons** (`updatePlayer`). Roll, pitch and yaw are rates driven
-  by the keys, and `.github/tools/handling.mjs` measures them in the game loop.
-  Roll approaches `ROLL_RATE` (210°/s) at `ROLL_RESPONSE` (15/s), integrated
-  exactly over each step: 90° from wings level in 0.5 s at any frame rate.
-  Pitch peaks at 60°/s and yaw at 33°/s, still on the old per-frame update (a
-  push each frame and an 8% decay), so they run a few percent slower at 30 fps;
-  see "The flight model allows 30+ G". ↓ pulls the
+  by `ctl`, which the keys, the mouse and the gamepad all fill ("Reference:
+  controls and views"), and `.github/tools/handling.mjs` measures them in the
+  game loop. Each approaches its rate exponentially, integrated exactly over
+  each step (`axisStep`), so they are the same at any frame rate: roll
+  `ROLL_RATE` (210°/s) at `ROLL_RESPONSE` (15/s), 90° from wings level in 0.5 s;
+  pitch `PITCH_RATE` (60°/s) and yaw `YAW_RATE` (33°/s) at `STICK_RESPONSE`
+  (5/s), the rates and lag the old per-frame update had at 60 fps. ↓ pulls the
   nose up and ↑ pushes it down, as in a flight sim, and the start and pause
   screens say so. Throttle sets the target
   speed directly, 40–450 m/s. A missile locks after F is held for 1.5 s with a
-  target within about 32° of the nose and 1,500 m (`LOCK_CONE`, `LOCK_RANGE`),
+  target within about 32° of the nose and 1,500 m (`LOCK_CONE`, `lockRange`;
+  2,200 m for a bomber, 3,000 m for a ship: inside 1,500 m a run on a ship had
+  time for one missile),
   and leaves only on a lock: with nothing in the seeker no lock builds, and a
   lock lost before it completes starts again. (Holding F with nothing locked
   used to fire unguided every half second; a quarter of the person-like pilot's
@@ -435,7 +448,7 @@ free (`HIT_SPARK_FLOOR`).
 What is left:
 
 - **The strength, by play.** The values are a first choice. Make the pull's
-  rate and cone, and the round assist's cone, a setting ("Settings screen"),
+  rate and cone, and the round assist's cone, a setting ("More settings"),
   from off to strong, and keep what a person can feel without the gun aiming
   itself.
 - **Hit tolerance** growing with range, the third option above, is not done.
@@ -989,27 +1002,7 @@ overdraw.
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it. The same for `MSAA_SAMPLES`.
 
-### 5. Cockpit view — P3
-
-There is one chase camera (`camOff`, `camLookOff`) and nothing else. A cockpit
-or virtual-cockpit view would change how the game reads more than any other
-single addition, and the canopy, coaming and instrument shroud geometry are
-already modelled. Before starting:
-
-- The canopy is deliberately opaque (`canopyMat`) so the chase camera never
-  sorts through it. A cockpit view needs it genuinely transparent, which means
-  dealing with the sort order that decision was avoiding.
-- The HUD is drawn to a 2D canvas overlay. A cockpit view wants it projected
-  onto a combining glass in world space instead, or it will look pasted on.
-- A view toggle needs the camera smoothing to stay frame-rate independent; use
-  `smoothT`, never `lerp(a, b, k * dt)`.
-- The listener follows the camera, so the player's own engine — dry, heard from
-  the chase position — wants a muffled, interior variant in the cockpit.
-
-**Done when:** a key toggles views, the canopy is transparent from inside
-without sorting artefacts, and the HUD sits on the combiner.
-
-### 6. The player's jet does not look like an F-22 — P3
+### 5. The player's jet does not look like an F-22 — P3
 
 The first playtest found the player's aircraft still does not look like an
 F-22, in its shape or in how its control surfaces move. What
@@ -1077,7 +1070,7 @@ What to do:
   (`scene.mjs` or a script like it).
 - The smoke test, the soak and the gunsight check pass.
 
-### 7. Battle damage on the airframe — P3
+### 6. Battle damage on the airframe — P3
 
 Damage shows as smoke, and near the end flame, from the tail ("Reference:
 explosions, smoke and contrails"), and a kill leaves the aircraft's own nose,
@@ -1099,7 +1092,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 8. Time of day — P3
+### 7. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1124,7 +1117,7 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 9. Wingtip vortices and contrail polish — P3
+### 8. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** (`updatePlayer`, `// Wing vapor`) streams from both of the
 player's wingtips above 3 G, thicker, larger and longer-lived up to 7 G. Every
@@ -1143,7 +1136,7 @@ aircraft draws one contrail, from its centreline. Remaining:
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
 still grows with G, and the wingtip positions come from the wing geometry.
 
-### 10. More aircraft: sixth-generation designs — P3
+### 9. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1171,7 +1164,7 @@ pixel-identical render (`.github/tools/scene.mjs`), before adding anything.
 "The player's jet does not look like an F-22" needs this definition too, so the
 definition step comes before either: definition, then the F-22, then the new
 types.
-Then add the new types, and an aircraft choice (see "Settings screen").
+Then add the new types, and an aircraft choice (see "More settings").
 
 The two designs wanted are sixth-generation, and both are largely unknown in
 public, so treat the shapes as interpretations, not replicas:
@@ -1198,7 +1191,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 11. The flight model allows 30+ G — P4 (decision)
+### 10. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1206,11 +1199,8 @@ which at 300 m/s is about 32 G. That is the arcade
 handling working as built, not a bug, but it sits oddly next to realistic
 airspeed, cannon and missile cues. Decide whether to cap turn rate by speed (a
 real fighter manages about 9 G) or to leave it and stop showing the number.
-It is the same knob as roll, on the pitch axis. Roll has been rewritten as a
-frame-rate-independent approach to a target rate (`ROLL_RATE`, `ROLL_RESPONSE`,
-90° in 0.5 s); pitch and yaw still use the old frame-rate-dependent update, so
-whatever is decided here should move them to the same form. Also open with it:
-whether roll should slow with airspeed.
+The knob is `PITCH_RATE`. Also open with it: whether roll should slow with
+airspeed.
 
 **The roll rate itself is not settled.** 210°/s meets "90° in half a second",
 but two things suggest it is too quick:
@@ -1242,20 +1232,23 @@ but two things suggest it is too quick:
   worse has not been isolated.
 
 So choose `ROLL_RATE` and `ROLL_RESPONSE` by play, with a roll sensitivity
-setting ("Settings screen"). The measurements support trying a lower rate such
+setting ("More settings"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 12. Settings screen — P4
+### 11. More settings — P4
 
-There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
-(`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
-other work wants:
+The start and pause screens set the difficulty, the view, mouse flight, its
+speed and which way is up (`settings`, `drawOptions`), kept across a reload.
+Volume and mute are keys only (`-`/`+`, `M`), and the graphics options
+(`USE_VOLUMETRIC_CLOUDS`, `MSAA_SAMPLES`, pixel ratio) are constants in the
+source. Still wanted:
 
 - **Pitch keys.** ↑ pushes the nose down and ↓ pulls it up, as a stick does
   (`updatePlayer`, the `pI` line), and the start and pause screens say so. Offer
-  the other convention, ↑ for nose up, as an option, and have both screens
-  describe whichever is chosen. `ui-test.mjs` checks that the keys do what the
+  the other convention, ↑ for nose up, as an option (the one there now inverts
+  the mouse and the stick only), and have both screens describe whichever is
+  chosen. `ui-test.mjs` checks that the keys do what the
   screens say ("↑ pushes the nose down"); it will need to follow the option.
 - **Roll sensitivity**, a slider, reachable from the pause menu. The first
   playtest found the 210°/s roll a bit too twitchy, and the person-like pilot's
@@ -1268,12 +1261,11 @@ other work wants:
 - The aircraft ("More aircraft: sixth-generation designs").
 - The time of day ("Time of day").
 
-**Done when:** a settings screen, reachable from the start and pause screens,
-sets volume, mute, the graphics options and whichever of those other settings
-exist; they persist across a reload as volume does now, and `ui-test.mjs`
-covers them.
+**Done when:** the two screens set volume, mute, the graphics options and
+whichever of those other settings exist; they persist across a reload, and
+`ui-test.mjs` covers them.
 
-### 13. Cloud and water quality — P4
+### 12. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1282,7 +1274,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 14. Small things to keep in mind — P4
+### 13. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1306,6 +1298,91 @@ covers them.
 - **Missile motors never burn out** (`motor` ramps to 1 and stays), so the
   motor sound runs for the missile's whole life. If burnout is modelled, cut
   the roar to a tail there.
+
+---
+
+## Reference: controls and views
+
+**One stick, three devices.** Keys, mouse and gamepad fill `ctl` (pitch, yaw,
+roll, throttle, three held buttons), and `updatePlayer` flies from that alone.
+Whichever device last moved the stick has it (`ctl.by`), so there is no mode to
+choose; an idle pad or mouse changes nothing, and the keys fly exactly as they
+did before there was anything else (`controls.mjs` checks it).
+
+- **Mouse** (`moveAim`, `flyToAim`). The mouse moves an aim point in the world,
+  drawn as a ring, and the game flies the jet to it: pitch and yaw close the
+  angle, the bank follows the turn, and the wings come level when it is there. It uses the keys' own rates and no
+  others, so it turns no faster than a perfect hand on the keys. The aim stays
+  within 30° of the nose. 15° takes 0.87 s and 28° 1.08 s, at 60 and 30 fps
+  alike, with no overshoot past 1°.
+- **The browser holds the pointer** (pointer lock) while a game runs. Esc is
+  the browser's own way out and the page never sees the key, so losing the
+  pointer pauses the game. The event that says so arrives late, sometimes after
+  the game has run on and asked for it back, so only a pointer that was held
+  (`mouse.held`) and that the game did not let go of itself (`mouse.letGo`)
+  counts. Two earlier versions got this wrong, and a quick pause and resume left
+  the game paused. Headless Chromium runs the page about four times slower while
+  it holds the pointer, so `lib.mjs` stops the stepper from taking it.
+- **Gamepad** (`pollPad`, the standard mapping), read every frame, paused or
+  not, with rumble on hits. Not tried on a real pad: the checks feed the game a
+  made-up one.
+
+**Views.** V swaps the chase camera for the cockpit, T puts either on the
+target (`targetView`), Tab picks the next target, and the pad's right stick
+looks round. `.github/tools/views.mjs` checks all of it.
+
+- **Cockpit** (`cockpit`, `cockpitCamera`): a frame, panel, seat rails and a
+  combining glass, fixed to the jet and drawn only from inside; the jet's own
+  canopy is hidden there. The panel is a canvas redrawn 20 times a second.
+- **The glass** (`drawGlass`) carries the pitch ladder, flight-path marker, gun
+  cross and speed and height. A symbol is put where the line from the pilot's
+  eye to what it stands for crosses the glass (`glassDir`), so it lies on that
+  thing whatever the head does; the check is zero error in 60 placements. The
+  flat HUD drops what the glass and the panel already show.
+- **Target camera**: behind the jet as seen from the target. It turns at most
+  200°/s, goes round the jet and never nearer than 40 m, moves in before it is
+  lifted over a hill, and when the target dies waits 1.1 s, then goes on to the
+  next. In the cockpit it turns the pilot's head instead, which leans to see
+  past the seat.
+- **Sound in the cockpit** (`setCabin`): what is outside comes through the
+  canopy with its top taken off, 8.3 dB down for the engine, 10.8 for the gun
+  and 4.5 for an explosion; the headset tones do not change.
+
+---
+
+## Reference: missions, enemy types and difficulty
+
+**Enemy types** (`ENEMY_TYPES`) are rows of one table: what each adds to the
+wave's hull, speed and skill, how hard it turns, its missiles, flares, size and
+worth. `spawnEnemy(config, kind)` makes one.
+
+- *Fighter*: the enemy there always was.
+- *Interceptor*: 60 m/s faster, three quarters of the turn, attacks from 2,100 m
+  with pairs of missiles 0.9 s apart, so that one salvo of flares does not
+  answer both, and breaks away at 420 m.
+- *Ace*: twice a wave-1 fighter's hull, 12% more turn, six salvos of flares.
+- *Bomber* (`flyBomber`): 110 m long, flies straight for the ship, releases one
+  missile and leaves; a tail turret inside 750 m.
+- *Frigate* (`sailShip`): 190 m, under way at 6 m/s in water checked to be deep
+  enough; a turret inside 1,300 m and a missile every 8–13 s at a player above
+  40 m. Flying into it is fatal. It burns and sinks over half a minute.
+
+A hit on a big one is tested against a line along its length (`touches`).
+
+**Missions** (`MISSIONS`) are a brief and a list of phases, each an order and
+what to spawn; `runMission` moves on when a phase's enemies are gone (and no
+missile is still on its way to the ship being guarded). A cleared phase
+resupplies. A rack with fewer than two missiles gets one back every 14 s
+(`REARM`), because a last phase could otherwise leave the player with the gun
+alone for good. Medals: bronze for winning, one more for the time (`par`), one
+more for an unhurt ship or 60% hull. They are kept in `localStorage`
+(`skystrike.progress`) with the best survival score. Adding a mission is adding
+a row; `missions.mjs` picks it up.
+
+**Difficulty** (`DIFFICULTY`) scales four things: damage taken, how well enemies
+lead, the pauses between their bursts and missiles, and score.
+
+@@FIGURES@@
 
 ---
 

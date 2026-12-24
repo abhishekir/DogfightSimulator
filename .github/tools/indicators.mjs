@@ -89,6 +89,8 @@
 import { join } from 'node:path';
 import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 
+// --cases a,b: these alone, without the sweep and the checks after it.
+const ONLY = arg('cases', null);
 const SIZES = arg('sizes', '800x600,1366x625,1280x720').split(',').map(s => s.split('x').map(Number));
 const DEFAULT_SIZES = new Set(['800x600', '1366x625', '1280x720']);
 const RENDER = !flag('no-render');
@@ -153,6 +155,11 @@ const transform = html => {
   // or with t left on its timer. n kill notifications, fresh.
   kills(n){ killNotifications.length=0; for(let k=0;k<n;k++) addKillNotification(100*(k+1), 2); },
   banner(text, state, t){ waveDisplayText=text||''; waveDisplayTimer=text?t||3:0; if(state) waveState=state; },
+  // A mission with a ship to guard, half way through its first phase: its panel, its banner's
+  // second line and the ship's marks. mission(null) puts the endless game back.
+  mission(i){ if(i===null||typeof MISSIONS==='undefined'){ if(typeof MISSIONS!=='undefined'){mission=null;bannerSub=''} return; }
+    const mesh=new THREE.Group(); mesh.position.copy(playerJet.position).add(new THREE.Vector3(900,-800,-2500));
+    mission={def:MISSIONS[i],phase:0,state:'fight',t:0,time:60,queue:[],delay:0,ally:{mesh,alive:true,hp:60,name:MISSIONS[i].ally,velocity:new THREE.Vector3()}}; bannerSub=MISSIONS[i].phases[1].say; },
   draw(render){ drawHUD(); if(render) composer.render(); },
   sight: gunSight, nearest: findNearestEnemy,
   // For the allocation check, with two keep-out boxes set below the cross so that the
@@ -250,6 +257,10 @@ const CASES = {
   // the heading tape): the second arc out once stepped off the screen (review).
   close180: { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [180, 300 + 20 * k] }))] },
   close0: { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [0, 300 + 20 * k] }))] },
+  // In a mission: its panel, top left, with contacts up and to the left, towards it, and the
+  // banner with the phase's order under it.
+  mission: { mission: 1, list: [285, 300, 315, 330, 345].map((b, k) => ({ cam: [b, 300 + 200 * k] })) },
+  missionbanner: { mission: 1, banner: ['SHIELD', 'active'], list: [{ at: [30, 0, 1200], dir: 0 }, { at: [30, -300, 900] }, { cam: [8, 700] }] },
   // A count whose arc is on INCOMING's box, with a target at 100 m (review).
   labelbox: { warn: 'i', list: [{ at: [100, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [150, 300 + 20 * k] }))] },
   // Two counts drawn on each other (review): level at half throttle, both warnings and the
@@ -282,11 +293,11 @@ const installSnap = () => p.evaluate(() => { window.__x.snap = (list, warn, bann
     e.velocity.set(0, 0, -150).applyQuaternion(j.quaternion); e.mesh.quaternion.copy(j.quaternion); e.mesh.updateMatrixWorld(); }
   if (!pose) X.snapCam();
   X.threat((warn || '').includes('i'), (warn || '').includes('m') ? 1400 : 0); if (pose && pose.msl) X.mslDir(pose.msl);
-  X.banner(...(banner || [])); X.kills(kills || 0);
+  X.banner(...(banner || [])); X.kills(kills || 0); if (window.__mission != null) X.mission(window.__mission);
   window.__rec = { strokes: [], boxes: [], labels: [], paints: [] }; X.draw(render); const rec = window.__rec; window.__rec = null;
   // The game's own keep-out rectangles from that frame.
   const keeps = []; for (let b = 0; b < (I.nk || 0); b++) keeps.push({ x0: X.keep[4 * b], y0: X.keep[4 * b + 1], x1: X.keep[4 * b + 2], y1: X.keep[4 * b + 3] });
-  X.threat(false, 0); X.banner(''); X.kills(0);
+  X.threat(false, 0); X.banner(''); X.kills(0); X.mission(null);
   const w = innerWidth, h = innerHeight, gs = X.sight(), nearest = X.nearest();
   const arcs = [];
   // ord: the arc's place in the game's placement order (nearest first, stable among equals).
@@ -307,7 +318,7 @@ const installSnap = () => p.evaluate(() => { window.__x.snap = (list, warn, bann
   return { arcs, en, strokes: rec.strokes, boxes: rec.boxes, labels: rec.labels, paints: rec.paints, keeps, R: I.R, gx: I.gx, gy: I.gy, ring: gs.ring, w, h, IND_GUN_RANGE: X.IND_GUN_RANGE, LOCK_RANGE: X.LOCK_RANGE };
 }; });
 await installSnap();
-const snap = (c, render = false) => p.evaluate(([l, w, b, r, k, o, t]) => window.__x.snap(l, w, b, r, k, o, t), [c.list, c.warn, c.banner, render, c.kills, c.pose || null, !!c.late]);
+const snap = (c, render = false) => p.evaluate(([l, w, b, r, k, o, t, m]) => { window.__mission = m; try { return window.__x.snap(l, w, b, r, k, o, t); } finally { window.__mission = null; } }, [c.list, c.warn, c.banner, render, c.kills, c.pose || null, !!c.late, c.mission ?? null]);
 async function place(list) { await snap({ list }); }
 async function read() { return p.evaluate(() => { const X = window.__x, I = X.ind, gs = X.sight();
   const arcs = []; for (let i = 0; i < I.n; i++) arcs.push({ a: I.a[i] * 180 / Math.PI, rr: I.rr[i] });
@@ -547,7 +558,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     if (R) paint('fillRect', rectBox(x, y, w, h), 0);
     if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
     if (R && w === 300 && h === 24) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
-    const panel = { '190x140': 'flight panel', '190x106': 'combat panel' }[`${w}x${h}`];
+    const panel = { '190x140': 'flight panel', '190x106': 'combat panel', '262x82': 'mission panel', '262x44': 'mission panel' }[`${w}x${h}`];
     if (R && panel) { const b = rectBox(x, y, w, h); R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what: panel }); }
     fr(x, y, w, h); };
   // The radar's disc: the HUD's only filled circle of radius 87.
@@ -569,7 +580,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
     // And the texts drawn after the indicators that come and go: HULL CRITICAL, PULL UP and
     // the volume toast.
-    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^2 km$/.test(t)))
+    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|^MORE BOMBERS, WITH ESCORT$|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^2 km$/.test(t)))
       R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, ...textBox(t, x, y), what: `"${t}"` });
     ft(t, x, y, mw); }; });
 
@@ -665,7 +676,7 @@ const tot = { arcs: 0, over1: 0, over2: 0, onBox: 0, onArc: 0 };
 // What a keep-out rectangle stands for, from the kinds of thing it holds, and how far past
 // their bounding box each kind's rectangle may reach (left, top, right, bottom, in px).
 const keepKind = held => [...new Set(held.map(x => /^(INCOMING|MISSILE)$/.test(x.what) ? 'warning' : /arrow|chevron/.test(x.what) ? 'arrow'
-  : /^"(WAVE|\d+ HOSTILES|\+25 HULL)/.test(x.what) ? 'banner' : /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(x.what) ? 'notification'
+  : /^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/.test(x.what) ? 'banner' : /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(x.what) ? 'notification'
   : x.what === 'heading tape' ? 'tape' : /^radar$|^"2 km"$/.test(x.what) ? 'radar'
   : / panel$/.test(x.what) ? 'panel' : /^"(WARNING: HULL|PULL UP|AUDIO MUTED|VOLUME \[)/.test(x.what) ? 'text' : 'other: ' + x.what))].sort().join('+');
 // The game's padding, plus 0.5 px: the warnings' boxes are their fillRects; the arrows' boxes
@@ -860,13 +871,14 @@ for (const [w, h] of SIZES) {
   await p.setViewportSize({ width: w, height: h });
   await p.waitForTimeout(200);
   for (const [name, c] of Object.entries(CASES)) {
+    if (ONLY && !ONLY.split(',').includes(name)) continue;
     const r = await snap(c, RENDER);
     verify(name, c.list, r, `${w}x${h}`);
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
-        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
+        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
         'heading tapes': [/^heading tape$/, 1], 'radar discs': [/^radar$/, 1],
-        'corner panels': [/ panel$/, 2], 'radar range labels': [/^"2 km"$/, 1],
+        'corner panels': [/ panel$/, c.mission != null ? 3 : 2], 'radar range labels': [/^"2 km"$/, 1],
         'late texts': [/^"(WARNING: HULL CRITICAL|PULL UP|AUDIO MUTED|VOLUME \[.*)"$/, c.late ? 3 : 0] };
       for (const [k, [re, want]] of Object.entries(kinds)) { const n = r.boxes.filter(b => re.test(b.what)).length;
         check(n === want, `${name} ${w}x${h}: ${n} ${k} recorded, expected ${want}: ${r.boxes.map(b => b.what).join(', ')}`); }
@@ -887,6 +899,7 @@ for (const [w, h] of SIZES) {
     // ring refused for grazing the ring's line (review).
     if (name === 'close0') check(r.arcs.every(a => a.cnt < 2 || !(a.lbl & 1)), `close0 ${w}x${h}: a count is on an arc: ${r.arcs.filter(a => a.cnt > 1).map(a => '×' + a.cnt + '?' + a.lbl).join(' ')}`);
   }
+  if (ONLY) continue;
   // The sweep: one enemy behind the camera, every 10° from 100° to 260°, at 300, 900 and
   // 2,000 m; no target ahead, or one at 20, 30, 100, 150, 400 or 1,000 m (at 30 m the gun
   // ring passes the indicators' ring, and at 20 m the screen's edge); each combination of
@@ -905,6 +918,7 @@ for (const [w, h] of SIZES) {
   console.log(`${w}x${h} sweep: ${n} layouts, ${fails.length - before} failed checks; no room for ` + (noRoom.size ? [...noRoom].map(([k, g]) =>
     `${g.n} arcs ${k} (${g.lo}-${g.hi}°, ${[...g.d].join('/')} m)`).join('; ') : 'none'));
 }
+if (ONLY) { for (const f of fails) console.log(`FAIL ${f}`); console.log(fails.length ? `${fails.length} failed` : 'passed'); await game.close(); process.exit(fails.length ? 1 : 0); }
 // Thirteen kill notifications on a screen tall enough to show them all, with both warnings and
 // the banner up: 34 rectangles (eight others and two a notification) where the game has 32
 // slots, so the last notification is folded into the rectangle before it, which must still

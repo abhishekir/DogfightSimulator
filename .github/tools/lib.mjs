@@ -49,6 +49,9 @@ export const stopLoop = html => splice(html, 'function animate(){requestAnimatio
  * soak bot reads. This is what lets the soak cover minutes of game time in seconds.
  */
 export function stepper(html) {
+  // Nothing here moves a real mouse, and headless Chromium runs this page about four times slower
+  // while it holds the pointer (measured), so the game does not take it.
+  html = html.replace('function lockMouse() {', 'function lockMouse() { return;');
   const a0 = html.indexOf('function animate(){requestAnimationFrame(animate);');
   const a1 = html.indexOf('animate();\n</script>');
   if (a0 < 0 || a1 < 0) throw new Error('animate() not found');
@@ -71,6 +74,10 @@ window.__g = {
   get lockProgress(){return lockProgress}, get lockTarget(){return lockTarget}, get deathCamTimer(){return deathCamTimer},
   get terrainQueue(){return terrainQueue.length}, get camera(){return camera},
   ground: getGroundHeight, togglePause,
+  // The missions (null on a copy of the game from before them): the one being flown, how to
+  // launch one by its index, and picking a target as TAB does, pressed until it is this one.
+  get mission(){return typeof mission==='undefined'?null:mission}, get endKind(){return typeof endKind==='undefined'?'dead':endKind},
+  missions: typeof MISSIONS==='undefined'?null:MISSIONS, launch: typeof launch==='function'?launch:null, choose(e){chosenTarget=e},
   // What the HUD's sight is built from, for the person-like pilot. Looked up with typeof so
   // a copy of the game that has replaced one of them still loads.
   nearest: typeof findNearestEnemy === 'function' ? findNearestEnemy : null,
@@ -83,9 +90,12 @@ window.__g = {
   // How many enemy engines may be voiced at once (0 on a copy of the game without them).
   engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
-  start(){document.getElementById('blocker').style.display='none';gameStarted=true;startGame()},
+  start(){document.getElementById('blocker').style.display='none';gameStarted=true;if(typeof selected!=='undefined')selected=-1;startGame()},   // the endless waves, not a mission
   restart(){startGame()},
   MAX_BULLETS, MAX_PLAYER_HP, MAX_MISSILE_AMMO, MAX_PARTICLES,
+  // The controls, the views and the settings (absent on a copy of the game from before them).
+  ctl: typeof ctl === 'object' ? ctl : null, mouse: typeof mouse === 'object' ? mouse : null,
+  settings: typeof settings === 'object' ? settings : null, pollPad: typeof pollPad === 'function' ? pollPad : null,
 };
 `;
   return html.slice(0, a0) + body + api + splice(html.slice(a1), 'animate();\n</script>', '</script>');

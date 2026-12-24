@@ -5,7 +5,7 @@
  * pool leaks, voices that are never released, audio that falls out of step with the
  * game, and exceptions on rare paths (deaths, restarts, pauses mid-burst).
  *
- *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens] [--page file.html]
+ *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person [--mouse]] [--level pilot] [--tag name] [--screens] [--page file.html]
  *
  * The bot pursues the nearest enemy with lead, fires guns and missiles, sometimes flies
  * erratically, sometimes dives into the ground on purpose, and pauses and resumes at
@@ -17,7 +17,8 @@
  * difficulty with. For either pilot the soak reports, per life and in total: the time to
  * the first kill, kills per minute split into gun and missile kills, hits per round fired,
  * missiles fired without a lock, and deaths per wave other than forced crashes. --tag
- * writes those figures to .github/tools/out/soak-<tag>.json as well.
+ * writes those figures to .github/tools/out/soak-<tag>.json as well. --mouse has the person fly
+ * with the mouse rather than the keys, and --level plays at that difficulty.
  *
  * Exits 1 on any watchdog anomaly or page error, and on any particle refused to an emitter
  * that is not a trail: explosions, impacts and hit sparks above all, which can only go
@@ -37,8 +38,8 @@ const game = await openGame({ transform: h => gameStats(stepper(h)), args: ['--j
 const p = game.page;
 await p.waitForFunction(() => window.__g, null, { timeout: 90000 });
 await p.mouse.click(5, 5);                     // a user gesture, so the AudioContext may start
-await p.evaluate(() => window.__g.start());
-if (PILOT === 'person') await p.evaluate(installPerson, PERSON);
+await p.evaluate(level => { if (window.__g.settings) window.__g.settings.difficulty = level; window.__g.start(); }, arg('level', 'pilot'));
+if (PILOT === 'person') { await p.evaluate(installPerson, PERSON); await p.evaluate(m => { window.__person.mouse = m; }, flag('mouse')); }
 
 // The bot and the watchdog live in the page.
 await p.evaluate(() => {
@@ -46,7 +47,7 @@ await p.evaluate(() => {
   const S = window.__soak = { t: 0, steps: 0, deaths: 0, crashesForced: 0, pauses: 0, maxWave: 1, totalKills: 0, lives: 1,
     maxBullets: 0, bulletsFull: 0, maxParticles: 0, minFree: Infinity, under20: 0, lowFree: null, maxVoices: 0, maxMissiles: 0,
     gunToggles: 0, launches: 0, impacts: 0, anomalies: {}, events: [], mode: 'hunt', modeT: 0, lifeT: 0,
-    watched: 0, live: {}, starvedSteps: 0, starvedBy: {}, episodes: [] };
+    watched: 0, stuck: 0, still: 0, live: {}, starvedSteps: 0, starvedBy: {}, episodes: [] };
   const A = (k, detail) => { (S.anomalies[k] ||= { n: 0, firstAt: +S.t.toFixed(2), detail }).n++; };
   const fin = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
   const _to = new T.Vector3(), _loc = new T.Vector3(), _q = new T.Quaternion();
@@ -118,6 +119,9 @@ await p.evaluate(() => {
 
   function watch() {
     const pl = G.player, jet = G.jet;
+    // The game must still be running: nothing below notices a game that has stopped.
+    if (S.wasAt && S.wasAt.equals(jet.position)) { if (++S.still === 60) A('the jet has not moved for a second', { paused: G.paused }); } else S.still = 0;
+    (S.wasAt ||= new T.Vector3()).copy(jet.position);
     if (!fin(jet.position) || !fin(pl.velocity) || !Number.isFinite(jet.quaternion.w)) A('player non-finite', jet.position.toArray());
     if (pl.hp > G.MAX_PLAYER_HP + 1e-6) A('player hp over max', pl.hp);
     if (pl.missileAmmo < 0 || pl.missileAmmo > G.MAX_MISSILE_AMMO) A('missile ammo out of range', pl.missileAmmo);
@@ -182,6 +186,7 @@ await p.evaluate(() => {
       if (!G.gameOver) { life.alive += dt; life.wave = Math.max(life.wave, G.wave);
         const r = G.player.gunRound; life.rounds += r >= lastRound ? r - lastRound : r; lastRound = r; }
       if (E) drops();
+      if (!G.gameOver && G.paused && ++S.stuck === 60) A('still paused a second after the soak resumed it'); if (!G.paused) S.stuck = 0;
       if (!G.gameOver && !G.paused) watch();
       const gun = !!G.snd._gun; if (gun !== wasGun) { S.gunToggles++; wasGun = gun; }
       S.maxWave = Math.max(S.maxWave, G.wave);

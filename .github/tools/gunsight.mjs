@@ -70,8 +70,8 @@ const transform = html => {
   html = splice(html, 'e.hp-=GUN_DAMAGE;e.wasHit=true;', 'e.hp-=GUN_DAMAGE;e.wasHit=true;window.__hits=(window.__hits||0)+1;');
   // The aim pull, when the page has one, is held off (window.__noPull) except in section 6:
   // the other sections put the cross exactly where they mean it to be.
-  const PULL = "if(keys['Space']&&GUN_PULL_MAX>0){";
-  if (html.includes(PULL)) html = splice(html, PULL, "if(keys['Space']&&GUN_PULL_MAX>0&&!window.__noPull){");
+  for (const fire of ["ctl.fire", "keys['Space']"]) { const PULL = `if(${fire}&&GUN_PULL_MAX>0){`;   // the second: before ctl
+    if (html.includes(PULL)) html = splice(html, PULL, `if(${fire}&&GUN_PULL_MAX>0&&!window.__noPull){`); }
   return splice(html, 'window.__g = {', `window.__x = { gunSight, GUN_ORIGIN, commandedSpeed, GUN_MUZZLE_SPEED, GUN_HIT_RADIUS, GUN_MUZZLE_OFFSET,
   assist: typeof GUN_ASSIST === 'number' ? GUN_ASSIST : 0, gunSolution: typeof gunSolution === 'function' ? gunSolution : null,
   pull: typeof GUN_PULL_CONE === 'number' && GUN_PULL_MAX > 0 ? { cone: GUN_PULL_CONE, gain: GUN_PULL_GAIN, max: GUN_PULL_MAX } : null,

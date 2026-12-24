@@ -38,6 +38,8 @@
  *   diamond, lets go when it sees none (or sees the launch), and watches a missile it has
  *   fired for 2.5 s before trying again. The box, not the mark: once the HUD has a lead
  *   marker the gun goes by the marker and the missile by the aircraft itself, on any HUD.
+ * - With P.mouse set it flies with the mouse instead: the same eyes, delay and noise, but its
+ *   hand moves the game's aim point onto the mark and the jet follows.
  * - It drops flares the way the HUD asks: when it sees the missile warning it taps C, and
  *   taps again every second while the warning lasts and it has flares (on a copy of the game
  *   with no warning, never).
@@ -57,6 +59,8 @@ export const PERSON = {
   rates: { pitch: 1, yaw: 0.6, roll: 1.4 },   // rad/s with a key held, to start with; learnt as it flies
   learn: 1.2,                  // per second: how fast a learnt rate follows what it sees
   missileWindow: 0.2,          // of the screen height: how near the aim point a box has to be to try for a lock
+  shipRun: 2600,               // m: how far it flies out before it turns in on a ship again
+  hand: 1800,                  // pixels a second at 720p: how fast the mouse moves the aim point
   watchMissile: 2.5, retryLock: 0.5,
   flareEvery: 1,               // seconds between flare salvos while the missile warning lasts
 };
@@ -69,7 +73,7 @@ export function installPerson(C) {
     rates: { ...C.rates }, launches: 0, seen: 0, noMissileUntil: 0, nextFlare: 0 };
   const clamp = (x, a = 1) => Math.max(-a, Math.min(a, x)), wrap = x => Math.atan2(Math.sin(x), Math.cos(x));
   const KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space', 'KeyF', 'KeyC'];
-  P.reset = () => {
+  P.reset = () => { P.out = false;
     P.hist.length = 0; P.axes = {}; P.taps = {}; P.ix = P.iy = 0; P.nx = P.ny = P.cx = P.cy = 0; P.noMissileUntil = 0; P.nextFlare = 0; P.seen = P.launches;
     P.delay = C.delay[0] + Math.random() * (C.delay[1] - C.delay[0]);
     for (const k of KEYS) K[k] = false;
@@ -98,6 +102,14 @@ export function installPerson(C) {
       level: v.copy(fwd).setY(0.05).normalize().applyQuaternion(qi).clone() };
     // What the sight shows.
     let aim, ring, target = null, mark = null, cue = false;
+    // In a mission it reads the markers on the HUD and picks its target, as a person does with
+    // TAB: a fighter close by first, then the bomber nearest the ship it is guarding, then the
+    // nearest of anything, ships last, looking again every 1.5 s.
+    if (G.mission && (P.pick = (P.pick || 0) - dt) <= 0) { P.pick = 1.5; let best = Infinity, to = null;
+      for (const e of G.enemies) { if (!e.alive) continue; const d = e.mesh.position.distanceTo(jet.position);
+        const c = e.type.name === 'BOMBER' ? (e.dropped ? 2e4 : 1500 + e.mesh.position.distanceTo(G.mission.ally.mesh.position)) + d * .3 : e.type.ship ? d + 3000 : d;
+        if (c < best) { best = c; to = e; } }
+      G.choose(to); }
     const sight = G.sight ? G.sight() : null;
     if (sight) { aim = sight.cross; ring = sight.ring; target = sight.target; mark = sight.lead || sight.box; cue = !!sight.cue; }
     else {
@@ -106,6 +118,16 @@ export function installPerson(C) {
       if (target) { cue = G.inCrosshair(target); mark = project(target.mesh.position); }
     }
     s.range = target ? Math.round(target.mesh.position.distanceTo(jet.position)) : Infinity;
+    s.ship = !!(target && target.type && target.type.ship); s.big = !!(target && target.type && target.type.big);
+    // Down among the hills after a ship it looks where it is going: the least clearance over the
+    // next 4 s at this course.
+    // It attacks one in runs, as a person would: in from 2.6 km, and out again once it is past or
+    // inside 550 m, rather than round and round it with the nose never on.
+    if (!s.ship) P.out = false;
+    else { m.subVectors(target.mesh.position, jet.position); const off = m.normalize().dot(fwd);
+      if (P.out) P.out = s.range < C.shipRun; else if (s.range < 550 || (s.range < 1100 && off < .4)) P.out = true;
+      if (P.out) { m.multiplyScalar(-1).setY(0).normalize(); m.y = clamp((350 - s.agl) / 700, .5); s.outward = m.normalize().applyQuaternion(qi).clone(); s.outward.jet = true; } }
+    if (s.ship) { s.clear = Infinity; for (let t = .5; t <= 4; t += .5) { v.copy(pl.velocity).multiplyScalar(t).add(jet.position); s.clear = Math.min(s.clear, v.y - G.ground(v.x, v.z)); } }
     s.cue = cue; s.ring = ring; s.onScreen = onScreen(mark);
     // The target box, apart from the mark: it is what a missile lock is judged by, and with a
     // lead marker on the HUD the two are different points.
@@ -129,6 +151,7 @@ export function installPerson(C) {
       else { s.local = s.level; s.range = Infinity; }
       s.err = s.seen = Infinity;
     }
+    s.world = s.local.clone().applyQuaternion(jet.quaternion); s.safe.jet = true;
     const lt = G.lockTarget;
     s.diamond = !!(lt && lt.alive && onScreen(project(lt.mesh.position)));
     return s;
@@ -155,6 +178,18 @@ export function installPerson(C) {
     axis(name, neg, pos, acc > C.tapBand ? 1 : acc < -C.tapBand ? -1 : Math.abs(u) < 0.05 || Math.abs(acc) < C.tapBand / 2 ? 0 : ax.v);
   }
 
+  // Flying with the mouse (P.mouse): the hand moves the game's aim point toward the mark as it
+  // saw it, at most `hand` pixels a second. The delay and the noise are those of the keys.
+  function hand(to, dt) {
+    const a0 = project(m.copy(G.mouse.aim).multiplyScalar(2000).add(G.jet.position)), want = to.isVector3 && to.jet ? m.copy(to).applyQuaternion(G.jet.quaternion) : m.copy(to);
+    const b0 = project(want.multiplyScalar(2000).add(G.jet.position)), cap = C.hand * dt;
+    let dx = 400, dy = 0;
+    if (a0 && b0) { dx = b0.x - a0.x; dy = b0.y - a0.y; }
+    else { q.copy(G.camera.quaternion).invert(); want.sub(G.jet.position).normalize().applyQuaternion(q); dx = want.x * 4000; dy = -want.y * 4000; }
+    const d = Math.hypot(dx, dy), k = d > cap ? cap / d : 1;
+    G.mouse.dx += dx * k; G.mouse.dy += dy * k; G.mouse.wake += d * k;
+  }
+
   P.step = dt => {
     if (G.gameOver || !G.gameStarted || G.paused) { for (const k of KEYS) K[k] = false; P.axes = {}; P.taps = {}; return; }
     P.t += dt;
@@ -170,7 +205,7 @@ export function installPerson(C) {
     if (K.KeyF) {
       wantF = P.t < P.noMissileUntil ? false : s.fHeld ? s.diamond : true;   // no diamond seen while holding: give up
       if (!wantF && P.t >= P.noMissileUntil) P.noMissileUntil = P.t + C.retryLock;
-    } else wantF = P.t >= P.noMissileUntil && s.ammo > 0 && s.range < C.missileRange && s.boxSeen < innerHeight * C.missileWindow;
+    } else wantF = P.t >= P.noMissileUntil && s.ammo > 0 && s.range < C.missileRange * (s.ship ? 2 : s.big ? 1.45 : 1) && s.boxSeen < innerHeight * C.missileWindow;
     axis('missile', null, 'KeyF', wantF ? 1 : 0);
 
     // Flares: a tap of C on seeing the missile warning, and one a second while it lasts.
@@ -182,10 +217,13 @@ export function installPerson(C) {
     axis('gun', null, 'Space', s.onScreen && s.cue && s.seen < s.ring && s.range < C.fireRange ? 1 : 0, C.minBurst);
 
     // Steering, toward the mark, or nose up and wings level when the ground is close.
-    const ground = s.agl < 350 || (s.vy < 0 && s.agl < -s.vy * 5), L = ground ? s.safe : s.local;
-    const e = errors(L), e0 = ground || s0.onScreen !== s.onScreen ? null : errors(s0.local);
+    // (Against a ship it goes lower, as it must.)
+    const ground = s.ship ? s.agl < 110 || s.clear < 70 : s.agl < 350 || (s.vy < 0 && s.agl < -s.vy * 5), L = ground ? s.safe : s.outward || s.local;
+    if (P.mouse) { hand(ground ? s.safe : s.outward || s.world, dt); }
+    else {
+    const e = errors(L), e0 = ground || s.outward || s0.onScreen !== s.onScreen ? null : errors(s0.local);
     const rate = k => e0 && span > 0.05 ? wrap(e[k] - e0[k]) / span : 0;
-    const fine = !ground && s.onScreen && e.off < C.fineDeg * rad;
+    const fine = !ground && !s.outward && s.onScreen && e.off < C.fineDeg * rad;
     if (fine) { P.ix = clamp(P.ix + e.x * dt, 0.3); P.iy = clamp(P.iy + e.y * dt, 0.3); } else P.ix = P.iy = 0;
     const want = (k, i) => C.gain * (e[k] + C.lead * rate(k)) + C.integral * i;
     tap('pitch', 'ArrowUp', 'ArrowDown', L.z > 0 ? 1 : clamp(want('y', P.iy) / P.rates.pitch), dt);   // ArrowDown pulls the nose up
@@ -195,6 +233,7 @@ export function installPerson(C) {
     // What it learns of the jet: the turn rate on an axis whose key has been held a while.
     for (const [k, r] of [['pitch', G.player.pitchRate], ['yaw', G.player.yawRate], ['roll', G.player.rollRate]]) {
       const ax = P.axes[k]; if (ax && ax.v && P.t - ax.since > 0.4) P.rates[k] += (Math.abs(r) - P.rates[k]) * (1 - Math.exp(-C.learn * dt)); }
+    }
     const wantThr = s.range > 1500 && s.range < Infinity ? 0.95 : 0.7;
     axis('throttle', 'KeyS', 'KeyW', s.throttle < wantThr - 0.03 ? 1 : s.throttle > wantThr + 0.03 ? -1 : 0);
   };

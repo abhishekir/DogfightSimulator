@@ -90,6 +90,10 @@ try {
   // that the script did not run to the end.
   await page.mouse.click(WIDTH / 2, HEIGHT / 2);
   await page.waitForTimeout(SETTLE_MS);
+  // A window that changes size, or goes full screen, must not lose the picture: one of the
+  // buffers once kept its old size, and the world went black until the page was reloaded.
+  await page.setViewportSize({ width: WIDTH + 80, height: HEIGHT + 40 });
+  await page.waitForTimeout(4000);
 
   const dom = await page.evaluate(() => {
     const c = document.querySelector('canvas');

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { openGame, exposeSound, splice, outDir } from './lib.mjs';
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
-  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score});' +
+  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
   'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
@@ -25,28 +25,35 @@ const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pas
 const ev = fn => p.evaluate(fn);
 const shown = id => p.evaluate(i => getComputedStyle(document.getElementById(i)).display !== 'none', id);
 const until = async (fn, ms) => { for (const t = Date.now(); Date.now() - t < ms; await p.waitForTimeout(250)) if (await ev(fn)) return true; return false; };
-const clickCentre = () => p.mouse.click(320, 180);
+const row = (id, name) => p.evaluate(([id, name]) => { for (const r of document.querySelectorAll(`#${id} .controls-box tr`)) if (r.cells[0].textContent.startsWith(name)) return [...r.cells].map(c => c.textContent); return null; }, [id, name]);
 
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 await p.waitForTimeout(3000);
 
-// Both screens describe the pitch keys as they work: ↑ nose down, ↓ nose up.
-const screens = await ev(() => ['blocker', 'pause'].map(id => document.getElementById(id).textContent));
-check('start and pause screens say ↑ / ↓ is nose down / up', screens.every(t => /↑ \/ ↓\s*— Nose down \/ up/.test(t)), screens.map(t => (t.match(/↑[^\n]*/) || [''])[0]));
-
-// The title screen says how the missile rack works.
+// Both screens list the controls, written once: the pitch keys as they work (↑ nose down, ↓ nose
+// up), the flares on C, and how the missile rack works.
+const both = async (name, test) => { const r = [await row('blocker', name), await row('pause', name)]; return [r.every(c => c && test(c)), r[0]]; };
+check('start and pause screens say ↑ / ↓ is nose down / up', ...await both('Nose down / up', c => c[1] === '↑ / ↓'));
+check('start and pause screens list C for flares', ...await both('Flares', c => c[1] === 'C' && c[3] === 'B'));
 const title = await ev(() => document.getElementById('blocker').innerText);
-check('start screen explains the missile rack', /12 in the rack/.test(title) && /\+2 per kill/.test(title) && /wave is cleared/.test(title));
+check('start screen explains the missile rack', /12 missiles in the rack, \+2 per kill/.test(title) && /when a wave or a phase is cleared/.test(title));
 
-// Both screens list the flares key.
-check('start and pause screens list C for flares', screens.every(t => /C\s*— Flares/.test(t)));
+// The options: a click on one sets it, is shown on both screens, and does not launch the game.
+const option = (key, to) => p.click(`#blocker [data-set="${key}"][data-to='${JSON.stringify(to)}']`);
+await option('difficulty', 'cadet'); await option('cockpit', true); await p.click('#blocker [data-sens="1"]');
+check('options set difficulty, view and mouse speed without launching', await ev(() => { const s = window.__st(); return !s.gameStarted && s.level === 'cadet' && s.cockpit && s.sens === 1.1; }), await ev(() => window.__st()));
+check('and both screens show them', await ev(() => [...document.querySelectorAll('.options')].every(o => o.querySelector('[data-to=\'"cadet"\']').className === 'on' && /1\.1/.test(o.innerText)) || [...document.querySelectorAll('.options')].map(o => o.innerHTML.length)));
+await p.reload(); await p.waitForFunction(() => window.__snd && document.querySelector('#missions .card'), null, { timeout: 90000 });
+check('and they survive a reload', await ev(() => { const s = window.__st(); return s.level === 'cadet' && s.cockpit && s.sens === 1.1; }));
+await option('difficulty', 'pilot'); await option('cockpit', false); await p.click('#blocker [data-sens="-1"]');
+check('the start screen offers the missions and survival', await ev(() => document.querySelectorAll('#missions .card').length) === 7);
 
 // Volume keys on the title screen, before the audio context exists.
 for (let i = 0; i < 3; i++) await p.keyboard.press('Minus');
 check('volume keys work before start', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
-await clickCentre();
+await p.click('#missions [data-fly="-1"]');
 await until(() => window.__st().gameStarted && window.__snd.ctx, 10000);
-check('click starts the game', !(await shown('blocker')) && await ev(() => window.__st().gameStarted));
+check('clicking the SURVIVAL card starts the endless waves', !(await shown('blocker')) && await ev(() => window.__st().gameStarted && window.__st().mission === null));
 check('audio running at start', await until(() => window.__snd.ctx.state === 'running', 5000));
 check('output level is volume squared', await until(() => Math.abs(window.__snd.output.gain.value - 0.49) < 0.01, 5000),
       await ev(() => window.__snd.output.gain.value));
@@ -68,6 +75,32 @@ const pitchKey = async key => { const y0 = await noseY(); await p.keyboard.down(
 check('↑ pushes the nose down', await pitchKey('ArrowUp'));
 check('↓ pulls the nose up', await pitchKey('ArrowDown'));
 
+// The mouse takes the stick when it is moved, and the arrow keys take it back.
+await p.mouse.move(200, 150); await p.mouse.move(330, 180, { steps: 6 });
+check('moving the mouse takes the stick', await until(() => window.__st().by === 'mouse', 10000), await ev(() => window.__st().by));
+await p.keyboard.down('ArrowLeft');
+check('an arrow key takes it back', await until(() => window.__st().by === 'keys', 10000)); await p.keyboard.up('ArrowLeft');
+
+// The views: V puts the camera in the cockpit and back, T on the target.
+await clearOfGround();
+await p.keyboard.press('KeyV');
+check('V goes to the cockpit', await until(() => window.__st().cockpit && window.__cam() < 15, 15000), await ev(() => Math.round(window.__cam())));
+await p.keyboard.press('KeyV');
+check('and back out', await until(() => !window.__st().cockpit && window.__cam() > 25, 15000), await ev(() => Math.round(window.__cam())));
+await until(() => window.__st().foes > 0, 60000); await p.keyboard.press('Tab');
+check('TAB picks a target', await until(() => window.__st().picked, 5000));
+await p.keyboard.press('KeyT');
+check('T puts the camera on the target', await until(() => window.__st().targetCam, 5000)); await p.keyboard.press('KeyT');
+check('and off it', await until(() => !window.__st().targetCam, 5000));
+
+// The window changes size: the picture must survive it (a depth buffer once kept its old size,
+// and the world went black). A framebuffer the GPU refuses is a page error, counted at the end.
+await p.setViewportSize({ width: 720, height: 400 }); await p.waitForTimeout(2500);
+const lit = async () => { const b = (await p.screenshot({ type: 'png' })).toString('base64'); return p.evaluate(async b => { const i = new Image(); i.src = 'data:image/png;base64,' + b; await i.decode();
+  const c = document.createElement('canvas'); c.width = 32; c.height = 18; const x = c.getContext('2d'); x.drawImage(i, 0, 0, 32, 18); const d = x.getImageData(0, 0, 32, 8).data; let t = 0; for (let k = 0; k < d.length; k += 4) t += d[k] + d[k + 1] + d[k + 2]; return Math.round(t / d.length * 4 / 3); }, b); };
+const sky = await lit(); check('the world is still drawn after a resize', sky > 60, sky);
+await p.setViewportSize({ width: 640, height: 360 });
+
 // The cannon.
 await p.keyboard.down('Space');
 check('gun audio on while trigger held', await until(() => !!window.__snd._gun && window.__pl.gunSpin > 0, 10000),
@@ -88,7 +121,7 @@ await ev(() => {
 check('hidden tab pauses the game and audio', await until(() => window.__st().paused && window.__snd.ctx.state === 'suspended', 5000));
 await ev(() => { delete document.hidden; delete document.visibilityState; });
 await p.keyboard.up('Space');
-if (await ev(() => window.__st().paused)) { await clickCentre(); await until(() => !window.__st().paused, 5000); }
+if (await ev(() => window.__st().paused)) { await p.click('#pause h1'); await until(() => !window.__st().paused, 5000); }
 
 // Pause with the trigger held, release it while paused, resume by clicking the overlay.
 await p.keyboard.down('Space');
@@ -100,7 +133,9 @@ await p.keyboard.up('Space');
 await p.keyboard.press('KeyM');
 check('M mutes while paused', await ev(() => window.__snd.muted));
 await p.keyboard.press('KeyM');
-await clickCentre();
+await p.click('#pause [data-set="invert"][data-to="false"]');
+check('an option on the pause screen does not resume', await ev(() => window.__st().paused));
+await p.click('#pause h1');
 check('clicking the overlay resumes', await until(() => !window.__st().paused, 5000) && !(await shown('pause')));
 check('audio running after resume', await until(() => window.__snd.ctx.state === 'running', 5000));
 check('gun stopped after trigger released during pause', await until(() => !window.__snd._gun, 10000));
@@ -171,7 +206,7 @@ check('missile warning tone stopped at game over', await until(() => window.__sn
 await p.keyboard.up('Space');
 check('game-over screen appears', await until(() => getComputedStyle(document.getElementById('game-over')).display !== 'none', 120000));
 await p.screenshot({ path: join(out, 'ui-gameover.png') });
-await clickCentre();
+await p.click('#end-go');
 await until(() => !window.__st().gameOver, 10000);
 const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release && !v.enemy).length }));
 check('restart from the game-over screen', !st.gameOver && st.hp === 100 && st.score === 0 && !(await shown('game-over')), st);
@@ -179,6 +214,13 @@ check('audio running after restart', st.ctx === 'running');
 await p.keyboard.down('Space');
 check('gun works after restart', await until(() => !!window.__snd._gun, 10000));
 await p.keyboard.up('Space');
+
+// Back to the start screen from the pause screen, and into a mission with Enter.
+await p.keyboard.press('Escape'); await until(() => window.__st().paused, 5000);
+await p.click('#pause [data-go="menu"]');
+check('ALL MISSIONS goes back to the start screen', await until(() => !window.__st().gameStarted && !window.__st().paused, 5000) && await shown('blocker') && !(await shown('pause')));
+await p.waitForTimeout(500); await p.keyboard.press('Enter');
+check('Enter launches the next mission', await until(() => window.__st().gameStarted && window.__st().mission === 'contact', 10000) && !(await shown('blocker')), await ev(() => window.__st().mission));
 
 // Reload: volume persists.
 await p.reload();

@@ -117,6 +117,23 @@ const m = await p.evaluate(async (render) => {
   const fake = (x, y, z, vx = 0, vy = 0, vz = 0) => ({ position: new THREE.Vector3(x, y, z), userData: { active: true, vel: new THREE.Vector3(vx, vy, vz) } });
   const r = { levels: {} }, L = r.levels;
 
+  // ---- the cockpit view ----
+  // The same sounds with the canopy round the listener (setCabin) and without: the change in
+  // level, and in the share of the sound above 1 kHz, for the engine, the gun and an explosion;
+  // and a tone heard on the headset, which the canopy does not touch.
+  r.cabin = {};
+  for (const [name, bus, secs, drive] of [['engine', 'engines', 2, s => s.update(0.7, 300, false, 0, false, FR)],
+    ['gun', 'weapons', 2, s => s.update(0.7, 300, true, 0, false, FR, -1, 1)],
+    ['explosion', 'world', 2, (s, t) => { idle(s); if (t < FR / 2) s.explosion(new THREE.Vector3(0, 0, -200), 1); }],
+    ['lock tone', 'cockpit', 2, s => s.update(0.7, 300, false, 1, false, FR, 0.8, 0)]]) {
+    const a = measure((await run(bus, secs, drive)).buf, 0.2, secs), b = measure((await run(bus, secs, drive, { setup: s => { s.inCabin = true; } })).buf, 0.2, secs);
+    r.cabin[name] = { level: +(b.dBA - a.dBA).toFixed(1), high: [a, b].map(x => +(x.bands[2] + x.bands[3]).toFixed(1)) };
+  }
+  { // Going in and out again leaves the sound as it was.
+    const drive = on => (s, t) => { if (on && t >= 0.3 && t < 0.3 + FR) s.setCabin(true); if (on && t >= 0.8 && t < 0.8 + FR) s.setCabin(false); s.update(0.7, 300, false, 0, false, FR); };
+    r.cabin.back = +(measure((await run('engines', 3, drive(true))).buf, 1.8, 3).dBA - measure((await run('engines', 3, drive(false))).buf, 1.8, 3).dBA).toFixed(2);
+  }
+
   // ---- levels ----
   for (const thr of [0.3, 0.7, 1]) L[`engine ${thr * 100}%`] = measure((await run('engines', 4, s => s.update(thr, 150 + thr * 300, false, 0, false, FR))).buf, 1, 4);
   for (const [name, lock, sig] of [['seek tone', 0.2, 0], ['growl, weak', 0.3, 0.3], ['growl, strong', 0.8, 0.8], ['lock tone', 1, 0.8]]) {
@@ -378,6 +395,9 @@ const results = [];
 const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 const within = (x, lo, hi) => x >= lo && x <= hi;
 console.log('\nmix (dB relative to the engine at 70%)');
+for (const k of ['engine', 'gun', 'explosion']) check(`the canopy takes 4..18 dB and most of the top off the ${k}`, within(m.cabin[k].level, -18, -4) && m.cabin[k].high[1] < m.cabin[k].high[0] * 0.6, m.cabin[k]);
+check('and nothing off the headset', Math.abs(m.cabin['lock tone'].level) < 0.2, m.cabin['lock tone']);
+check('leaving the cockpit puts the sound back', Math.abs(m.cabin.back) < 0.3, m.cabin.back);
 check('seek tone sits near the engine (-8..+4)', within(rel('seek tone'), -8, 4), rel('seek tone'));
 check('growl rises with lock quality', rel('growl, strong') > rel('growl, weak'), [rel('growl, weak'), rel('growl, strong')]);
 check('growl is above the engine', rel('growl, weak') > 0, rel('growl, weak'));

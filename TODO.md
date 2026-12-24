@@ -1369,9 +1369,10 @@ well it aims.
 **What each playability change measured.** The pilot as corrected after
 review, 15-minute runs; kills per minute is the mean of the runs with its
 standard error. "All" is the game after the first five playability changes;
-the last two rows are `main` after them and the game after the next three
+the two rows after that are `main` after them and the game after the next three
 ("Enemies fly twitchily", "Aim assist for the gun", with the fight held at a
-sane altitude: see "Where the fight is"). The first figure is the
+sane altitude: see "Where the fight is"); the last two are before and after the
+new explosions, smoke, contrails and impact sounds. The first figure is the
 author's campaign; where a reviewer re-ran a variant independently, theirs
 follows after a slash.
 
@@ -1389,6 +1390,8 @@ follows after a slash.
 | all, with unguided fire put back | 16 | 0.92 ± 0.08 / 1.10 ± 0.08 | 10 in 4 h | 4.92% | 9% | 27.1 s |
 | `main` after all of it (170dbe1), re-run | 16 | 0.85 ± 0.08 | 7 in 4 h | 5.35% | 0 | 13 of 47 lives inside 10 s |
 | then the enemy flight model, flares and aim pull | 16 | 1.48 ± 0.11 | 33 in 4 h | 8.23% | 0 | 7 of 21 inside 10 s |
+| the same rules with the rendering fixed (d3f8e1d), re-run | 16 | 1.27 ± 0.13 | 27 in 4 h | 7.84% | 0 | 14 of 18 inside 10 s |
+| then the new explosions, smoke, contrails and impact sounds | 16 | 1.46 ± 0.11 | 33 in 4 h | 9.16% | 0 | 13 of 23 inside 10 s |
 
 The two campaigns agree in direction more often than in size, and the same
 game differs between them by up to 0.2 kills a minute. Read accordingly:
@@ -1406,6 +1409,10 @@ game differs between them by up to 0.2 kills a minute. Read accordingly:
   kills rose by roughly 1.2–1.7× (0.85 to 1.48 in one, 1.02 to 1.22 in the
   other).
   Which part does what is in "Enemies fly twitchily".
+- **The new effects changed no rule, and no effect was resolved**: 1.27 against
+  1.46 is 1.1 standard errors. The first eight runs a side read 1.14 against
+  1.48, two standard errors, which eight more took away. The pilot steers by the
+  HUD and cannot see smoke or contrails; what they do for a person is unmeasured.
 - **Lock-only missiles: no effect on the kill rate was resolved.** The author's
   campaign found none (0.93 against 0.92 with unguided fire put back). The
   reviewer's favoured unguided fire (0.83 against 1.10; difference −0.27, 95%
@@ -1644,10 +1651,10 @@ and fails if any emitter not flagged as a trail is refused a particle.
 - **Trail emitters** (`missileTrail`, `wound`, `debris`, `strike` and
   `flareSmoke`) share a cap of `MAX_TRAIL_PARTICLES` (460) and may not take the
   last `PARTICLE_EFFECT_RESERVE` (160) free entries. They are refused some of
-  their requests in a heavy fight, by design: over eight 15-minute runs of the
-  person-like pilot, 0.3% of `missileTrail`'s (1.3% in the worst run), 0.5% of
-  `flareSmoke`'s (2.1%) and under 0.1% of the rest's. The fewest particles free
-  was 126.
+  their requests in a heavy fight, by design: over sixteen 15-minute runs of the
+  person-like pilot, 0.2% of `missileTrail`'s (1.3% in the worst run), 0.6% of
+  `flareSmoke`'s (3.2%) and under 0.1% of the rest's. The fewest particles free
+  was 120.
 - **Every other emitter** takes from the whole pool, and if it finds the pool
   empty it evicts the most faded trail particle (lowest `life / maxLife`)
   rather than being dropped. It can still be dropped if the pool is full and

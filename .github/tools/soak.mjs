@@ -227,7 +227,9 @@ const altitude = await p.evaluate(() => { const a = [...(window.__soak.alt || []
 const leftover = await p.evaluate(() => { const G = window.__g; G.keys.Space = false; G.frame(1 / 60, false);
   const now = G.snd.ctx.currentTime;
   return G.snd.voices.filter(v => !(v.follow && v.release))
-    .filter(v => !Number.isFinite(v.end) || v.end < now || v.end - now > 120)
+    // A second's grace: the audio clock runs on after that last frame, so a voice that ended
+    // since it is not overdue.
+    .filter(v => !Number.isFinite(v.end) || v.end < now - 1 || v.end - now > 120)
     .map(v => Number.isFinite(v.end) ? +(v.end - now).toFixed(1) : 'never'); });
 const S = await p.evaluate(() => { let emitters = null; try { emitters = Object.values(window.__g.emitters); } catch {}
   return { ...window.__soak, lastKills: window.__g.kills, emitters }; });

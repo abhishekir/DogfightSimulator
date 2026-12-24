@@ -25,7 +25,7 @@ point there instead of repeating it.
   suite. Open the file in a browser and it runs. Keep it that way: the
   single-file property is the reason this thing is easy to share and easy to
   bisect. If you need an asset, generate it procedurally at load (see
-  `createPanelMaps`, `createCloudNoise3D`, `tileableFBM`) rather than adding
+  `createPanelMaps`, `createVolume`, `treeTex`, `tileableFBM`) rather than adding
   binaries.
 - **Three.js r163**, loaded from jsDelivr through an import map. WebGL2 only,
   so shaders are GLSL ES 3.00.
@@ -38,7 +38,7 @@ point there instead of repeating it.
   lens falloff, lateral chromatic aberration, an S-curve and grain. The cloud
   pass is inserted at index 1 so sunlit cloud edges bloom with everything else.
   `ScenePass` draws the opaque world into `sceneRT`, a buffer of its own with
-  `MSAA_SAMPLES` (4) samples, and the cloud pass reads its colour and depth from
+  4 samples (`GRAPHICS`), and the cloud pass reads its colour and depth from
   there; the composer's own two buffers are not multisampled. FXAA stays for
   what the cloud composite and the tone curve put back. Without the cloud pass
   (`USE_VOLUMETRIC_CLOUDS = false`) a `TexturePass` carries `sceneRT` into the
@@ -49,15 +49,16 @@ point there instead of repeating it.
 - **Atmosphere is shared by every material.** `ShaderChunk` fog hooks are
   overridden globally and `THREE.Material.prototype.onBeforeCompile` injects the
   shared uniforms, so terrain, water, aircraft and clouds all use one aerial
-  perspective model. Do not add a second one. The sky joins it: the dome's
-  shader is patched to fade into `hazeColor` near the horizon
-  (`SKY_HAZE_BAND`), and scaled and given contrast (`SKY_GAIN`,
-  `SKY_CONTRAST`) because three.js's `Sky` comes out gamma-encoded and far
-  brighter than the haze. Before that the sea faded to about .3–.6 against a
-  colourless sky of 1.3–2.1 (linear), which drew a hard white wall at the
-  horizon. The three constants are set by eye against renders at sea level, at
-  altitude and toward the sun; only the mismatch was measured. The environment
-  map that lights the aircraft still uses the plain dome.
+  perspective model. Do not add a second one. The sky is where it comes from: one
+  small table of the sky's colour by height and by angle from the sun (`skyLut`)
+  is read by the dome, by `hazeColor` and so by everything that fades into
+  haze, and the dome fades into that same haze at the horizon (`SKY_HAZE_BAND`).
+- **The hour is one row of `TIMES`**, applied by `setTime`. Sun, sky, haze,
+  lamps, environment map, cloud shadows and the land's own shadows follow from
+  it. Do not write a light's colour anywhere else: multiply by `uSunLight` or
+  `uSkyLight`. "Reference: the world and the hour" has the rest.
+- **The shape of the land is written twice**, as `terrainRaw` (what the jet hits)
+  and `landGLSL` (what is drawn). Change both; `world.mjs` compares them.
 - **One coverage field drives three things.** `cloudCoverAt` (in
   `CLOUD_SHADOW_GLSL`) is read by the volumetric march, by the ground and sea
   shadow term, and by the analytic cloud reflection in the water. Changing it
@@ -267,6 +268,10 @@ diff. What worked during the rendering overhaul:
 - For smoke, contrails, impacts and explosions, `.github/tools/effects.mjs`:
   it renders one frame with and without the effect and counts the pixels that
   differ, so it measures what can be seen rather than what was spawned.
+- For the sky, the light, the land, the sea or the clouds,
+  `.github/tools/world.mjs`: the GPU's land against `terrainRaw`, the hill
+  shadows against a ray through it, the sun, its glint and the brightness at
+  every hour, the graphics setting. It writes a frame of each hour; look at them.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
@@ -989,17 +994,33 @@ volumetric cloud pass measured around 6% of frame time under SwiftShader; what
 it costs on real hardware is unknown. If it is heavy, `USE_VOLUMETRIC_CLOUDS =
 false` is the fallback. This cannot be done in a headless container.
 
-Two things added since cost GPU time that is just as unmeasured: 4x MSAA on the
-scene pass (`MSAA_SAMPLES`; 0 turns it off), which is mostly memory bandwidth
-and so may matter on integrated graphics, and the afterburner plumes, an
-18-step march per pixel they cover while the burner is lit. The smoke shader is
-heavier than it was too (two textures, lit by its own relief) but covers about
-as much of the screen: "Reference: explosions, smoke and contrails" has the
-overdraw.
+Added since, and just as unmeasured: 4x MSAA on the scene pass, which is mostly
+memory bandwidth and so may matter on integrated graphics; the afterburner
+plumes, an 18-step march per pixel they cover while the burner is lit; the
+rebuilt clouds (up to 96 steps, 5 more towards the sun at each step inside a
+cloud, and a pass that blends them into the last frames'); a land material that
+reads up to 18 textures a pixel, on rock; the land's maps, drawn as the camera moves
+(a few thousand texels at a time, but six million at the start and at every
+change of hour); and the trees, which also cast shadows (37,000 planted at once
+over a wooded coast).
+The smoke shader is heavier than it was too (two textures, lit by its own
+relief) but covers about as much of the screen: "Reference: explosions, smoke
+and contrails" has the overdraw.
+
+Until it is measured there is a guard. GRAPHICS on the start and pause screens
+has HIGH and FAST (`GRAPHICS`: no MSAA, fewer pixels, coarser clouds, mirror and
+shadow map, half the trees), and AUTO, the default, which starts on HIGH and
+goes to FAST for good if the first few seconds of a flight average under 42
+frames a second (`watchFrameRate`). FAST's figures are guesses too.
+
+In software (SwiftShader, 1280×720, one process) a frame of the start screen takes 1.3–2.0 s
+where it took 1.0–1.5 before the world was rebuilt, and the first one 7.2 s
+where it took 5.8. That says nothing about a GPU.
 
 **Done when:** frame time, and the share of it per pass, is recorded on at least
-one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
-is chosen from it. The same for `MSAA_SAMPLES`.
+one integrated and one discrete GPU, on HIGH and on FAST, and both rows of
+`GRAPHICS`, the 42 and the default for `USE_VOLUMETRIC_CLOUDS` are chosen from
+it.
 
 ### 5. The player's jet does not look like an F-22 — P3
 
@@ -1091,32 +1112,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 7. Time of day — P3
-
-The sun direction is a module-scope constant, and a good deal of tuning assumes
-it: `uCloudShadowOffset` is computed once from it at load, the terrain's
-sun-visibility is baked per vertex on the assumption the sun never moves, and
-the water's specular normalisation and the sky's turbidity/Rayleigh curve were
-both tuned at its current elevation of about 21 degrees. So the order matters:
-
-1. Make the sun a variable and find everything that assumes otherwise (start by
-   grepping `sunDirection`).
-2. Decide what happens to the baked terrain shadowing — either re-bake on a
-   coarse schedule when the sun has moved enough to matter, or replace it with
-   something dynamic.
-3. Re-tune the sky, water specular and cloud lighting across the range. Dawn and
-   dusk are the interesting cases and also where a low sun through a cumulus
-   field looks best — expect the forward-scatter cap in the cloud pass
-   (`min(sun * phase * 12.0, 4.6)`) to need revisiting.
-
-Even a fixed choice of three or four presets — dawn, noon, golden hour, dusk —
-would be worth a lot and avoids most of the dynamic-shadowing problem.
-
-**Done when:** at least those four presets can be chosen, and in a render of
-each, the sky, the water's specular, the cloud lighting and the terrain's
-shadowing all agree with where the sun is.
-
-### 8. Wingtip vortices and contrail polish — P3
+### 7. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** (`updatePlayer`, `// Wing vapor`) streams from both of the
 player's wingtips above 3 G, thicker, larger and longer-lived up to 7 G. Every
@@ -1135,7 +1131,7 @@ aircraft draws one contrail, from its centreline. Remaining:
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
 still grows with G, and the wingtip positions come from the wing geometry.
 
-### 9. More aircraft: sixth-generation designs — P3
+### 8. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1190,7 +1186,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 10. The flight model allows 30+ G — P4 (decision)
+### 9. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1235,13 +1231,12 @@ setting ("More settings"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 11. More settings — P4
+### 10. More settings — P4
 
 The start and pause screens set the difficulty, the view, mouse flight, its
-speed and which way is up (`settings`, `drawOptions`), kept across a reload.
-Volume and mute are keys only (`-`/`+`, `M`), and the graphics options
-(`USE_VOLUMETRIC_CLOUDS`, `MSAA_SAMPLES`, pixel ratio) are constants in the
-source. Still wanted:
+speed and which way is up, the time of day and the graphics (`settings`,
+`drawOptions`), kept across a reload. Volume and mute are keys only (`-`/`+`,
+`M`). Still wanted:
 
 - **Pitch keys.** ↑ pushes the nose down and ↓ pulls it up, as a stick does
   (`updatePlayer`, the `pI` line), and the start and pause screens say so. Offer
@@ -1258,22 +1253,25 @@ source. Still wanted:
   options in "Aim assist for the gun": a hit radius that grows with range, and
   a steering pull toward the lead marker.
 - The aircraft ("More aircraft: sixth-generation designs").
-- The time of day ("Time of day").
 
-**Done when:** the two screens set volume, mute, the graphics options and
+**Done when:** the two screens set volume, mute and
 whichever of those other settings exist; they persist across a reload, and
 `ui-test.mjs` covers them.
 
-### 12. Cloud and water quality — P4
+### 11. Cloud and water quality — P4
 
-- The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
-  four-tap rotated-grid blur. Temporal reprojection would do better if anyone
-  wants to spend the complexity.
+- Clouds are one deck of cumulus and a painted sheet of cirrus above it. There is
+  no overcast, no rain and no other kind of cloud, and the deck repeats every
+  30 km.
+- A cloud's shadow is the shape of the cloud seen from above, moved downsun. With
+  a low sun a real one is longer.
+- Whitecaps come in patches of specks along a swell; close to, on a calm sea, they
+  read as noise rather than as foam.
 - Water reflections are a half-resolution planar pass and only cover what the
-  mirrored camera can see; everything off-screen falls back to the analytic sky
-  plus the analytic cloud tint. Look for the seam at grazing angles.
+  mirrored camera can see, a little more than the screen (`REFLECT_ZOOM`). The
+  volumetric clouds are not in it; the water puts them back from the field.
 
-### 13. Small things to keep in mind — P4
+### 12. Small things to keep in mind — P4
 
 - **Not tried by hand:** a real gamepad (the checks feed the game a made-up one),
   its rumble, the mouse in Firefox and Safari, and what the new sounds are like
@@ -1285,10 +1283,10 @@ whichever of those other settings exist; they persist across a reload, and
   0.05 s, so the simulation slows while the audio clock keeps real time; the
   cannon's sound reaches full rate in 0.3 s of real time while the barrels in
   the game take longer.
-- **Terrain streaming** is budgeted at about 4 ms per frame. Under the soak
-  harness the build queue reaches several hundred chunks because the aircraft
-  outruns it; at normal frame rates it drains. If you make the aircraft faster,
-  re-check that.
+- **Terrain streaming** is budgeted at about 4 ms per frame, and a square of the
+  mesh takes about 1.2 (`terrainRaw` costs 1.1 µs a call, six times what it did
+  before the gullies). Trees are planted a fixed 12 rows a frame, 21 frames to a
+  square kilometre. If you make the aircraft faster, re-check both.
 - **Rounds can pass through a target between frames.** `updateBullets` tests a
   round against each enemy once a frame, at the round's position that frame, so
   a round that crosses the 28 m hit sphere between two frames is not counted.
@@ -1303,6 +1301,63 @@ whichever of those other settings exist; they persist across a reload, and
 - **Missile motors never burn out** (`motor` ramps to 1 and stays), so the
   motor sound runs for the missile's whole life. If burnout is modelled, cut
   the roar to a tail there.
+
+---
+
+## Reference: the world and the hour
+
+**The land** (`terrainRaw`). Four sizes of noise, as it always was, and above the
+beach (`SHORE_Y`) gullies cut into it: stripes laid along the slope in cells of
+640 m, then again in cells .42 as wide, each following the slope the last left,
+which is what makes them branch (after the erosion noises of Clay John and Rune
+Skovbo Johansen). Four sizes are in the shape; two more, under two metres deep,
+are only drawn. Below the beach the land is exactly what it was, so the coast
+has not moved. Nothing is higher than about 660 m.
+
+- **Mesh.** Squares of 32×32 quads, 250 m across underfoot and doubling with
+  distance out to 40 km, each with a skirt to hide the join between two sizes.
+  Underfoot it lies .23 m from `terrainRaw` on average and 1.8 m at the 99th
+  percentile (it was 1.02 and 3.7), so what you see is what you hit.
+- **Maps** (`landMaps`). What the ground looks like is not on the mesh but in six
+  square maps round the camera, 2.5 m to 80 m a texel: the way it faces, how much
+  of the sun it sees past the hills, height, woods, open sky, hollows. The sea
+  reads its depth from them. As the camera moves only the strip coming into view
+  is drawn; a change of hour draws all of them again.
+  three.js r163 ignores the `format` and `type` given to an array or 3D render
+  target and makes it 8-bit; set them on its `texture`.
+- **Ground** (`terrainMaterial`). Grass, dry grass, woods, rock, scree, snow,
+  sand, by height, slope, hollow and noise, per pixel.
+- **Trees** (`treeMaterial`, `plantRows`). Four kinds, modelled as solids in a
+  shader at load and drawn from four heights into one 640² picture (`treeTex`)
+  with the way each leaf faces, so a card is lit as a tree. They are planted where
+  the maps paint woods, within 2 km, and hand over to a painted canopy
+  (`crownTex`) beyond. They write depth, so they are on the ordinary layer, not
+  the effects'.
+
+**The clouds.** One picture of where the cumulus are (`createCloudField`: 560 heaps
+of domes on a flat base, 30 km square, repeating) is read by the march, by the
+shadows on land and sea and by the sea's reflection. The march walks it in long
+strides, steps back when one lands in a cloud, and carves the dome with two
+volumes of noise. Each frame's march starts a little further along than the last
+and is blended into the ones before (`cloudResolveShader`), carried to where
+the cloud has gone on screen.
+
+**The hour** (`TIMES`, `setTime`). Dawn, morning, noon, golden hour, dusk and night;
+each mission has its own, the waves take the next one round each launch, and
+TIME OF DAY on the screens overrides both. A row says where the sun (or moon) is
+and how the picture is exposed; colours come out of the sky's own scattering sums
+(`skyRadiance`, the same on the CPU as in the shader). Real light falls ten
+thousandfold from noon to dusk, so the exposures are set by eye, and three things
+are fudges, labelled where they are: the sun's colour through the multiple
+scattering (`SKY_TINT`), a night sky darker than the land under it (`dome`), and
+the strength of a high sun's glint.
+
+Measured (`world.mjs`): the land the GPU draws is .22 m from `terrainRaw` on
+average at 2.5 m a texel, all of it the two sizes that are only drawn; the hill
+shadows agree with a ray through `terrainRaw` at 97–99.9% of places; the brightest
+of the sky is within .6° of the sun or moon at every hour, and the glint within 4°
+of its bearing. Average brightness on screen from 1,300 m runs from 46 of 255 at
+night to 127 at noon.
 
 ---
 

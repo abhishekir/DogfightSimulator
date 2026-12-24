@@ -33,7 +33,9 @@ stick, and the prompts follow it.
 | Volume, mute, pause | `−` / `+`, `M`, `Esc` | | Start |
 
 The start and pause screens set the difficulty (Cadet, Pilot, Ace), the view,
-mouse flying, its speed and which way is up; all of it is remembered.
+mouse flying, its speed and which way is up, the time of day (each mission has
+its own unless you pick one) and how much the picture costs (GRAPHICS: AUTO drops
+to FAST if the first seconds of a flight run slowly); all of it is remembered.
 
 **Missions.** Six, in any order: clear a patrol, keep bombers off a frigate,
 meet interceptors, sink two enemy frigates, hold off a bomber stream, and fight
@@ -115,9 +117,9 @@ as a single artefact.
 | System | State |
 |---|---|
 | Ocean | Gerstner waves, Jacobian whitecaps, sphere-light specular, planar reflections, shoreline surf |
-| Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare, a sky that meets the haze at the horizon |
-| Terrain | Procedural archipelago, streamed in 1 km chunks, triplanar rock, baked sun visibility, canopy vegetation |
-| Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
+| Atmosphere | One scattering model for the sky, the haze and the light, at six hours from dawn to moonlit night |
+| Terrain | Procedural archipelago with eroded gullies and ridges, drawn to 40 km, hill shadows, per-pixel grass, rock, scree, snow and sand, woods of lit trees |
+| Clouds | Raymarched cumulus from 1,500 to at most 3,000 m built up over several frames, high cirrus, one field driving clouds, ground shadows and sea reflections |
 | Aircraft and ships | Lofted airframes — player twin-fin chined fighter, hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds |
 | Views | Chase, a camera that holds a target, and a cockpit with a combining glass whose symbols lie on the world |
 | Missions | Six, in phases, with medals, beside the endless waves; three difficulties |

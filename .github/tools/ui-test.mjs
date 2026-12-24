@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { openGame, exposeSound, splice, outDir } from './lib.mjs';
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
-  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
+  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
   'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
@@ -43,8 +43,12 @@ const option = (key, to) => p.click(`#blocker [data-set="${key}"][data-to='${JSO
 await option('difficulty', 'cadet'); await option('cockpit', true); await p.click('#blocker [data-sens="1"]');
 check('options set difficulty, view and mouse speed without launching', await ev(() => { const s = window.__st(); return !s.gameStarted && s.level === 'cadet' && s.cockpit && s.sens === 1.1; }), await ev(() => window.__st()));
 check('and both screens show them', await ev(() => [...document.querySelectorAll('.options')].every(o => o.querySelector('[data-to=\'"cadet"\']').className === 'on' && /1\.1/.test(o.innerText)) || [...document.querySelectorAll('.options')].map(o => o.innerHTML.length)));
+await option('time', 'night'); await option('graphics', 'fast');
+check('the time of day and the graphics change behind the menu', await ev(() => { const s = window.__st(); return s.hour === 'night' && s.fast; }), await ev(() => window.__st()));
 await p.reload(); await p.waitForFunction(() => window.__snd && document.querySelector('#missions .card'), null, { timeout: 90000 });
-check('and they survive a reload', await ev(() => { const s = window.__st(); return s.level === 'cadet' && s.cockpit && s.sens === 1.1; }));
+check('and they survive a reload', await ev(() => { const s = window.__st(); return s.level === 'cadet' && s.cockpit && s.sens === 1.1 && s.time === 'night' && s.hour === 'night' && s.graphics === 'fast' && s.fast; }), await ev(() => window.__st()));
+await option('time', 'auto'); await option('graphics', 'high');
+check('AUTO is the hour of the mission offered, and HIGH puts the picture back', await ev(() => { const s = window.__st(); return s.hour === 'morning' && !s.fast; }), await ev(() => window.__st()));
 await option('difficulty', 'pilot'); await option('cockpit', false); await p.click('#blocker [data-sens="-1"]');
 check('the start screen offers the missions and survival', await ev(() => document.querySelectorAll('#missions .card').length) === 7);
 
@@ -134,6 +138,9 @@ await p.keyboard.press('KeyM');
 check('M mutes while paused', await ev(() => window.__snd.muted));
 await p.keyboard.press('KeyM');
 await p.click('#pause [data-set="invert"][data-to="false"]');
+await p.click('#pause [data-set="time"][data-to=\'"dusk"\']'); await p.waitForTimeout(600);
+check('the time of day changes while paused, and the game stays paused', await ev(() => { const s = window.__st(); return s.hour === 'dusk' && s.paused; }));
+await p.click('#pause [data-set="time"][data-to=\'"auto"\']');
 check('an option on the pause screen does not resume', await ev(() => window.__st().paused));
 await p.click('#pause h1');
 check('clicking the overlay resumes', await until(() => !window.__st().paused, 5000) && !(await shown('pause')));

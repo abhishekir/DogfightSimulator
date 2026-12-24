@@ -8,7 +8,7 @@ detail behind everything below; read it before starting work.**
 - **The whole game is `index.html`.** No build step, no package manager, no test
   suite, no assets. Open the file in a browser and it runs. Keep it that way: if
   you need a texture or a sound, generate it procedurally at load, as
-  `createPanelMaps`, `createCloudNoise3D` and `class SoundEngine` already do.
+  `createPanelMaps`, `createVolume`, `treeTex` and `class SoundEngine` already do.
 - **Line endings are LF**, declared in `.gitattributes` (`* text=auto eol=lf`)
   so git enforces it rather than it depending on whichever tool last wrote the
   file. Do not convert anything by hand. The repo was briefly a mix of LF and
@@ -33,13 +33,23 @@ detail behind everything below; read it before starting work.**
   The sky is part of it: its shader fades into the same `hazeColor` at the
   horizon that the sea and land fade into. Leave that out and the world ends in
   a hard line against a sky of another colour.
+- **The hour is one row of `TIMES`, applied by `setTime`.** Light anything by
+  hand and it will be wrong at five hours out of six: multiply by `uSunLight`
+  and `uSkyLight`. Anything baked from the sun must be made again when
+  `skyVersion` changes, as `landMaps` is.
+- **The shape of the land is written twice**: `terrainRaw`, which the jet hits,
+  and `landGLSL`, which is drawn. Change both together; `world.mjs` compares
+  them.
+- **r163 ignores `format` and `type` on `WebGLArrayRenderTarget` and
+  `WebGL3DRenderTarget`.** Set them on `.texture` after making it, or it is
+  silently 8-bit.
 - **Skins face outward.** `loftSkin` and `loftAerofoil` must emit their triangles
   counter-clockwise seen from outside. For a long time most of both aircraft was
   inside out, and nothing failed: it just looked hollow and lit from the wrong
   side. Look at a close render of a new part from several sides.
 - **Transparent effects go on the effects layer.** The cloud march stops at the
   depth buffer, so anything drawn with `depthWrite: false` — smoke, fire,
-  afterburner plumes, trails, tree billboards — is invisible to it, and left on layer 0 it
+  afterburner plumes, trails — is invisible to it, and left on layer 0 it
   gets cloud composited over it however near it is. Put the object on
   `FX_LAYER` with `asEffect()` and dim its material by the cloud in front of it
   with `fxCloudFront()` (`fxCloudAware()` does that for built-in additive
@@ -79,7 +89,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Thirteen more tools in `.github/tools/` go further. They run locally, not in CI,
+Fourteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -163,6 +173,13 @@ before/after comparison is done.
   same size at 30 and 60 fps, moves with what blew up, and leaves nothing after
   20 s. Run it after touching the particles, the debris or the contrails, and
   look at its frames.
+- `world.mjs [--no-render]` — the land the GPU draws against `terrainRaw`; the
+  hill shadows against a ray through it; trees on the ground and in the woods;
+  at every hour the brightest of the sky where the sun or moon is, its glint
+  under it, and no hour too dark to fly in; missions flown at their own hour;
+  GRAPHICS changing every buffer, across a resize; and the game with
+  `USE_VOLUMETRIC_CLOUDS` off. Run it after touching the sky, the light, the
+  land, the sea or the clouds, and look at its frame of each hour.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags

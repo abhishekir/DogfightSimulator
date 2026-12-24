@@ -72,6 +72,7 @@ const transform = html => {
   // the other sections put the cross exactly where they mean it to be.
   for (const fire of ["ctl.fire", "keys['Space']"]) { const PULL = `if(${fire}&&GUN_PULL_MAX>0){`;   // the second: before ctl
     if (html.includes(PULL)) html = splice(html, PULL, `if(${fire}&&GUN_PULL_MAX>0&&!window.__noPull){`); }
+  if (html.includes('playerClearanceAhead()<GUN_PULL_GROUND')) html = splice(html, 'playerClearanceAhead()<GUN_PULL_GROUND', 'playerClearanceAhead()<(window.__noGuard?-1e9:GUN_PULL_GROUND)');
   return splice(html, 'window.__g = {', `window.__x = { gunSight, GUN_ORIGIN, commandedSpeed, GUN_MUZZLE_SPEED, GUN_HIT_RADIUS, GUN_MUZZLE_OFFSET,
   assist: typeof GUN_ASSIST === 'number' ? GUN_ASSIST : 0, gunSolution: typeof gunSolution === 'function' ? gunSolution : null,
   pull: typeof GUN_PULL_CONE === 'number' && GUN_PULL_MAX > 0 ? { cone: GUN_PULL_CONE, gain: GUN_PULL_GAIN, max: GUN_PULL_MAX } : null,
@@ -294,22 +295,29 @@ if (PULL) {
         endOffDeg: +(offs[offs.length - 1] * deg).toFixed(2) };
     };
     const out = { firing: run(3 / deg, true, 1.5), triggerUp: run(3 / deg, false, 0.5), outsideCone: run(X.pull.cone * 1.6, true, 0.5) };
-    // Low over hills: a target 200 m/s ahead and below, the jet in a 1-degree dive 52 m above
+    // Low over hills: a target 200 m/s ahead and below, the jet in a 1-degree dive 53 m above
     // it, trigger held 8 s. Only the jet is stepped (updatePlayer), and the target moved by
-    // hand, so nothing but the pull can differ. Without the pull this path clears the ground
-    // by about 9.5 m; the pull used to put the jet into it (a review found contact at 1.4 s).
-    const low = noPull => {
-      const e = t.target(600, [0, 0, 0]); window.__noPull = noPull;
-      e.velocity.set(0, 0, -200); e.mesh.position.set(-9840, 94.76822046713274, -1800);
-      G.jet.position.set(-9840, 147.52381526930236, -1200); G.jet.quaternion.setFromAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 180);
+    // hand, so nothing but the pull can differ. The hills are looked over for a path that clears
+    // the ground by 9.5 m without the pull and into which the pull, with its guard near the ground
+    // taken out, puts the jet: the case a review once found.
+    const low = (at, noPull, noGuard) => {
+      const e = t.target(600, [0, 0, 0]); window.__noPull = noPull; window.__noGuard = noGuard;
+      e.velocity.set(0, 0, -200); e.mesh.position.set(at[0], at[1] - 52.76, at[2] - 600);
+      G.jet.position.set(...at); G.jet.quaternion.setFromAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 180);
       G.player.hp = 100; G.player.throttle = 0.7; G.player.velocity.set(0, 0, -327).applyQuaternion(G.jet.quaternion);
       G.player.pitchRate = G.player.yawRate = G.player.rollRate = 0; G.keys.Space = true;
       let minAGL = Infinity, contactAt = null;
-      for (let i = 0; i < Math.round(8 / dt); i++) { X.updatePlayer(dt); X.updateParticles(dt); e.mesh.position.addScaledVector(e.velocity, dt);
-        const p = G.jet.position; minAGL = Math.min(minAGL, p.y - G.ground(p.x, p.z)); if (G.player.onGround && contactAt === null) contactAt = +(i * dt).toFixed(3); }
-      G.keys.Space = false; return { minAGL: +minAGL.toFixed(2), contactAt, hp: +G.player.hp.toFixed(1) };
+      for (let i = 0; i < Math.round(8 / dt) && contactAt === null; i++) { X.updatePlayer(dt); X.updateParticles(dt); e.mesh.position.addScaledVector(e.velocity, dt);
+        const p = G.jet.position; minAGL = Math.min(minAGL, p.y - G.ground(p.x, p.z)); if (G.player.onGround) contactAt = +(i * dt).toFixed(3); }
+      G.keys.Space = false; window.__noGuard = false; return { minAGL: +minAGL.toFixed(2), contactAt, hp: +G.player.hp.toFixed(1) };
     };
-    out.lowWithout = low(true); out.lowWith = low(false);
+    out.low = [];
+    for (let k = 0; k < 400 && out.low.length < 5; k++) {
+      const x = -12000 + (k * .618034 % 1) * 24000, z = -12000 + (k * .754877 % 1) * 24000, at = [x, G.ground(x, z) + 900, z]; if (G.ground(x, z) < 40) continue;
+      at[1] -= low(at, true).minAGL - 9.5; const clear = low(at, true); if (clear.contactAt !== null) continue;
+      const without = low(at, false, true); if (without.contactAt === null) continue;
+      out.low.push({ at: at.map(v => +v.toFixed(1)), without: clear, unguarded: without, with: low(at, false) });
+    }
     window.__noPull = true; return out;
   }, [DT, ASSIST]);
   console.log(`\naim pull: cone ${(PULL.cone * 180 / Math.PI).toFixed(1)} deg, ${PULL.gain}/s, at most ${(PULL.max * 180 / Math.PI).toFixed(0)} deg/s; started 3 deg off the marker at 600 m, target crossing at 60 m/s`);
@@ -317,8 +325,8 @@ if (PULL) {
     pull.firing.settledAfterS !== null && pull.firing.settledAfterS <= 0.6 && pull.firing.hits > 20, pull.firing);
   check('with the trigger up the pull does nothing', pull.triggerUp.turnedDeg < 0.01, pull.triggerUp);
   check('with the marker outside the pull\'s cone it does nothing', pull.outsideCone.turnedDeg < 0.01, pull.outsideCone);
-  check('firing at a low target in a shallow dive, the pull never takes the jet into the ground (a path that clears it without the pull)',
-    pull.lowWithout.contactAt === null && pull.lowWith.contactAt === null, { without: pull.lowWithout, with: pull.lowWith });
+  check('firing at a low target in a shallow dive, the pull never takes the jet into the ground (five paths that clear it without the pull, and that the pull would end without its guard)',
+    pull.low.length === 5 && pull.low.every(l => l.with.contactAt === null), pull.low);
 } else console.log('\nno aim pull in this page (GUN_PULL_CONE): its checks skipped');
 
 await game.close();

@@ -89,7 +89,6 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { TexturePass } from 'three/addons/postprocessing/TexturePass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { Sky } from 'three/addons/objects/Sky.js';
 
 /* ═══════════════════ SIMPLEX NOISE ═══════════════════ */
 class SimplexNoise{constructor(seed=Math.random()){this.grad3=[[1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],[1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],[0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1]];this.p=[];for(let i=0;i<256;i++)this.p[i]=i;let n,q;for(let i=255;i>0;i--){seed=(seed*16807)%2147483647;n=(seed%(i+1)+i+1)%(i+1);q=this.p[i];this.p[i]=this.p[n];this.p[n]=q}this.perm=[];for(let i=0;i<512;i++)this.perm[i]=this.p[i&255]}dot(g,x,y){return g[0]*x+g[1]*y}noise2D(xin,yin){const F2=.5*(Math.sqrt(3)-1),G2=(3-Math.sqrt(3))/6;let s=(xin+yin)*F2,i=Math.floor(xin+s),j=Math.floor(yin+s),t=(i+j)*G2,x0=xin-(i-t),y0=yin-(j-t),i1,j1;if(x0>y0){i1=1;j1=0}else{i1=0;j1=1}let x1=x0-i1+G2,y1=y0-j1+G2,x2=x0-1+2*G2,y2=y0-1+2*G2;i&=255;j&=255;let gi0=this.perm[i+this.perm[j]]%12,gi1=this.perm[i+i1+this.perm[j+j1]]%12,gi2=this.perm[i+1+this.perm[j+1]]%12,n0=0,n1=0,n2=0,t0=.5-x0*x0-y0*y0;if(t0>=0){t0*=t0;n0=t0*t0*this.dot(this.grad3[gi0],x0,y0)}let t1=.5-x1*x1-y1*y1;if(t1>=0){t1*=t1;n1=t1*t1*this.dot(this.grad3[gi1],x1,y1)}let t2=.5-x2*x2-y2*y2;if(t2>=0){t2*=t2;n2=t2*t2*this.dot(this.grad3[gi2],x2,y2)}return 70*(n0+n1+n2)}}
@@ -991,11 +990,24 @@ let audioToastUntil = 0;
 /* ═══════════════════ SETTINGS ═══════════════════ */
 // The choices on the start and pause screens, kept between sessions where storage is allowed.
 const SETTINGS_KEY = 'skystrike.settings';
-const settings = { difficulty: 'pilot', mouse: true, sens: 1, invert: false, cockpit: false };
+const settings = { difficulty: 'pilot', mouse: true, sens: 1, invert: false, cockpit: false, time: 'auto', graphics: 'auto' };
 try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
   for (const k in settings) if (typeof s[k] === typeof settings[k]) settings[k] = s[k];
   settings.sens = THREE.MathUtils.clamp(settings.sens, .3, 3) || 1; } catch {}
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {} }
+// What the picture costs, for a machine that cannot keep up. AUTO starts on HIGH and goes to FAST
+// for good if the first few seconds of a flight run below about 42 frames a second. What either costs on
+// real hardware has not been measured.
+//   msaa     samples a pixel at the edges of things; 0 leaves it to FXAA
+//   ratio    the most screen pixels to a CSS pixel that are drawn
+//   clouds, reflect   how fine the cloud march and the water's mirror are, against the picture
+//   shadow   the shadow map's side; trees   the share of them drawn, reach   how far out
+const GRAPHICS = {
+  high: { name: 'HIGH', msaa: 4, ratio: 1.5, clouds: .5,  reflect: .5,  shadow: 2048, trees: 1,  reach: 1 },
+  fast: { name: 'FAST', msaa: 0, ratio: 1,   clouds: .34, reflect: .34, shadow: 1024, trees: .5, reach: .7 }
+};
+if (settings.graphics !== 'auto' && !Object.hasOwn(GRAPHICS, settings.graphics)) settings.graphics = 'auto';
+let graphics = GRAPHICS[settings.graphics] || GRAPHICS.high, slowRun = false;
 const playing = () => gameStarted && !gameOver && !paused;
 
 /* ═══════════════════ CONTROLS ═══════════════════ */
@@ -1145,15 +1157,13 @@ const GradeShader = {
 
 // Post runs at the drawing-buffer resolution. The composer used to sit at CSS pixels while
 // the canvas was at 2x, so the whole frame was rendered at half res and upscaled.
-const POST_RATIO = Math.min(window.devicePixelRatio, 1.5);
+let postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
 // The world is drawn into a multisampled buffer of its own, and only that one: the post passes
 // draw full-screen triangles, which have no edges to smooth. FXAA alone, which works from the
-// finished picture, left fins, wings and ridgelines stair-stepped. 0 turns it off, for a GPU
-// that cannot afford it; what it costs on real hardware has not been measured.
-const MSAA_SAMPLES = 4;
-const postSize = v => Math.max(1, Math.round(v * POST_RATIO));
+// finished picture, left fins, wings and ridgelines stair-stepped.
+const postSize = v => Math.max(1, Math.round(v * postRatio));
 const sceneRT = new THREE.WebGLRenderTarget(postSize(window.innerWidth), postSize(window.innerHeight), {
-  type: THREE.HalfFloatType, samples: MSAA_SAMPLES,
+  type: THREE.HalfFloatType, samples: graphics.msaa,
   depthTexture: new THREE.DepthTexture(postSize(window.innerWidth), postSize(window.innerHeight)) });
 // The cloud march and its composite read the scene's colour and depth from sceneRT. The
 // composer's two buffers keep plain depth of their own, which the composite writes and
@@ -1171,10 +1181,10 @@ composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
   postSize(window.innerWidth), postSize(window.innerHeight), { type: THREE.HalfFloatType }));
 // setPixelRatio multiplies the composer's stored width and height, and passing an explicit
 // render target sets those from the target's pixel dimensions - which are already scaled by
-// POST_RATIO. Left alone that squares the ratio, so a HiDPI display renders post at 2.25x CSS
+// postRatio. Left alone that squares the ratio, so a HiDPI display renders post at 2.25x CSS
 // instead of 1.5x, and silently drops to the intended size at the first window resize. Seed
 // the stored size from CSS pixels so both paths agree.
-composer.setPixelRatio(POST_RATIO);
+composer.setPixelRatio(postRatio);
 composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new ScenePass(scene, camera));
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.26, 0.45, 4.0);
@@ -1185,9 +1195,9 @@ const fxaaPass = new ShaderPass(FXAAShader);
 composer.addPass(fxaaPass);
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(gradePass);
-let postBufferHeight = Math.round(window.innerHeight * POST_RATIO);
+let postBufferHeight = Math.round(window.innerHeight * postRatio);
 function syncPostResolution(w, h) {
-  const bw = Math.round(w * POST_RATIO), bh = Math.round(h * POST_RATIO);
+  const bw = Math.round(w * postRatio), bh = Math.round(h * postRatio);
   postBufferHeight = bh;
   fxaaPass.uniforms['resolution'].value.set(1 / bw, 1 / bh);
   gradePass.uniforms['uResolution'].value.set(bw, bh);
@@ -1197,7 +1207,7 @@ window.addEventListener('resize', () => {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
-  reflectRT.setSize(Math.round(w * REFLECT_SCALE), Math.round(h * REFLECT_SCALE));
+  reflectRT.setSize(Math.round(w * graphics.reflect), Math.round(h * graphics.reflect));
   syncPostResolution(w, h); syncOceanPixelAngle(); resizeHUD();
 });
 
@@ -1252,30 +1262,48 @@ float snoise(vec2 v){
   if(t2>=0.){t2*=t2;n2=t2*t2*gradDot(gi2,x2,y2);}
   return 70.*(n0+n1+n2);
 }
-float terrainRawGLSL(vec2 p){
-  float coarse=snoise(p*.00025)*500.+snoise(p*.0006)*200.;
-  if(coarse<-500.||coarse>260.)return coarse;
-  return coarse+snoise(p*.002)*60.+snoise(p*.008)*15.;
-}`;
+`;
+
+/* ═══════════════════ TIME OF DAY ═══════════════════ */
+// Everything that depends on the hour is one row here. The sky, the haze, the colour of the sun,
+// the light from the sky and the shadows all follow from where the sun is (setTime); a row says
+// only that, and what a camera and the weather add:
+//   elev, az   the sun's elevation and azimuth, degrees (the moon's at night)
+//   sun, sky   exposure: how bright its light and the sky come out. Real light falls ten
+//              thousandfold from noon to dusk, and a camera makes up most of it. These are set by eye.
+//   haze       metres-to-haze, against the morning's
+//   mie        how much dust and damp is in the air: the glow round a low sun
+//   clear      how much of the cloud field to take away: 0 is all of it
+//   cirrus     how much high cloud; stars: how many show
+//   dome       the sky's own brightness against the light it gives. At night they part, a fudge: the
+//              land is lit enough to fly over, which would leave the sky as blue as at dusk
+const TIMES = {
+  dawn:    { name: 'DAWN',        elev: 5,  az: 118, sun: 1.45, sky: 1.35, haze: 1.7, mie: 2.0, clear: .22, cirrus: .9, stars: 0 },
+  morning: { name: 'MORNING',     elev: 21, az: 205, sun: 1,    sky: 1,    haze: 1,   mie: 1.0, clear: 0, cirrus: .5, stars: 0 },
+  noon:    { name: 'NOON',        elev: 52, az: 190, sun: .95,  sky: .9,   haze: .85, mie: .8,  clear: .06, cirrus: .35, stars: 0 },
+  golden:  { name: 'GOLDEN HOUR', elev: 6,  az: 262, sun: 1.75, sky: 1.15, haze: 1.2, mie: 1.8, clear: .04, cirrus: .8, stars: 0 },
+  dusk:    { name: 'DUSK',        elev: 1.6, az: 285, sun: 1.9, sky: 1.55, haze: 1.2, mie: 1.8, clear: .12, cirrus: 1, stars: .25 },
+  night:   { name: 'NIGHT',       elev: 38, az: 150, sun: .30,  sky: .22, haze: .9,  mie: .8,  clear: .2, cirrus: .3, stars: 1, moon: true, dome: .5 }
+};
+let timeNow = null;
 
 /* ═══════════════════ ATMOSPHERE ═══════════════════ */
 // One physically-shaped aerial-perspective model shared by *every* surface in the scene:
 // exponential height fog (so the haze thins as you climb instead of drowning the world in
-// white), inscatter that warms towards the sun, and a ground-bounce tint looking down.
-const SUN_ELEVATION = 21, SUN_AZIMUTH = 205;
-sunDirection.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEVATION), THREE.MathUtils.degToRad(SUN_AZIMUTH));
-
-const HAZE_SKY    = new THREE.Color(0xbbd4e4);
-const HAZE_SUN    = new THREE.Color().setRGB(1.15, .92, .68);   // linear; looking into the sun it is brighter than white
-const HAZE_GROUND = new THREE.Color(0x7e8f9e);
+// white), fading into the colour the sky has just above the horizon in that direction. That
+// colour, the sky itself, the sun's and the water's reflection of the sky are all one table
+// (uSkyLut), so nothing has to be matched to anything by hand at any hour.
 const HAZE_DENSITY = 0.000052, HAZE_HEIGHT = 1100, HAZE_BASE = 0;
+const SKY_LUT_W = 128, SKY_LUT_H = 64;
+const skyLutRT = new THREE.WebGLRenderTarget(SKY_LUT_W, SKY_LUT_H, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false });
 
 const atmoUniforms = {
   uCamPos:     { value: new THREE.Vector3() },
   uSunDir:     { value: sunDirection },
-  uHazeSky:    { value: HAZE_SKY },
-  uHazeSun:    { value: HAZE_SUN },
-  uHazeGround: { value: HAZE_GROUND },
+  // The light everything is lit by, relative to the morning's: 1 there, in luminance.
+  uSunLight:   { value: new THREE.Color(1, 1, 1) },
+  uSkyLight:   { value: new THREE.Color(1, 1, 1) },
+  uSkyLut:     { value: skyLutRT.texture },
   uHazeDensity:{ value: HAZE_DENSITY },
   uHazeHeight: { value: HAZE_HEIGHT },
   uHazeBase:   { value: HAZE_BASE },
@@ -1283,8 +1311,17 @@ const atmoUniforms = {
 };
 
 const atmosphereGLSL = `
-uniform vec3 uCamPos,uSunDir,uHazeSky,uHazeSun,uHazeGround;
+uniform vec3 uCamPos,uSunDir,uSunLight,uSkyLight;
 uniform float uHazeDensity,uHazeHeight,uHazeBase;
+uniform sampler2D uSkyLut;
+// The sky's radiance in a direction. Across the table: the bearing off the sun, 0 to 180 degrees
+// (the sky is the same either side of it); up it: the root of the sine of the elevation, which
+// puts most of its rows near the horizon, where most of the change is.
+vec3 skyAt(vec2 xz,float up){
+  float l=length(xz),c=l>1e-4?clamp(dot(xz,normalize(uSunDir.xz))/l,-1.,1.)*min(l*4.,1.):0.;
+  vec2 uv=vec2(acos(c)*.31830989,sqrt(clamp(up,0.,1.)));
+  return textureLod(uSkyLut,(uv*vec2(${SKY_LUT_W - 1}.,${SKY_LUT_H - 1}.)+.5)/vec2(${SKY_LUT_W}.,${SKY_LUT_H}.),0.).rgb;
+}
 // Closed-form optical depth through an exponentially stratified atmosphere.
 float aerialDepth(float camY,float rayY,float dist){
   float H=uHazeHeight;
@@ -1292,14 +1329,12 @@ float aerialDepth(float camY,float rayY,float dist){
   float ry=(rayY>=0.?1.:-1.)*max(abs(rayY),1e-3);
   return uHazeDensity*base*(H/ry)*(1.-exp(-ry*dist/H));
 }
-vec3 hazeColor(vec3 rayDir){
-  float sunAmt=max(dot(rayDir,uSunDir),0.);
-  vec3 h=mix(uHazeSky,uHazeSun,pow(sunAmt,8.)*.72);
-  return mix(h,uHazeGround,clamp(-rayDir.y,0.,1.)*.35);
-}
+// Looking down, the haze is lit by less sky and more of the darker ground.
+vec3 hazeColor(vec3 rayDir){ return skyAt(rayDir.xz,.065)*(1.-.38*clamp(-rayDir.y,0.,1.)); }
 vec3 applyAerial(vec3 color,vec3 camPos,vec3 rayDir,float dist){
   float od=aerialDepth(camPos.y,rayDir.y,dist);
-  float f=1.-exp(-od*od);
+  // The world stops at 40 km, and has faded out by then whatever the haze is.
+  float f=max(1.-exp(-od*od),smoothstep(28000.,39000.,dist*length(rayDir.xz)));
   return mix(color,hazeColor(rayDir),clamp(f,0.,1.));
 }
 float aerialTransmittance(vec3 camPos,vec3 rayDir,float dist){
@@ -1342,10 +1377,12 @@ THREE.Material.prototype.onBeforeCompile = function (shader, renderer) {
 /* ═══════════════════ LIGHTING ═══════════════════ */
 // Ambient comes almost entirely from the sky environment map; the explicit fills are only
 // there to keep shadowed faces from going black.
-scene.add(new THREE.HemisphereLight(0xaecfee, 0x4a4436, 0.62));
-const sunLight = new THREE.DirectionalLight(0xffd9b0, 3.4);
+const SUN_INTENSITY = 3.4, SKY_INTENSITY = 0.62;
+const skyLightLamp = new THREE.HemisphereLight(0xaecfee, 0x4a4436, SKY_INTENSITY);
+scene.add(skyLightLamp);
+const sunLight = new THREE.DirectionalLight(0xffffff, SUN_INTENSITY);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(graphics.shadow, graphics.shadow);
 sunLight.shadow.camera.near = 10; sunLight.shadow.camera.far = 4000;
 sunLight.shadow.camera.left = -900; sunLight.shadow.camera.right = 900;
 sunLight.shadow.camera.top = 900; sunLight.shadow.camera.bottom = -900;
@@ -1353,145 +1390,424 @@ sunLight.shadow.bias = -0.0006; sunLight.shadow.normalBias = 1.2;
 scene.add(sunLight); scene.add(sunLight.target);
 
 /* ═══════════════════ ATMOSPHERIC SKY ═══════════════════ */
-const SKY_TURBIDITY = 2.0, SKY_RAYLEIGH = 2.8;
-function configureSky(skyObject) {
-  const uniforms = skyObject.material.uniforms;
-  // Mie controls the aureole around the sun. At 0.006 / turbidity 3.2 a huge patch of sky
-  // sat above the tone curve's white point, so it saturated flat and bloom smeared it into a
-  // blob. A lower coefficient with a more forward-peaked g keeps the glare tight and bright.
-  uniforms['turbidity'].value = SKY_TURBIDITY;
-  // Rayleigh drives the blue; at 1.9 the sky washed out to pale grey once you climbed above
-  // the haze layer, where it should be deepening instead.
-  uniforms['rayleigh'].value = SKY_RAYLEIGH;
-  uniforms['mieCoefficient'].value = 0.0026;
-  uniforms['mieDirectionalG'].value = 0.88;
-  uniforms['sunPosition'].value.copy(sunDirection);
+// Light scattered by air (Rayleigh), dust (Mie) and dimmed by ozone, summed along each ray with
+// the usual coefficients per kilometre. Light scattered more than once is not summed but stood
+// in for: SKY_MULTI of it, coming evenly from everywhere, off a sun a little higher than the real
+// one, because that light arrives from air further up. That term is a fudge, set by eye against
+// photographs of a clear sky; without it the horizon goes yellow-green and dusk goes black. It
+// has a tint for the same reason: that light has come by way of the blue sky.
+const SKY_MULTI = .06, SKY_TINT = [.95, .80, 1.45], SKY_SCALE = 11.5;
+const SKY_RG = 6360, SKY_RT = 6460, SKY_RAYLEIGH = [.005802, .013558, .0331], SKY_MIE = .003996, SKY_MIE_EXT = .0044, SKY_OZONE = [.00065, .001881, .000085];
+const skyLutMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
+  uniforms: { uH: { value: .5 }, uSunUp: { value: .3 }, uMie: { value: 1 }, uGain: { value: 1 } },
+  vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader: `varying vec2 vUv;uniform float uH,uSunUp,uMie,uGain;
+    const float RG=${SKY_RG}.,RT=${SKY_RT}.;
+    const vec3 RAY=vec3(${SKY_RAYLEIGH}),OZ=vec3(${SKY_OZONE});
+    vec3 dens(float h){h=max(h,0.);return vec3(exp(-h/8.),exp(-h/1.2)*uMie,max(0.,1.-abs(h-25.)/15.));}
+    float top(float r,float mu){return -r*mu+sqrt(max(r*r*(mu*mu-1.)+RT*RT,0.));}
+    vec3 trans(float r,float mu){
+      float D=top(r,mu);vec3 s=vec3(0.);
+      for(int i=0;i<8;i++){float a=float(i)/8.,b=float(i+1)/8.;a*=a;b*=b;float t=(a+b)*.5*D;s+=dens(sqrt(r*r+t*t+2.*r*mu*t)-RG)*(b-a)*D;}
+      return exp(-(RAY*s.x+${SKY_MIE_EXT}*s.y+OZ*s.z));}
+    void main(){
+      vec2 uv=(vUv*vec2(${SKY_LUT_W}.,${SKY_LUT_H}.)-.5)/vec2(${SKY_LUT_W - 1}.,${SKY_LUT_H - 1}.);
+      float up=uv.y*uv.y,sc=sqrt(max(1.-uSunUp*uSunUp,0.)),c=sqrt(max(1.-up*up,0.))*sc*cos(uv.x*3.14159265)+up*uSunUp;
+      float r0=RG+uH,D=top(r0,up),pr=.0596831*(1.+c*c),pm=.0795775*.36*pow(1.64-1.6*c,-1.5);
+      vec3 L=vec3(0.),T=vec3(1.);
+      for(int i=0;i<24;i++){
+        float a=float(i)/24.,b=float(i+1)/24.;a*=a;b*=b;float t=(a+b)*.5*D,dt=(b-a)*D,r=sqrt(r0*r0+t*t+2.*r0*up*t),mu=(r0*uSunUp+t*c)/r;
+        vec3 d=dens(r-RG),ext=RAY*d.x+${SKY_MIE_EXT}*d.y+OZ*d.z;
+        vec3 S=trans(r,max(mu,0.))*(RAY*d.x*pr+${SKY_MIE}*d.y*pm)+trans(r,max(mu,0.)*.75+.25)*(RAY*d.x+${SKY_MIE}*d.y)*vec3(${SKY_TINT.map(v => v * SKY_MULTI)})*clamp((mu+.1)/.3,0.,1.);
+        vec3 e=exp(-ext*dt);L+=T*S*(1.-e)/max(ext,vec3(1e-7));T*=e;}
+      gl_FragColor=vec4(L*uGain,1.);}`
+});
+const skyLutQuad = new FullScreenQuad(skyLutMat);
+// The table is drawn again when the hour changes, and when the camera has climbed or dived
+// enough to be under a noticeably different depth of air.
+let skyLutH = -1;
+function updateSkyTable() {
+  const h = Math.max(camera.position.y, 0) / 1000;
+  if (skyLutH >= 0 && Math.abs(h - skyLutH) < .06 + .04 * h) return;
+  skyLutH = h; skyLutMat.uniforms.uH.value = h;
+  const old = renderer.getRenderTarget(); renderer.setRenderTarget(skyLutRT); skyLutQuad.render(renderer); renderer.setRenderTarget(old);
 }
-const sky = new Sky(); sky.scale.setScalar(44000); configureSky(sky); scene.add(sky);
-// The sky is the far end of the same atmosphere everything else is hazed by, so it goes through
-// it too. On its own the Preetham dome ran a colourless 1.3-2.1 (linear) along the horizon where
-// the haze that sea and land fade into was 0.28/0.42/0.58: every view ended in a hard line with
-// a white wall behind it. The dome also comes out of three.js gamma-encoded (its last line is
-// a power of 1/2.4), which bleaches it; SKY_CONTRAST undoes part of that, which is where the blue
-// is. SKY_GAIN brings it to the scale of the scene (its absolute level is arbitrary). The haze
-// takes over towards the horizon: by its own optical depth out of the atmosphere, and by at
-// least a few degrees of it at any altitude, which is a fudge - up high the true band is a
-// fraction of a degree and reads as a line.
-// The environment map keeps the plain dome: the aircraft and terrain were lit from that.
-const SKY_GAIN = 0.45, SKY_CONTRAST = 1.5, SKY_HAZE_BAND = 0.10;
-Object.assign(sky.material.uniforms, atmoUniforms);
-sky.material.fragmentShader = atmosphereGLSL + sky.material.fragmentShader.replace(
-  'gl_FragColor = vec4( retColor, 1.0 );', `
-  float skyUp = max(direction.y, 1e-3);
-  float skyOd = uHazeDensity * uHazeHeight * exp(-max(uCamPos.y - uHazeBase, 0.) / uHazeHeight) / skyUp;
-  float skyHaze = max(1. - exp(-skyOd * skyOd), exp(-skyUp * skyUp / ${(SKY_HAZE_BAND * SKY_HAZE_BAND).toFixed(5)}));
-  gl_FragColor = vec4(mix(pow(retColor, vec3(${SKY_CONTRAST.toFixed(2)})) * ${SKY_GAIN.toFixed(3)}, hazeColor(direction), skyHaze), 1.0);`);
-sunLight.position.copy(sunDirection.clone().multiplyScalar(2000));
-
-function createSunDiscTexture(){
-  const S=256,R=S*.5,c=document.createElement('canvas');c.width=c.height=S;
-  const x=c.getContext('2d'),g=x.createRadialGradient(R,R,0,R,R,R);
-  g.addColorStop(0,   'rgba(255,252,242,1)');
-  g.addColorStop(.10, 'rgba(255,248,228,0.95)');
-  g.addColorStop(.16, 'rgba(255,226,176,0.34)');   // hard edge of the disc
-  g.addColorStop(.30, 'rgba(255,206,150,0.10)');
-  g.addColorStop(.62, 'rgba(255,188,130,0.022)');
-  g.addColorStop(1,   'rgba(255,170,110,0)');
-  x.fillStyle=g;x.fillRect(0,0,S,S);
-  return new THREE.CanvasTexture(c);
+// The same sums on the CPU, for the two colours the lamps and the shaders need as numbers: what is
+// left of the sun's light at 800 m, and the light of the whole sky on level ground.
+function skyDens(h, mie) { h = Math.max(h, 0); return [Math.exp(-h / 8), Math.exp(-h / 1.2) * mie, Math.max(0, 1 - Math.abs(h - 25) / 15)]; }
+const skyTop = (r, mu) => -r * mu + Math.sqrt(Math.max(r * r * (mu * mu - 1) + SKY_RT * SKY_RT, 0));
+function skyTrans(r, mu, mie) {
+  const D = skyTop(r, mu), s = [0, 0, 0];
+  for (let i = 0; i < 8; i++) { const a = (i / 8) ** 2, b = ((i + 1) / 8) ** 2, t = (a + b) / 2 * D, d = skyDens(Math.sqrt(r * r + t * t + 2 * r * mu * t) - SKY_RG, mie); for (let k = 0; k < 3; k++) s[k] += d[k] * (b - a) * D; }
+  return [0, 1, 2].map(k => Math.exp(-(SKY_RAYLEIGH[k] * s[0] + SKY_MIE_EXT * s[1] + SKY_OZONE[k] * s[2])));
 }
-const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-  map: createSunDiscTexture(), color: 0xfff4e4, transparent: true, opacity: 0.5,
-  blending: THREE.AdditiveBlending, depthWrite: false, fog: false
-}));
-sunSprite.scale.set(1500, 1500, 1);
-sunSprite.position.copy(sunDirection.clone().multiplyScalar(20000));
-scene.add(sunSprite);
+function skyRadiance(up, bearing, sunUp, mie) {
+  const c = Math.sqrt(1 - up * up) * Math.sqrt(1 - sunUp * sunUp) * Math.cos(bearing) + up * sunUp, r0 = SKY_RG + .8, D = skyTop(r0, up);
+  const pr = .0596831 * (1 + c * c), pm = .0795775 * .36 * Math.pow(1.64 - 1.6 * c, -1.5), L = [0, 0, 0], T = [1, 1, 1];
+  for (let i = 0; i < 24; i++) { const a = (i / 24) ** 2, b = ((i + 1) / 24) ** 2, t = (a + b) / 2 * D, dt = (b - a) * D, r = Math.sqrt(r0 * r0 + t * t + 2 * r0 * up * t), mu = (r0 * sunUp + t * c) / r;
+    const d = skyDens(r - SKY_RG, mie), S = skyTrans(r, Math.max(mu, 0), mie), M = skyTrans(r, Math.max(mu, 0) * .75 + .25, mie), w = Math.min(1, Math.max(0, (mu + .1) / .3));
+    for (let k = 0; k < 3; k++) { const ext = SKY_RAYLEIGH[k] * d[0] + SKY_MIE_EXT * d[1] + SKY_OZONE[k] * d[2], e = Math.exp(-ext * dt);
+      L[k] += T[k] * (S[k] * (SKY_RAYLEIGH[k] * d[0] * pr + SKY_MIE * d[1] * pm) + M[k] * (SKY_RAYLEIGH[k] * d[0] + SKY_MIE * d[1]) * SKY_MULTI * SKY_TINT[k] * w) * (1 - e) / Math.max(ext, 1e-7); T[k] *= e; } }
+  return L;
+}
+function skyOverhead(sunUp, mie) { const E = [0, 0, 0]; let n = 0;
+  for (const up of [.12, .35, .6, .85]) for (const b of [.4, 1.2, 2, 2.8]) { const L = skyRadiance(up, b, sunUp, mie); n += up; for (let k = 0; k < 3; k++) E[k] += L[k] * up; }
+  return E.map(v => v / n); }
 
-const pmrem = new THREE.PMREMGenerator(renderer); pmrem.compileEquirectangularShader();
-{ const ts = new THREE.Scene(); const sk = new Sky(); sk.scale.setScalar(10);
-  configureSky(sk); ts.add(sk);
-  scene.environment = pmrem.fromScene(ts, 0, .01, 1000).texture;
-  sk.geometry.dispose(); sk.material.dispose(); pmrem.dispose(); }
+// The dome itself: the table, the sun or the moon, stars, and streaks of high cloud, fading into
+// the haze over the last few degrees as land and sea do (hazeColor). The band is a fudge: up high
+// the true one is a fraction of a degree and reads as a line.
+const SKY_HAZE_BAND = 0.055;
+const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: Object.assign({ uDisc: { value: 1 }, uStars: { value: 0 }, uCirrus: { value: 0 }, uMoon: { value: 0 }, uHigh: { value: null }, uDrift: { value: 0 }, uEnv: { value: 0 } }, atmoUniforms),
+  vertexShader: `varying vec3 vDir;void main(){vec4 w=modelMatrix*vec4(position,1.);vDir=w.xyz-cameraPosition;gl_Position=projectionMatrix*viewMatrix*w;gl_Position.z=gl_Position.w;}`,
+  fragmentShader: `varying vec3 vDir;uniform float uDisc,uStars,uCirrus,uMoon,uDrift,uEnv;uniform sampler2D uHigh;
+    ${atmosphereGLSL}
+    float hash3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+    void main(){
+      vec3 d=normalize(vDir);float up=max(d.y,0.),c=dot(d,uSunDir);
+      vec3 col=skyAt(d.xz,up);
+      if(uEnv>.5){
+        // What the aircraft reflect: the ground half is the haze, dimmer the further down.
+        gl_FragColor=vec4(d.y>0.?col:hazeColor(d)*(1.-.45*min(-d.y*2.,1.)),1.);return;}
+      if(uStars>0.&&d.y>0.){
+        // One star to a cell of a cube round the camera; a few are bright.
+        vec3 q=d*140.,id=floor(q);float n=hash3(id);
+        if(n>.93){vec3 o=fract(q)-.5-(vec3(hash3(id+7.1),hash3(id+3.7),hash3(id+5.3))-.5)*.6;float b=(n-.93)*14.;
+          col+=mix(vec3(.75,.85,1.),vec3(1.,.9,.75),hash3(id+1.3))*uStars*(.10+1.5*b*b*b*b)*exp(-dot(o,o)*90.)*smoothstep(.02,.35,d.y);}}
+      // High cloud: long streaks on a flat layer far above the fighting, lit from behind when the
+      // sun is low beyond them.
+      if(uCirrus>0.&&d.y>.015){
+        vec2 p=d.xz/(d.y+.10)*.115+vec2(uDrift,uDrift*.4);
+        float a=texture2D(uHigh,vec2(p.x*.55+p.y*.30,p.y*1.9-p.x*.9)*.7).r,b=texture2D(uHigh,vec2(p.x*1.7+p.y,p.y*6.-p.x*3.1)*.9+.37).r,m=texture2D(uHigh,p*.33+.61).r;
+        float w=smoothstep(.42,.95,a*.62+b*.34+m*.36)*smoothstep(.03,.20,d.y)*uCirrus;
+        col=mix(col,uSkyLight*vec3(.52,.60,.72)+uSunLight*(.42+1.6*pow(max(c,0.),6.)),w*.55);}
+      float haze=exp(-up*up/${(SKY_HAZE_BAND * SKY_HAZE_BAND).toFixed(6)});
+      col=mix(col,hazeColor(d),haze);
+      if(uMoon>.5){
+        // Twice the size it is, or it is ten pixels; its seas are two octaves of the same noise.
+        float r=acos(clamp(c,-1.,1.))/.0095;
+        if(r<1.6){vec3 t=normalize(cross(uSunDir,vec3(0.,1.,0.)));vec2 m=vec2(dot(d,t),dot(d,cross(t,uSunDir)))*52.;
+          float sea=texture2D(uHigh,m*.18+.2).r*.6+texture2D(uHigh,m*.5+.7).r*.4;col=mix(col,vec3(.92,.94,1.)*(1.5-1.35*smoothstep(.35,.75,sea)),(1.-smoothstep(.94,1.02,r))*uDisc);}
+        col+=uSunLight*(.7*pow(max(c,0.),900.)+.22*pow(max(c,0.),60.))*uDisc;
+      }else col+=uSunLight*uDisc*(34.*smoothstep(.999978,.999988,c)+2.2*pow(max(c,0.),2600.)+.55*pow(max(c,0.),260.));
+      gl_FragColor=vec4(col,1.);}`
+});
+const sky = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), skyMat); sky.scale.setScalar(44000); sky.frustumCulled = false; scene.add(sky);
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene(), envSkyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: Object.assign({}, skyMat.uniforms, { uEnv: { value: 1 } }), vertexShader: skyMat.vertexShader, fragmentShader: skyMat.fragmentShader });
+{ const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), envSkyMat); m.scale.setScalar(10); envScene.add(m); }
+let envRT = null;
+
+// Set the hour: where the sun is and everything that follows from it. Cheap enough to do in flight
+// (a few small tables drawn again), though nothing does.
+const _sunRef = {};
+function sunAndSky(t) { const s = Math.sin(THREE.MathUtils.degToRad(t.elev)), a = skyTrans(SKY_RG + .8, s, t.mie), b = skyOverhead(s, t.mie); return { a, b }; }
+const lumOf = v => v[0] * .2126 + v[1] * .7152 + v[2] * .0722;
+function setTime(id) {
+  if (id === timeNow || !TIMES[id]) return;
+  timeNow = id; const t = TIMES[id];
+  if (!_sunRef.a) { const r = sunAndSky(TIMES.morning); _sunRef.a = lumOf(r.a); _sunRef.b = lumOf(r.b); }
+  sunDirection.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - t.elev), THREE.MathUtils.degToRad(t.az));
+  const { a, b } = sunAndSky(t), tint = t.moon ? [.80, .95, 1.25] : [1, 1, 1];
+  atmoUniforms.uSunLight.value.setRGB(...a.map((v, k) => v / _sunRef.a * t.sun * tint[k]));
+  // The sky overhead, half greyed: what reaches a surface comes off haze, cloud and ground as well.
+  const grey = lumOf(b); atmoUniforms.uSkyLight.value.setRGB(...b.map((v, k) => (v + grey) * .5 / _sunRef.b * t.sky * tint[k]));
+  sunLight.color.copy(atmoUniforms.uSunLight.value);
+  // The lamp's own sky blue, taken out of the sky's colour, which already has it.
+  skyLightLamp.color.copy(atmoUniforms.uSkyLight.value).multiplyScalar(.62); skyLightLamp.groundColor.setRGB(.069, .058, .037).multiplyScalar(lumOf(atmoUniforms.uSkyLight.value.toArray()) * .5 + lumOf(atmoUniforms.uSunLight.value.toArray()) * .5);
+  atmoUniforms.uHazeDensity.value = HAZE_DENSITY * t.haze;
+  const u = skyLutMat.uniforms; u.uSunUp.value = sunDirection.y; u.uMie.value = t.mie; u.uGain.value = SKY_SCALE * t.sky * (t.dome || 1);
+  const s = skyMat.uniforms; s.uStars.value = t.stars; s.uCirrus.value = t.cirrus; s.uMoon.value = t.moon ? 1 : 0; s.uHigh.value = cirrusTex;
+  // A cloud's shadow lands downsun of it, further the lower the sun; past a point it is off the map.
+  const sy = Math.max(sunDirection.y, .1), off = (CLOUD_BOTTOM_REF + 300) / sy;
+  cloudShadowUniforms.uCloudShadowOffset.value.set(sunDirection.x * off, sunDirection.z * off);
+  cloudShadowUniforms.uCloudCut.value = t.clear;
+  skyLutH = -1; updateSkyTable();
+  if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, 0, .01, 1000); scene.environment = envRT.texture;
+  skyVersion++;
+}
+let skyVersion = 0;   // counts the changes, for what is baked from the sun
 
 // scene.fog exists only so THREE compiles USE_FOG into every material; its colour and
 // density are unused - the overridden fog chunks call applyAerial() instead.
-scene.fog = new THREE.FogExp2(HAZE_SKY.getHex(), HAZE_DENSITY);
+scene.fog = new THREE.FogExp2(0xbbd4e4, HAZE_DENSITY);
 
-// Soft cumulus shading drifting across the landscape. Two scrolling octaves of the same
-// tileable noise, thresholded to leave most of the ground lit.
-function createCloudShadowTexture() {
-  const S = 256;
-  const a = tileableFBM(S, 5, 2, 4242), b = tileableFBM(S, 4, 5, 991);
-  const data = new Uint8Array(S * S);
-  for (let i = 0; i < S * S; i++) {
-    const v = a[i] * .68 + b[i] * .32;
-    data[i] = Math.max(0, Math.min(255, THREE.MathUtils.smoothstep(v, .40, .72) * 255));
-  }
+// The noise the high cloud is streaked from (and the moon's seas).
+const cirrusTex = (() => {
+  const S = 256, a = tileableFBM(S, 5, 2, 4242), b = tileableFBM(S, 4, 5, 991), data = new Uint8Array(S * S);
+  for (let i = 0; i < S * S; i++) data[i] = THREE.MathUtils.smoothstep(a[i] * .68 + b[i] * .32, .40, .72) * 255;
   const tex = new THREE.DataTexture(data, S, S, THREE.RedFormat);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true; tex.needsUpdate = true;
-  return tex;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true; tex.needsUpdate = true; return tex; })();
+// The cloud field: where the cumulus are, seen from above, drawn once at load. A cloud is a heap
+// of domes on one flat base, a big one with smaller ones round it, and the heaps gather where the
+// weather is. Two numbers for each 29 m of it: how deep inside a dome the spot is (0 at the rim,
+// 1 in the middle), and the square of how high the cloud stands there, which unlike the height
+// itself falls smoothly to the rim, so a texel's edge does not show as a terrace. (It used to be two octaves of value noise
+// with a threshold, and gave square clouds with vertical walls.) The tile is 30 km, further than
+// a cloud can be told from the next one like it. Measured: about a third of the sky covered.
+const CLOUD_FIELD_SIZE = 1024, CLOUD_FIELD_TILE = 30000, CLOUD_COUNT = 560, CLOUD_THICKNESS = 1500;
+function createCloudField() {
+  const S = CLOUD_FIELD_SIZE, M = CLOUD_FIELD_TILE / S, strength = new Float32Array(S * S), height = new Float32Array(S * S);
+  let rng = 20261224; const rnd = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
+  const W = 64, weather = tileableFBM(W, 2, 5, 991);
+  const dome = (x, z, R, H) => {
+    const r = Math.ceil(R / M), cx = Math.floor(x / M), cz = Math.floor(z / M);
+    for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+      const dx = (cx + i + .5) * M - x, dz = (cz + j + .5) * M - z, c = 1 - (dx * dx + dz * dz) / (R * R); if (c <= 0) continue;
+      const k = ((cz + j) % S + S) % S * S + ((cx + i) % S + S) % S, top = H * H * c;
+      if (c > strength[k]) strength[k] = c; if (top > height[k]) height[k] = top; } };
+  for (let n = 0; n < CLOUD_COUNT; n++) {
+    const x = rnd() * CLOUD_FIELD_TILE, z = rnd() * CLOUD_FIELD_TILE, w = weather[Math.floor(z / CLOUD_FIELD_TILE * W) * W + Math.floor(x / CLOUD_FIELD_TILE * W)];
+    const go = THREE.MathUtils.smoothstep(w, .38, .62), u = rnd(); if (rnd() > .08 + .92 * go) continue;
+    const R = (u < .55 ? 220 + 260 * rnd() : u < .88 ? 480 + 460 * rnd() : 940 + 760 * rnd()) * (.75 + .35 * go), H = Math.min(R * (.62 + .5 * rnd()), 1420), turn = rnd() * 6.283;
+    dome(x, z, R, H);
+    // The smaller heaps round it, strung out more one way than the other.
+    for (let k = 0, m = 3 + Math.floor(rnd() * 5); k < m; k++) {
+      const a = rnd() * 6.283, d = R * (.55 + .6 * rnd()), ex = Math.cos(a) * 1.35, ez = Math.sin(a) * .8, q = R * (.35 + .35 * rnd());
+      dome(x + (ex * Math.cos(turn) - ez * Math.sin(turn)) * d, z + (ex * Math.sin(turn) + ez * Math.cos(turn)) * d, q, Math.min(q * (.7 + .5 * rnd()), 1420)); }
+  }
+  const data = new Uint16Array(S * S * 2), half = THREE.DataUtils.toHalfFloat;
+  for (let i = 0; i < S * S; i++) { data[i * 2] = half(strength[i]); data[i * 2 + 1] = half(height[i] / CLOUD_THICKNESS ** 2); }
+  return data;
 }
-const cloudShadowTex = createCloudShadowTexture();
+const cloudFieldTex = (() => {
+  const tex = new THREE.DataTexture(createCloudField(), CLOUD_FIELD_SIZE, CLOUD_FIELD_SIZE, THREE.RGFormat, THREE.HalfFloatType);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true; tex.needsUpdate = true; return tex; })();
 // Condensation level, shared by the shadow offset and the layer. Set above the altitude
 // band the fighting happens in: at 1050 m you spent half a sortie inside the deck, which
 // is accurate and also means flying through grey soup with the clouds themselves unseen.
 const CLOUD_BOTTOM_REF = 1500;
 // Shared so ground and sea are shaded by the same clouds; scrolled once per frame.
 const cloudShadowUniforms = {
-  uCloudShadow:    { value: cloudShadowTex },
-  uCloudShadowXf:  { value: new THREE.Vector3(0.000105, 0, 0) },  // scale, offsetX, offsetZ
-  uCloudShadowAmt: { value: 0.42 },
-  // The mask is a mid-to-high field, so only its upper range counts as cloud. The volumetric
-  // layer and the ground shadow both read it through this same window, which is what keeps a
-  // cloud and the shadow it casts describing the same object. Measured against the field's
-  // own percentiles: this leaves roughly a third of the sky covered, scattered to broken.
-  uCloudCover:     { value: new THREE.Vector2(0.21, 0.42) },
-  // Second, finer tap into the same texture. The coarse tap alone has 5 km features - one
-  // cloud filling the whole sky - so it is demoted to a weather-scale gate and this one
-  // carves the individual cumulus cells inside it.
-  uCloudCellXf:    { value: new THREE.Vector3(2.3, 0.37, 0.61) },  // scale multiple, offset
+  uCloudShadow:    { value: cloudFieldTex },
+  uCloudShadowXf:  { value: new THREE.Vector3(1 / CLOUD_FIELD_TILE, 0, 0) },  // scale, offsetX, offsetZ
+  uCloudShadowAmt: { value: 0.80 },    // of the sun's own light; the sky's still reaches the ground
+  uCloudCut:       { value: 0 },       // a clearer sky takes the rims off the domes (setTime)
   // A cloud does not shade the ground directly beneath it: with the sun at 21 degrees the
   // shadow lands kilometres downsun. This is the ground-to-cloud offset along the sun ray.
-  uCloudShadowOffset: { value: new THREE.Vector2(
-    sunDirection.x * (CLOUD_BOTTOM_REF + 300) / sunDirection.y,
-    sunDirection.z * (CLOUD_BOTTOM_REF + 300) / sunDirection.y) },
+  uCloudShadowOffset: { value: new THREE.Vector2() },   // setTime
   // Height and colour the sea reflects the cloud layer at. The volumetric clouds are a
   // post-process, so they never reach the mirrored render pass and the water has to put
   // them back analytically or it sits cloudless under a sky full of cloud.
   uCloudRefY:      { value: CLOUD_BOTTOM_REF + 260 },
-  uCloudRefColor:  { value: new THREE.Color(0xeef4ff) }
+  uCloudRefColor:  { value: new THREE.Color(1.25, 1.25, 1.28) }
 };
 const CLOUD_SHADOW_GLSL = `
 uniform sampler2D uCloudShadow;
-uniform vec3 uCloudShadowXf, uCloudCellXf, uCloudRefColor;
-uniform vec2 uCloudCover, uCloudShadowOffset;
-uniform float uCloudShadowAmt, uCloudRefY;
-// Fraction of the mask that counts as cloud, shared by the volumetric layer and the shadow.
-// Two taps of the one texture: the coarse one says where the weather is and the fine one
-// breaks that region into cells, so a cumulus is about a kilometre across rather than five.
-float cloudCoverFrom(float gate, float cell){
-  return smoothstep(uCloudCover.x, uCloudCover.y, cell * (0.35 + 0.65 * gate));
-}
+uniform vec3 uCloudShadowXf, uCloudRefColor;
+uniform vec2 uCloudShadowOffset;
+uniform float uCloudCut, uCloudShadowAmt, uCloudRefY;
+// x: how deep inside a cloud, 0 to 1; y: how high it stands there over the base, metres squared.
+vec2 cloudFrom(vec2 t){ float c = max(t.x - uCloudCut, 0.0) / (1.0 - uCloudCut); return vec2(c, t.y * c / max(t.x, 1e-3) * ${CLOUD_THICKNESS ** 2}.0); }
 vec2 cloudCoverUV(vec2 worldXZ){ return worldXZ * uCloudShadowXf.x + uCloudShadowXf.yz; }
-// Surface shaders: screen-space derivatives are meaningful here, so let the mip chain filter.
-float cloudCoverAt(vec2 worldXZ){
-  vec2 uv = cloudCoverUV(worldXZ);
-  return cloudCoverFrom(texture2D(uCloudShadow, uv).r,
-                        texture2D(uCloudShadow, uv * uCloudCellXf.x + uCloudCellXf.yz).r);
-}
+// Surface shaders: how much of the sun a cloud there stops. Screen-space derivatives are
+// meaningful here, so let the mip chain filter.
+float cloudCoverAt(vec2 worldXZ){ return smoothstep(0.10, 0.55, cloudFrom(texture2D(uCloudShadow, cloudCoverUV(worldXZ)).rg).x); }
 // Raymarching: the UV comes from a loop variable, so its screen derivative is nonsense and
 // the implicit mip level jumps between quads - which prints the march as blocks. Pin it.
-float cloudCoverLod0(vec2 worldXZ){
-  vec2 uv = cloudCoverUV(worldXZ);
-  return cloudCoverFrom(textureLod(uCloudShadow, uv, 0.0).r,
-                        textureLod(uCloudShadow, uv * uCloudCellXf.x + uCloudCellXf.yz, 0.0).r);
-}
+vec2 cloudFieldAt(vec2 worldXZ){ return cloudFrom(textureLod(uCloudShadow, cloudCoverUV(worldXZ), 0.0).rg); }
 float cloudShadowAt(vec2 worldXZ){
   return 1.0 - cloudCoverAt(worldXZ + uCloudShadowOffset) * uCloudShadowAmt;
 }`;
+
+setTime('morning');
+
+/* ═══════════════════ THE SHAPE OF THE LAND ═══════════════════ */
+// Simplex noise as class SimplexNoise has it, times an amplitude, adding its slope to _slope.
+const _slope = [0, 0];
+function slopedNoise(x, y, amp, f) {
+  const p = simplex.perm; x *= f; y *= f;
+  const s = (x + y) * .3660254037844386, i = Math.floor(x + s), j = Math.floor(y + s), t = (i + j) * .21132486540518713, x0 = x - i + t, y0 = y - j + t, i1 = x0 > y0 ? 1 : 0;
+  let n = 0, gx = 0, gy = 0;
+  for (let k = 0; k < 3; k++) {
+    const a = k === 0 ? 0 : k === 1 ? i1 : 1, b = k === 0 ? 0 : k === 1 ? 1 - i1 : 1, X = x0 - a + k * .21132486540518713, Y = y0 - b + k * .21132486540518713, q = .5 - X * X - Y * Y;
+    if (q <= 0) continue;
+    const g = p[(i & 255) + a + p[(j & 255) + b]] % 12, u = g < 8 ? (g & 1 ? -1 : 1) : 0, v = g < 4 ? (g & 2 ? -1 : 1) : g < 8 ? 0 : g & 1 ? -1 : 1, d = u * X + v * Y, q2 = q * q, q4 = q2 * q2;
+    n += q4 * d; gx += q4 * u - 8 * q2 * q * X * d; gy += q4 * v - 8 * q2 * q * Y * d;
+  }
+  _slope[0] += 70 * amp * f * gx; _slope[1] += 70 * amp * f * gy; return 70 * amp * n;
+}
+// Gullies and ridges running down the hills, as rain cuts them. Each size of gully is stripes laid
+// along the slope, in cells of its own size, so that they start, fork and stop; the slope they
+// leave turns the next, smaller ones, which is what makes them branch. (After the erosion noises
+// of Clay John and Rune Skovbo Johansen.) They fade out towards the shore and never cut a hill
+// down to it, so the coast is where it was and nothing inland is under water; and on level ground.
+// terrainRaw and landGLSL say the same thing twice, once for collisions and once for the picture:
+// change both.
+const GULLY_CELL = 640, GULLY_SIZES = 4, GULLY_SHRINK = .42, SHORE_Y = 14;
+const GULLY_DEPTH = [.14, .14, .13, .10, .045, .03];      // of the cell's width, for each size
+function gullyHash(i, j) { let h = Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1); h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); return (h ^ (h >>> 12)) >>> 0; }
+function gullies(x, z, sx, sz) {
+  let cell = GULLY_CELL, sum = 0;
+  for (let k = 0; k < GULLY_SIZES; k++) {
+    const l = Math.sqrt(sx * sx + sz * sz) + 1e-6, dx = -sz / l * 6.2831853, dz = sx / l * 6.2831853, f = Math.min(l / .35, 1);
+    const u = x / cell + k * 17.3, v = z / cell - k * 9.1, iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv;
+    let c = 0, s = 0, w = 1e-6;
+    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) {
+      const r = gullyHash(iu + a, iv + b), px = fu - a - .25 - (r & 65535) / 131072, pz = fv - b - .25 - (r >>> 16) / 131072, q = 1 - (px * px + pz * pz) * .64;
+      if (q <= 0) continue;
+      const g = q * q * q, ph = px * dx + pz * dz; c += g * Math.cos(ph); s += g * Math.sin(ph); w += g;
+    }
+    // Sharp along the crest, round in the bed.
+    const half = Math.sqrt(Math.max((1 - c / w) * .5, 0) + .03), a = GULLY_DEPTH[k] * f * f * (3 - 2 * f), ds = -.2 * a * s / w / Math.max(half, .18);
+    sum += a * cell * (.62 - 1.5 * half); sx += ds * dx; sz += ds * dz; cell *= GULLY_SHRINK;
+  }
+  return sum;
+}
+function terrainRaw(x, z) {
+  _slope[0] = _slope[1] = 0;
+  const h = slopedNoise(x, z, 500, .00025) + slopedNoise(x, z, 200, .0006) + slopedNoise(x, z, 60, .002), n = simplex.noise2D(x * .008, z * .008) * 15, y = h + n;
+  if (y <= SHORE_Y) return y;
+  const e = Math.min((y - SHORE_Y) / 90, 1), m = e * e * (3 - 2 * e);
+  return y + Math.max(gullies(x, z, _slope[0], _slope[1]) * m - n * m, (SHORE_Y - y) * .6);
+}
+const landGLSL = `
+vec3 snoiseD(vec2 v,float amp,float f){
+  const float G2=.21132486540518713;v*=f;
+  float s=(v.x+v.y)*.3660254037844386;vec2 c=floor(v+s),o=v-c+(c.x+c.y)*G2;vec2 i1=o.x>o.y?vec2(1.,0.):vec2(0.,1.);vec2 g=vec2(0.);float n=0.;
+  for(int k=0;k<3;k++){vec2 a=k==0?vec2(0.):k==1?i1:vec2(1.),X=o-a+float(k)*G2;float q=.5-dot(X,X);if(q<=0.)continue;
+    float h=mod(permAt(mod(c.x,256.)+a.x+permAt(mod(c.y,256.)+a.y)),12.),odd=1.-2.*mod(h,2.);
+    vec2 u=h<4.?vec2(odd,1.-2.*mod(floor(h*.5),2.)):h<8.?vec2(odd,0.):vec2(0.,odd);
+    float d=dot(u,X),q2=q*q;n+=q2*q2*d;g+=q2*q2*u-8.*q2*q*X*d;}
+  return 70.*amp*vec3(n,g*f);}
+vec2 gullyHash(ivec2 i){uint h=uint(i.x)*0x27d4eb2du^uint(i.y)*0x165667b1u;h=(h^(h>>15u))*0x2c1b3c6du;h^=h>>12u;return vec2(h&65535u,h>>16u)/131072.;}
+// size: how fine a thing the texel asking can show. Two sizes of gully below the smallest that
+// can be flown into are only ever drawn; they are under two metres deep.
+float landHeight(vec2 p,float size){
+  vec3 b=snoiseD(p,500.,.00025)+snoiseD(p,200.,.0006)+snoiseD(p,60.,.002);float n=snoise(p*.008)*15.,y=b.x+n;
+  if(y<=${SHORE_Y}.)return y;
+  float e=min((y-${SHORE_Y}.)/90.,1.),m=e*e*(3.-2.*e),cell=${GULLY_CELL}.,sum=0.;vec2 g=b.yz;
+  for(int k=0;k<${GULLY_SIZES + 2};k++){
+    if(cell<size*3.)break;
+    float l=length(g)+1e-6,f=min(l/.35,1.);vec2 d=vec2(-g.y,g.x)/l*6.2831853,u=p/cell+float(k)*vec2(17.3,-9.1),iu=floor(u),fu=u-iu;vec3 w=vec3(0.,0.,1e-6);
+    for(int a=-1;a<2;a++)for(int c=-1;c<2;c++){vec2 o=vec2(a,c),q=fu-o-.25-gullyHash(ivec2(iu)+ivec2(a,c));float r=1.-dot(q,q)*.64;if(r<=0.)continue;float ph=dot(q,d);w+=r*r*r*vec3(cos(ph),sin(ph),1.);}
+    w.xy/=w.z;float half_=sqrt(max((1.-w.x)*.5,0.)+.03),a=(k<2?${GULLY_DEPTH[0]}:k==2?${GULLY_DEPTH[2]}:k==3?${GULLY_DEPTH[3]}:k==4?${GULLY_DEPTH[4]}:${GULLY_DEPTH[5]})*f*f*(3.-2.*f);
+    sum+=a*cell*(.62-1.5*half_);g+=-.2*a*w.y/max(half_,.18)*d;cell*=${GULLY_SHRINK};
+  }
+  return y+max((sum-n)*m,(${SHORE_Y}.-y)*.6);}`;
+
+/* ═══════════════════ MAPS OF THE LAND ═══════════════════ */
+// What the ground looks like is worked out per texel, not per vertex, into square maps centred on
+// the camera, one inside another: each twice as wide as the last and half as fine, from 2.5 m a
+// texel underfoot to 80 m out at the horizon. Flying, a map is not moved but wrapped: the strip
+// coming into view is drawn over the one going out of it, a few thousand texels at a time.
+//   uLandA: the way the ground faces (x, z), how much of the sun it sees past the hills, its height
+//   uLandB: how wooded it is, how open to the sky, how much of a hollow, and a slow noise
+const LAND_N = 1024, LAND_LEVELS = 6, LAND_TEXEL = 2.5, LAND_SNAP = 16, LAND_TOP = 780;
+const landUniforms = { uLandA: { value: null }, uLandB: { value: null } };
+const landSampleGLSL = `
+uniform highp sampler2DArray uLandA,uLandB;
+// Which map to read for the ground at p: the finest that reaches that far, or, if a pixel covers
+// more ground than its texels (fp, metres), a coarser one.
+float landLevel(vec2 p,float fp){vec2 d=abs(p-uCamPos.xz);return clamp(max(log2(max(max(d.x,d.y),1.)*${(1 / (LAND_TEXEL * LAND_N * .5 * .45)).toFixed(8)}),log2(max(fp,1e-3)*${1 / LAND_TEXEL})),0.,${LAND_LEVELS - 1}.);}
+vec4 landMap(highp sampler2DArray t,vec2 p,float l){
+  float i=min(floor(l),${LAND_LEVELS - 2}.);vec2 u=p*${(1 / (LAND_TEXEL * LAND_N)).toFixed(10)}*exp2(-i);
+  return mix(textureLod(t,vec3(u,i),0.),textureLod(t,vec3(u*.5,i+1.),0.),l-i);}`;
+const landMaps = (() => {
+  const make = (format, type) => { const rt = new THREE.WebGLArrayRenderTarget(LAND_N, LAND_N, LAND_LEVELS, { depthBuffer: false }), t = rt.texture;
+    t.format = format; t.type = type;           // r163 leaves these out if they are given above
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; rt.scissorTest = true; return rt; };
+  const H = make(THREE.RedFormat, THREE.FloatType), A = make(THREE.RGBAFormat, THREE.HalfFloatType), B = make(THREE.RGBAFormat, THREE.UnsignedByteType);
+  if (!renderer.extensions.has('OES_texture_float_linear')) H.texture.minFilter = H.texture.magFilter = THREE.NearestFilter;
+  landUniforms.uLandA.value = A.texture; landUniforms.uLandB.value = B.texture;
+  const centre = Array.from({ length: LAND_LEVELS }, () => new THREE.Vector2(1e9, 1e9));   // in texels of its own level; nowhere yet
+  const u = Object.assign({ uH: { value: H.texture }, uLevel: { value: 0 }, uCentre: { value: centre } }, atmoUniforms);
+  const common = `precision highp sampler2DArray;uniform sampler2DArray uH;uniform int uLevel;uniform vec2 uCentre[${LAND_LEVELS}];uniform vec3 uSunDir;
+    const int N=${LAND_N};
+    float texel(int l){return ${LAND_TEXEL}*float(1<<l);}
+    // The place on the ground this texel stands for: of all those that wrap to it, the one within the map.
+    ivec2 place(){ivec2 f=ivec2(gl_FragCoord.xy),low=ivec2(uCentre[uLevel])-N/2;return f+N*ivec2(ceil(vec2(low-f)/float(N)));}
+    float heightAt(int l,vec2 p){return textureLod(uH,vec3(p/(texel(l)*float(N)),float(l)),0.).r;}
+    int levelFor(vec2 p,int l){for(int k=0;k<${LAND_LEVELS};k++){if(l>=${LAND_LEVELS - 1})break;vec2 d=abs(p/texel(l)-uCentre[l]);if(max(d.x,d.y)<float(N/2-3))break;l++;}return l;}`;
+  const quad = body => new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false, vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: common + body }));
+  const drawH = quad(simplexGLSL + landGLSL + `void main(){float s=texel(uLevel);gl_FragColor=vec4(max(landHeight((vec2(place())+.5)*s,s),-260.),0.,0.,1.);}`);
+  const drawA = quad(`void main(){
+      ivec2 w=place();float s=texel(uLevel);vec2 p=(vec2(w)+.5)*s;
+      #define AT(x,y) texelFetch(uH,ivec3((w+ivec2(x,y)+N*4096)%N,uLevel),0).r
+      float h=AT(0,0);vec3 n=normalize(vec3(AT(-1,0)-AT(1,0),2.*s,AT(0,-1)-AT(0,1)));
+      // Towards the sun until something is in the way or nothing can be: how near the ray comes to
+      // the ground, against how far off, is how much of the sun's disc is showing.
+      float y0=max(h,0.)+s*.35,t=s*1.5,open=1.;
+      for(int i=0;i<44;i++){
+        float y=y0+uSunDir.y*t;if(y>${LAND_TOP}.)break;
+        vec2 q=p+uSunDir.xz*t;float gap=y-heightAt(levelFor(q,uLevel),q);
+        open=min(open,gap*55./t);if(open<=0.)break;
+        t+=max(gap*.8,s*(1.+t*.004));
+      }
+      gl_FragColor=vec4(n.x,n.z,clamp(open,0.,1.),h);}`);
+  const drawB = quad(simplexGLSL + `
+    void main(){
+      ivec2 w=place();float s=texel(uLevel);vec2 p=(vec2(w)+.5)*s;float h=AT(0,0);
+      vec2 g=vec2(AT(1,0)-AT(-1,0),AT(0,1)-AT(0,-1))/(2.*s);
+      // The same woods as canopyAmount plants.
+      float band=clamp(min(min((h-${SHORE_Y + 2}.)/55.,(430.-h)/100.),1.),0.,1.),woods=band*smoothstep(-.30,.25,snoise(p*.00035)*.62+snoise(p*.0014)*.38)*(1.-smoothstep(.55,.95,length(g)));
+      float sky=0.,ring=0.;
+      for(int i=0;i<6;i++){float a=float(i)*1.0471976+.3,up=0.;vec2 d=vec2(cos(a),sin(a));
+        for(int k=0;k<3;k++){float r=(k==0?14.:k==1?55.:210.)+s*1.5;vec2 q=p+d*r;float y=heightAt(levelFor(q,min(uLevel+k,${LAND_LEVELS - 1})),q)-h;up=max(up,y/sqrt(y*y+r*r));if(k==1)ring+=y/r;}
+        sky+=1.-up*up*.5-up*.5;}
+      gl_FragColor=vec4(woods,sky/6.,clamp(ring/6.*1.6+.5,0.,1.),snoise(p*.0011)*.36+snoise(p*.0037)*.14+.5);}`.replace('void main(){', `
+      #define AT(x,y) texelFetch(uH,ivec3((w+ivec2(x,y)+N*4096)%N,uLevel),0).r
+    void main(){`));
+  const draw = (rt, q, l, x, y, w, h) => { rt.scissor.set(x, y, w, h); renderer.setRenderTarget(rt, l); q.render(renderer); };
+  // A strip of the ground, in texels, may wrap round the edge of the map, and so be up to four pieces.
+  const wrap = (from, size) => { const a = ((from % LAND_N) + LAND_N) % LAND_N, n = Math.min(size, LAND_N - a); return n < size ? [[a, n], [0, size - n]] : [[a, n]]; };
+  const strip = (l, x, z, w, h, heights) => { for (const [a, n] of wrap(x, w)) for (const [b, m] of wrap(z, h)) { if (heights) draw(H, drawH, l, a, b, n, m); else { draw(A, drawA, l, a, b, n, m); draw(B, drawB, l, a, b, n, m); } } };
+  let sunFor = -1;
+  function update() {
+    const old = renderer.getRenderTarget(), auto = renderer.autoClear; renderer.autoClear = false;
+    const half = LAND_N / 2, jobs = [];
+    // Heights first, the widest map first, because the shadows on a fine one come off the coarse.
+    for (let l = LAND_LEVELS - 1; l >= 0; l--) {
+      const s = LAND_TEXEL * 2 ** l * LAND_SNAP, cx = Math.round(camera.position.x / s) * LAND_SNAP, cz = Math.round(camera.position.z / s) * LAND_SNAP, c = centre[l], dx = cx - c.x, dz = cz - c.y;
+      if (!dx && !dz) continue;
+      c.set(cx, cz); u.uLevel.value = l; const x0 = cx - half, z0 = cz - half;
+      if (!(Math.abs(dx) < half && Math.abs(dz) < half)) { strip(l, x0, z0, LAND_N, LAND_N, true); jobs.push([l, x0, z0, LAND_N, LAND_N]); continue; }
+      if (dx) { const w = Math.abs(dx), x = dx > 0 ? x0 + LAND_N - w : x0; strip(l, x, z0, w, LAND_N, true); jobs.push([l, dx > 0 ? x - 2 : x, z0, w + 2, LAND_N]); }
+      if (dz) { const w = Math.abs(dz), z = dz > 0 ? z0 + LAND_N - w : z0; strip(l, x0, z, LAND_N, w, true); jobs.push([l, x0, dz > 0 ? z - 2 : z, LAND_N, w + 2]); }
+    }
+    if (sunFor !== skyVersion) { sunFor = skyVersion; jobs.length = 0; for (let l = 0; l < LAND_LEVELS; l++) jobs.push([l, centre[l].x - half, centre[l].y - half, LAND_N, LAND_N]); }
+    for (const j of jobs) { u.uLevel.value = j[0]; strip(...j, false); }
+    renderer.setRenderTarget(old); renderer.autoClear = auto;
+  }
+  return { update, H, A, B };
+})();
+
+/* ═══════════════════ NOISE IN THREE DIMENSIONS ═══════════════════ */
+// Tileable noise, drawn on the GPU a slice at a time at load: worley noise (distance to the
+// nearest of a scatter of points) turned over is a heap of round lumps, which is what cauliflower
+// looks like, and `base` has a wispier Perlin noise mixed in so the lumps are not all alike.
+const volumeNoiseGLSL = `varying vec2 vUv;uniform float uSlice;
+  uvec3 pcg(uvec3 v){v=v*1664525u+1013904223u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;v^=v>>16u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;return v;}
+  vec3 h3(vec3 p){return vec3(pcg(uvec3(ivec3(p)+7)))/4294967295.;}
+  float worley(vec3 u,float f){vec3 i=floor(u*f),p=fract(u*f);float m=9.;
+    for(int x=-1;x<2;x++)for(int y=-1;y<2;y++)for(int z=-1;z<2;z++){vec3 o=vec3(x,y,z),d=o+h3(mod(i+o,f))-p;m=min(m,dot(d,d));}
+    return clamp(1.-sqrt(m),0.,1.);}
+  float perlin(vec3 u,float f){vec3 i=floor(u*f),p=fract(u*f),w=p*p*p*(p*(p*6.-15.)+10.);float g[8];
+    for(int k=0;k<8;k++){vec3 o=vec3(k&1,(k>>1)&1,(k>>2)&1);g[k]=dot(normalize(h3(mod(i+o,f)+31.)*2.-1.),p-o);}
+    return mix(mix(mix(g[0],g[1],w.x),mix(g[2],g[3],w.x),w.y),mix(mix(g[4],g[5],w.x),mix(g[6],g[7],w.x),w.y),w.z);}
+  float lumps(vec3 u,float f){return worley(u,f)*.52+worley(u,f*2.)*.30+worley(u,f*4.)*.18;}`;
+function createVolume(size, body) {
+  const rt = new THREE.WebGL3DRenderTarget(size, size, size, { depthBuffer: false });
+  const t = rt.texture; t.format = THREE.RedFormat; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter;
+  const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { uSlice: { value: 0 } },
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: volumeNoiseGLSL + body });
+  const quad = new FullScreenQuad(m);
+  for (let z = 0; z < size; z++) { m.uniforms.uSlice.value = (z + .5) / size; renderer.setRenderTarget(rt, z); quad.render(renderer); }
+  renderer.setRenderTarget(null); quad.dispose(); m.dispose();
+  // three.js only knows how to make mipmaps for flat targets. The march reads coarser ones the
+  // further off it is, or distant cloud is static.
+  const gl = renderer.getContext(); renderer.state.bindTexture(gl.TEXTURE_3D, renderer.properties.get(t).__webglTexture);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.generateMipmap(gl.TEXTURE_3D); renderer.state.unbindTexture();
+  return t;
+}
+
+// Round lumps in lumps, for the fine detail of a cloud and the foliage of a tree.
+const lumpsTex = createVolume(32, `
+  void main(){gl_FragColor=vec4(clamp(lumps(vec3(vUv,uSlice),4.)*1.5-.1,0.,1.),0.,0.,1.);}`);
 
 /* ═══════════════════ EFFECTS LAYER ═══════════════════ */
 // The volumetric cloud march stops at the scene depth, and transparent effects - exhaust,
@@ -1576,12 +1892,9 @@ const waterMat = new THREE.ShaderMaterial({
   side: THREE.FrontSide, depthWrite: true, blending: THREE.NoBlending, fog: false,
   uniforms: Object.assign({
     uTime:       { value: 0 },
-    uZenith:     { value: new THREE.Color(0x3d72b4) },
-    uHorizon:    { value: new THREE.Color(0xa9c4dc) },
-    uSunGlow:    { value: new THREE.Color(0xffd9a8) },
     uDeepColor:  { value: new THREE.Color(0x0a3050) },
     uMidColor:   { value: new THREE.Color(0x13627f) },
-    uShoalColor: { value: new THREE.Color(0x2f9c9e) },
+    uShoalColor: { value: new THREE.Color(0x2c8789) },
     uSSSColor:   { value: new THREE.Color(0x1f8a70) },
     uFoamColor:  { value: new THREE.Color(0xe9f2f5) },
     uOceanRadius:{ value: OCEAN_RADIUS },
@@ -1589,13 +1902,13 @@ const waterMat = new THREE.ShaderMaterial({
     uReflectTex:      { value: null },
     uReflectMatrix:   { value: new THREE.Matrix4() },
     uReflectStrength: { value: 0 }
-  }, cloudShadowUniforms, atmoUniforms),
+  }, cloudShadowUniforms, atmoUniforms, landUniforms),
   vertexShader: `
     uniform float uTime,uOceanRadius;uniform vec3 uCamPos;
     uniform mat4 uReflectMatrix;
     varying vec3 vWorldPos;varying vec2 vSwellGrad;varying vec4 vReflectCoord;
-    varying float vViewDist,vSwellH,vDepth,vEdge,vFold,vLee;
-    ${simplexGLSL}
+    varying float vViewDist,vSwellH,vEdge,vFold,vLee;
+    ${landSampleGLSL}
     ${swellConstGLSL}
 
     // Trochoidal (Gerstner) wave: the crest is drawn together and the trough spread out by a
@@ -1623,9 +1936,8 @@ const waterMat = new THREE.ShaderMaterial({
       vec2 base=wp.xz;
       float planar=length(base-uCamPos.xz);
       vEdge=smoothstep(uOceanRadius*.72,uOceanRadius*.99,planar);
-      // Exact CPU terrain height -> the ocean knows the coastline.
-      vDepth=-terrainRawGLSL(base);
-      float shoal=smoothstep(0.,90.,vDepth);   // waves flatten as they run ashore
+      // The maps of the land have the sea bed in them, so the sea knows where the coast is.
+      float shoal=smoothstep(0.,90.,-landMap(uLandA,base,landLevel(base,0.)).w);   // waves flatten as they run ashore
 
       // Wave groups: two slow crossed envelopes so the swell arrives in sets rather than at
       // one unchanging height.
@@ -1657,12 +1969,13 @@ const waterMat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `
     uniform float uTime,uOceanRadius,uPixelAngle;
-    uniform vec3 uZenith,uHorizon,uSunGlow,uDeepColor,uMidColor,uShoalColor,uSSSColor,uFoamColor;
+    uniform vec3 uDeepColor,uMidColor,uShoalColor,uSSSColor,uFoamColor;
     uniform sampler2D uReflectTex;uniform float uReflectStrength;
     varying vec3 vWorldPos;varying vec2 vSwellGrad;varying vec4 vReflectCoord;
-    varying float vViewDist,vSwellH,vDepth,vEdge,vFold,vLee;
+    varying float vViewDist,vSwellH,vEdge,vFold,vLee;
     ${simplexGLSL}
     ${atmosphereGLSL}
+    ${landSampleGLSL}
     ${swellConstGLSL}
     ${CLOUD_SHADOW_GLSL}
 
@@ -1674,15 +1987,6 @@ const waterMat = new THREE.ShaderMaterial({
     // hundreds of metres along the view direction while being metres across - a distance
     // threshold cannot see that, which is why fine octaves were still aliasing into speckle.
     float lodVis(float wl,float fp){ return 1.-smoothstep(wl*.09,wl*.30,fp); }
-
-    // The seabed lookup needs the same treatment: its 125 m and 500 m octaves alias under a
-    // large footprint, and because depth drives the surf band that showed up as speckle
-    // scattered along the whole coastline.
-    float seabedLOD(vec2 p,float fp){
-      return snoise(p*.00025)*500.+snoise(p*.0006)*200.
-            +snoise(p*.002)*60.*lodVis(500.,fp)
-            +snoise(p*.008)*15.*lodVis(125.,fp);
-    }
 
     float ripple(vec2 p,float freq,float speed,vec2 dir,float amp,float extraVis,
                  float lossWeight,float warpAmt,float seed,float fp,
@@ -1703,13 +2007,9 @@ const waterMat = new THREE.ShaderMaterial({
     const float SUN_ANGULAR_RADIUS=.0047;   // ~0.27 deg half-angle
     const float SUN_IRRADIANCE=3.4;         // matches the scene's directional light
 
-    vec3 skyDome(vec3 dir){
-      float up=clamp(dir.y,0.,1.);
-      vec3 c=mix(uHorizon,uZenith,pow(up,.55));
-      float sd=max(dot(dir,uSunDir),0.);
-      c+=uSunGlow*pow(sd,10.)*.5;
-      return mix(hazeColor(vec3(dir.x,max(dir.y,0.),dir.z))*.9,c,smoothstep(-.12,.06,dir.y));
-    }
+    // The sky itself, from the same table the dome is drawn from; a ray that a wave has turned
+    // below the horizon meets another wave, a little darker.
+    vec3 skyDome(vec3 dir){ return skyAt(dir.xz,dir.y)*(1.-.35*smoothstep(0.,.25,-dir.y)); }
 
     // Where a reflected ray pierces the cloud deck, tinted by the same coverage field the
     // volumetric layer is carved from, so sea and sky agree about where the clouds are.
@@ -1721,7 +2021,7 @@ const waterMat = new THREE.ShaderMaterial({
           float cov=cloudCoverAt(from.xz+dir.xz*tc);
           // Grazing reflections reach clouds tens of kilometres out, where haze has them.
           cov*=1.-smoothstep(9000.,24000.,tc);
-          c=mix(c,uCloudRefColor,cov*.88);
+          c=mix(c,uCloudRefColor*(uSunLight*.55+uSkyLight*.45),cov*.88);
         }
       }
       return c;
@@ -1766,9 +2066,8 @@ const waterMat = new THREE.ShaderMaterial({
                      1.,1.,.21,3.2,fp,grad,lost);
       detail+=ripple(p,1.327,4.6,normalize(vec2(-.26,-.97)), .029,
                      1.,1.,.21,6.8,fp,grad,lost);
-      // Resolve depth per-pixel wherever it can affect shading; offshore the interpolated
-      // value is already indistinguishable and not worth the lookups.
-      float depth=vDepth<300.?-seabedLOD(p0,fp):vDepth;
+      vec4 land=landMap(uLandA,p0,landLevel(p0,fp));
+      float depth=-land.w;
       float shoal=smoothstep(0.,110.,depth);
       grad*=mix(.35,1.,shoal);
 
@@ -1781,13 +2080,13 @@ const waterMat = new THREE.ShaderMaterial({
 
       vec3 R=reflect(-V,N);
       vec3 refl=reflectedSky(R,vWorldPos);
-      // Mirror pass, distorted by the wave slope. Falls back to the sky dome wherever the
-      // sample would land off-screen, which is most of the far field.
+      // Mirror pass, distorted by the wave slope. It sees a little more than the screen does
+      // (REFLECT_ZOOM), so the distortion has somewhere to land at the edges: falling back to the
+      // sky there drew bright stripes down both sides of a low sun's sea.
       if(uReflectStrength>0.){
         vec2 ruv=vReflectCoord.xy/max(vReflectCoord.w,1e-4);
         ruv+=grad*(0.9/max(dist*0.02,1.0));
-        vec2 edge=smoothstep(vec2(0.0),vec2(0.06),ruv)*(1.0-smoothstep(vec2(0.94),vec2(1.0),ruv));
-        float valid=edge.x*edge.y*step(0.0,vReflectCoord.w)*uReflectStrength;
+        float valid=step(0.0,vReflectCoord.w)*uReflectStrength;
         vec3 planar=texture2D(uReflectTex,clamp(ruv,0.001,0.999)).rgb;
         refl=mix(refl,planar,valid*(1.0-vEdge));
       }
@@ -1806,9 +2105,12 @@ const waterMat = new THREE.ShaderMaterial({
       float dd=NoH*NoH*(a2-1.)+1.;
       float D=a2/(3.14159265*dd*dd);
       float vis=.5/max(mix(2.*NoL*NoV,NoL+NoV,aP),1e-4);
-      // A cloud overhead takes the sun off the water: the glint goes, the sky reflection stays.
-      float cloudLit=cloudShadowAt(p0);
-      vec3 sunSpec=vec3(1.,.94,.82)*min(D*energy*vis*NoL*SUN_IRRADIANCE,26.)*F*cloudLit;
+      // A cloud overhead or a hill takes the sun off the water: the glint goes, the sky stays.
+      float cloudLit=cloudShadowAt(p0)*land.z;
+      // The scaling keeps less of the light than the disc really has. A low sun hides it, because the
+      // sea there reflects an eighth or more of what falls on it; a high one, at a fiftieth, lost its
+      // glint altogether, so it is given the low one's share. A fudge.
+      vec3 sunSpec=uSunLight*min(D*energy*vis*NoL*SUN_IRRADIANCE,26.)*max(F,.12)*cloudLit;
 
       // Depth-graded body colour: turquoise over the shelf, deep navy offshore.
       float dmix=1.-exp(-max(depth,0.)/115.);
@@ -1822,7 +2124,9 @@ const waterMat = new THREE.ShaderMaterial({
       float backlit=pow(max(dot(V,-L),0.),2.2);
       float crestLift=clamp((vSwellH+detail)*.13+.44,0.,1.);
       float sss=backlit*crestLift*.55+crestLift*max(NoL,0.)*.08;
-      body+=uSSSColor*sss*shoal*cloudLit;
+      // What comes back up out of the water is daylight that went into it.
+      body*=uSkyLight*.5+uSunLight*.5*clamp(L.y*2.8,.1,1.5)*(.25+.75*cloudLit);
+      body+=uSSSColor*sss*shoal*cloudLit*uSunLight;
 
       vec3 col=mix(body,refl,F)+sunSpec;
 
@@ -1836,9 +2140,9 @@ const waterMat = new THREE.ShaderMaterial({
       // Spill lingers on the back of the crest, where the surface is dropping away.
       float leeSide=smoothstep(-.4,1.6,vLee);
       capDrive*=mix(.35,1.,leeSide);
-      float surfWidth=max(34.+vSwellH*4.,12.);
+      float surfWidth=max(11.+vSwellH*2.,5.);
       float surfBand=depth>0.?1.-smoothstep(0.,surfWidth,depth):0.;
-      float wash=depth>0.?1.-smoothstep(0.,115.,depth):0.;
+      float wash=depth>0.?1.-smoothstep(0.,34.,depth):0.;
       float foam=0.;
       // Most of the ocean is neither breaking nor shallow, so gate the noise octaves behind
       // that test instead of paying for them everywhere.
@@ -1851,21 +2155,20 @@ const waterMat = new THREE.ShaderMaterial({
         // into floating white slabs.
         float breakFine=nf*.16+nf2*.24+nf3*.32+nf4*.28;
         float breakSurf=nf*.34+nf2*.40+nf3*.26;
-        float cap=capDrive*smoothstep(.42,.66,breakFine);
+        float cap=capDrive*smoothstep(.47,.80,breakFine);
         // Surf: a bright break over the bar, then a wider, fainter wash up the beach.
-        float surf=surfBand*smoothstep(.26,.58,breakSurf)+wash*.30*smoothstep(.44,.78,nf2);
+        float surf=surfBand*smoothstep(.26,.58,breakSurf)+wash*.42*smoothstep(.50,.80,nf2*.45+nf3*.35+nf4*.20);
         foam=clamp(max(cap,surf)*(1.-vEdge),0.,1.);
       }
       // Foam is opaque white water - light it like a diffuse solid instead of desaturating
       // the sea towards grey.
-      vec3 foamLit=uFoamColor*(.40+.75*NoL*cloudLit)+skyDome(vec3(0.,1.,0.))*.15;
+      vec3 daylight=.46*uSkyLight+.75*NoL*cloudLit*uSunLight,foamLit=uFoamColor*daylight;
       col=mix(col,foamLit,foam);
 
       // Wet-sand sheen right at the very edge.
-      col=mix(col,uFoamColor*.72,(1.-smoothstep(0.,4.,depth))*.35);
+      col=mix(col,foamLit,(1.-smoothstep(0.,4.,depth))*.35);
 
       col=applyAerial(col,uCamPos,-V,dist);
-      col=mix(col,hazeColor(-V),vEdge);
       gl_FragColor=vec4(col,1.);
     }`
 });
@@ -1965,6 +2268,7 @@ const cloudMaterial = new THREE.ShaderMaterial({
       vec3 viewDir=normalize(vWorldPos-uCamPos);
       float forward=pow(max(dot(viewDir,uSunDir),0.),7.);
       col+=uLitColor*forward*(1.-a)*1.35;
+      col*=uSunLight*.55+uSkyLight*.45;
       col=applyAerial(col,uCamPos,viewDir,vDist);
       gl_FragColor=vec4(col*a,a);   // premultiplied
     }`,
@@ -2090,18 +2394,15 @@ function createGroundDetailTexture() {
 }
 const groundDetailTex = createGroundDetailTexture();
 
-// Bedrock reads differently from soil: bedding planes and fracture rather than blotchy
-// grain. Stretching one squashed noise over both is a large part of why cliffs looked like
-// smeared paint.
+// Bedrock reads differently from soil: creased faces rather than blotchy grain. It has no beds in
+// it, because a tile with rows in it shows as a stack of them; the ground's shader lays those.
 function createRockDetailTexture() {
   const S = 512, BUMP = 78;
-  const strata = tileableFBM(S, 5, 2, 5309), fracture = tileableFBM(S, 6, 6, 88231);
+  const creases = tileableFBM(S, 5, 4, 5309), fracture = tileableFBM(S, 6, 6, 88231);
   const h = new Float32Array(S * S);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const i = y * S + x;
-    // Compress vertically into bands, then break them with fracture noise.
-    const band = strata[((y * 5) % S) * S + x];
-    h[i] = band * .58 + fracture[i] * .42;
+    h[i] = (1 - Math.min(Math.abs(creases[i] - .5) * 5, 1)) * -.22 + fracture[i] * .8 + .20;
   }
   const data = new Uint8Array(S * S * 4);
   const c255 = v => v < 0 ? 0 : v > 255 ? 255 : v;
@@ -2125,416 +2426,332 @@ function createRockDetailTexture() {
 }
 const rockDetailTex = createRockDetailTexture();
 
-/* ═══════════════════ TERRAIN ═══════════════════ */
-const CHUNK_SIZE = 1000, CHUNK_HALF = 12;
-// Four LOD rings: real relief underfoot, cheap silhouettes at the horizon.
-const CHUNK_LOD = [[2, 40], [5, 20], [9, 10], [99, 5]];
-const chunkSegFor = d => { for (const [maxD, seg] of CHUNK_LOD) if (d <= maxD) return seg; return 5; };
-const terrainChunks = new Map();
+// The tops of a wood from above, a crown to every 8 m or so of a 128 m tile: how each bit of leaf
+// faces, how high up the crown it is (the gaps between are dark), and a shade for each tree. It is
+// what a forest looks like past the distance the trees themselves are drawn to.
+const crownTex = (() => {
+  const rt = new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+  const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: `varying vec2 vUv;
+    vec4 h4(vec2 p){vec4 q=fract(vec4(p.xyxy)*vec4(.1031,.1030,.0973,.1099));q+=dot(q,q.wzxy+33.33);return fract((q.xxyz+q.yzzw)*q.zywx);}
+    vec2 crowns(vec2 u){vec2 i=floor(u),f=u-i,r=vec2(0.);
+      for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){vec2 o=vec2(x,y);vec4 h=h4(mod(i+o,16.)+3.);vec2 d=o+.15+.7*h.xy-f;float s=.55+.32*h.z,e=1.-dot(d,d)/(s*s);if(e>0.){e=sqrt(e)*(.55+.45*h.w);if(e>r.x)r=vec2(e,h.z*.6+h.x*.4);}}
+      return r;}
+    float leaf(vec2 u){vec2 w=u*6.;return crowns(u).x+.10*(crowns(mod(w,16.)).x+.5*crowns(mod(w*2.,16.)).x);}
+    void main(){vec2 u=vUv*16.;const float e=.03;float h=leaf(u);vec2 c=crowns(u);
+      gl_FragColor=vec4(vec2(leaf(u-vec2(e,0.))-leaf(u+vec2(e,0.)),leaf(u-vec2(0.,e))-leaf(u+vec2(0.,e)))*3.4+.5,clamp(h,0.,1.),c.y);}` });
+  const q = new FullScreenQuad(m); renderer.setRenderTarget(rt); q.render(renderer); renderer.setRenderTarget(null); q.dispose(); m.dispose(); return rt.texture;
+})();
 
-const terrainMaterial = new THREE.MeshStandardMaterial({
-  vertexColors: true, roughness: .93, metalness: 0, envMapIntensity: .75
-});
-terrainMaterial.userData.detailUniforms = {
-  uGroundDetail: { value: groundDetailTex },
-  uRockDetail:   { value: rockDetailTex },
-  uDetailScale:  { value: new THREE.Vector2(.021, .0027) },
-  uDetailBump:   { value: new THREE.Vector2(.85, .55) },
-  uRockScale:    { value: .034 },
-  uRockBump:     { value: 1.35 }
-};
+/* ═══════════════════ TERRAIN ═══════════════════ */
+const terrainMaterial = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 1 });
+const terrainUniforms = { uGroundDetail: { value: groundDetailTex }, uRockDetail: { value: rockDetailTex }, uCrowns: { value: crownTex } };
+// What grows or lies on the ground, decided per pixel from how high, how steep and how hollow it
+// is. Colours are sRGB here, converted when the shader is put together.
+const soilColor = hex => { const c = new THREE.Color(hex); return `vec3(${[c.r, c.g, c.b].map(v => v.toFixed(4))})`; };
 terrainMaterial.onBeforeCompile = (shader) => {
-  Object.assign(shader.uniforms, atmoUniforms, cloudShadowUniforms,
-                terrainMaterial.userData.detailUniforms);
+  Object.assign(shader.uniforms, atmoUniforms, cloudShadowUniforms, landUniforms, terrainUniforms);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>',
-      '#include <common>\nvarying vec3 vGroundWorld;\nattribute float aSunVis;\nvarying float vSunVis;')
-    .replace('#include <begin_vertex>',
-      '#include <begin_vertex>\nvGroundWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSunVis = aSunVis;');
+    .replace('#include <common>', '#include <common>\nvarying vec3 vGroundWorld;')
+    .replace('#include <beginnormal_vertex>', 'vec3 objectNormal=vec3(0.,1.,0.);')       // the maps have the real one
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGroundWorld=(modelMatrix*vec4(transformed,1.)).xyz;');
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>
       varying vec3 vGroundWorld;
-      varying float vSunVis;
-      uniform sampler2D uGroundDetail, uRockDetail;
-      uniform vec2 uDetailScale, uDetailBump;
-      uniform float uRockScale, uRockBump;
+      uniform sampler2D uGroundDetail,uRockDetail,uCrowns;`)
+    // After the fog chunk, which is where the camera's position and the atmosphere come in.
+    .replace('void main() {', `${landSampleGLSL}
       ${CLOUD_SHADOW_GLSL}
       // Projecting along XZ leaves a vertical face sampling one line of texels smeared down
       // its whole height. Blending the three axis projections by the surface normal keeps the
       // texel density even however steep the ground gets.
-      vec4 triplanar(sampler2D t, vec3 p, vec3 n, float scale){
-        vec3 w = pow(abs(n), vec3(4.0));
-        w /= (w.x + w.y + w.z);
-        return texture2D(t, p.zy * scale) * w.x
-             + texture2D(t, p.xz * scale) * w.y
-             + texture2D(t, p.xy * scale) * w.z;
-      }`)
-    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      // Baked ridge shadow: attenuate the direct sun only, leaving sky and bounce intact.
-      reflectedLight.directDiffuse *= vSunVis;
-      reflectedLight.directSpecular *= vSunVis;`)
-    .replace('#include <color_fragment>', `#include <color_fragment>
-      // Geometric normal, before any detail perturbation, decides how steep this ground is.
-      vec3 gdGeo = normalize(vNormal * mat3(viewMatrix));
-      float gdRock = smoothstep(.62, .90, 1.0 - abs(gdGeo.y));
-      vec4 gdFine  = texture2D(uGroundDetail, vGroundWorld.xz * uDetailScale.x);
-      vec4 gdMacro = texture2D(uGroundDetail, vGroundWorld.xz * uDetailScale.y);
-      vec4 gdRockT = vec4(.5, .5, .5, .5);
-      if (gdRock > .01) gdRockT = triplanar(uRockDetail, vGroundWorld, gdGeo, uRockScale);
-      // Break up the flat vertex-colour bands with two scales of blotching.
-      diffuseColor.rgb *= mix(.74, 1.26, gdMacro.b) * mix(.86, 1.14, gdFine.a);
-      diffuseColor.rgb *= mix(1.0, mix(.72, 1.30, gdRockT.b), gdRock);
-      diffuseColor.rgb *= cloudShadowAt(vGroundWorld.xz);`)
-    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor *= mix(.88, 1.08, gdFine.b);
-      roughnessFactor *= mix(1.0, mix(.86, 1.04, gdRockT.a), gdRock);`)
-    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      vec4 triplanar(sampler2D t,vec3 p,vec3 n,float scale){vec3 w=pow(abs(n),vec3(4.));w/=(w.x+w.y+w.z);
+        return texture2D(t,p.zy*scale)*w.x+texture2D(t,p.xz*scale)*w.y+texture2D(t,p.xy*scale)*w.z;}
+      void main() {`)
+    .replace('#include <color_fragment>', `
+      vec3 gP=vGroundWorld,gN;float gSun,gSky,gRough=.95;
       {
-        // Perturb in world space, then convert back: mip-filtering flattens the bump with
-        // distance on its own, so nothing shimmers on far ridgelines.
-        vec3 gdN = normalize(normal * mat3(viewMatrix));
-        vec2 gdP = (gdFine.rg * 2.0 - 1.0) * uDetailBump.x + (gdMacro.rg * 2.0 - 1.0) * uDetailBump.y;
-        gdP *= 1.0 - gdRock * .75;                       // soil detail gives way to bedrock
-        vec2 gdR = (gdRockT.rg * 2.0 - 1.0) * uRockBump * gdRock;
-        // Rock relief is applied across the two axes the face actually spans.
-        vec3 gdTan = normalize(cross(gdGeo, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
-        vec3 gdBit = cross(gdGeo, gdTan);
-        gdN = normalize(gdN + vec3(gdP.x, 0.0, gdP.y) + gdTan * gdR.x + gdBit * gdR.y);
-        normal = normalize(mat3(viewMatrix) * gdN);
-      }`);
+        float fp=sqrt(length(dFdx(gP.xz))*length(dFdy(gP.xz))),l=landLevel(gP.xz,fp);
+        vec4 A=landMap(uLandA,gP.xz,l),B=landMap(uLandB,gP.xz,l);
+        gN=vec3(A.x,sqrt(max(1.-dot(A.xy,A.xy),.01)),A.y);gSun=A.z;gSky=B.y;
+        float slope=1.-gN.y,h=gP.y;
+        // The same noise at three sizes: 370 m, 48 m and 7 m to a tile.
+        vec4 d0=texture2D(uGroundDetail,gP.xz*.0027),d1=texture2D(uGroundDetail,gP.xz*.021),d2=texture2D(uGroundDetail,mat2(.8,-.6,.6,.8)*gP.xz*.14);
+        float g1=d1.a-.5,g2=d2.a-.5,m0=d0.b-.5,rough=g1*.7+g2*.6;
+        vec2 bump=(d1.rg-.5)*.45+(d2.rg-.5)*.45;
+        // Grass: green where it is low or in a hollow, straw and heather higher and on the ridges.
+        float dry=smoothstep(60.,300.,h+(B.w-.5)*190.+g1*60.-(B.z-.5)*260.);
+        vec3 col=mix(mix(${soilColor(0x4f5e31)},${soilColor(0x666c3e)},smoothstep(-.12,.12,m0)),mix(${soilColor(0x756b45)},${soilColor(0x5d533c)},smoothstep(-.1,.14,m0+g1*.3)),dry);
+        col*=1.+rough*.9;
+        // Woods.
+        vec4 crown=texture2D(uCrowns,gP.xz/128.);
+        float tree=smoothstep(.34,.52,B.x+(crown.b-.45)*.22+g1*.18);
+        if(tree>.003){
+          vec3 leaf=mix(${soilColor(0x2a3d1e)},${soilColor(0x4a5c2b)},clamp(crown.a*.8+m0*1.3+.1,0.,1.));leaf=mix(leaf,${soilColor(0x2f4030)},smoothstep(150.,330.,h)*.7);
+          col=mix(col,leaf*(.28+1.05*crown.b),tree);bump=mix(bump,(crown.rg-.5)*1.7,tree);gSky*=mix(1.,.45+.75*crown.b,tree);
+        }
+        // Bare rock where it is too steep for soil, broken stone at the foot of it.
+        float rock=smoothstep(.27,.40,slope+rough*.16-(B.z-.5)*.12)*smoothstep(4.,22.,h+g1*14.),scree=smoothstep(.17,.27,slope+rough*.12+(B.z-.5)*.10)*smoothstep(110.,260.,h+g1*60.)*(1.-tree);
+        col=mix(col,${soilColor(0x857b6b)}*(1.+g2*1.1+g1*.4),scree*.8);
+        if(rock>.003){
+          // Two sizes of one texture, read through a slight warp so its tile does not line up in
+          // rows down a face, and the beds the rock was laid down in, dipping a little.
+          vec3 q=gP+(d0.rbg-.5)*26.;vec4 r=triplanar(uRockDetail,q,gN,.017),r2=triplanar(uRockDetail,q.yzx+7.,gN.yzx,.083);
+          float beds=h+dot(gP.xz,vec2(.11,-.07))+d1.b*14.+d0.a*30.,bed=texture2D(uGroundDetail,vec2(beds*.0052,.37)).a+.6*texture2D(uGroundDetail,vec2(beds*.021,.71)).a-.8;
+          vec3 stone=mix(${soilColor(0x4f473f)},${soilColor(0x8f8474)},clamp(r.b*.62+r2.b*.50-.06+bed*.75,0.,1.));stone=mix(stone,${soilColor(0x7c6a55)},smoothstep(.0,.2,m0)*.5);
+          col=mix(col,stone,rock);gRough=mix(gRough,.80+.15*r.a,rock);
+          vec3 t=normalize(cross(gN,vec3(0.,1.,0.))+vec3(1e-4,0.,0.)),b=cross(gN,t);vec2 rb=((r.rg-.5)*1.0+(r2.rg-.5)*.8)*rock;
+          gN+=t*rb.x+b*rb.y;bump*=1.-rock*.8;
+        }
+        // Snow lies on what is high and not steep; sand, along the shore, wet where the sea has been.
+        float snow=smoothstep(430.,500.,h+(B.w-.5)*170.+g1*50.)*(1.-smoothstep(.16,.32,slope+g2*.08));
+        col=mix(col,vec3(.78,.82,.87),snow);bump*=1.-snow*.75;
+        float sand=(1.-smoothstep(3.,8.,h+g1*7.+g2*2.+(B.w-.5)*8.))*(1.-smoothstep(.16,.30,slope+g1*.1));
+        col=mix(col,mix(${soilColor(0xb9a47c)},${soilColor(0xd2c19a)},clamp(.5+m0+g2,0.,1.)),sand);bump*=1.-sand*.6;
+        float wet=1.-smoothstep(.4,2.2,h+g1*1.4);col*=mix(vec3(1.),vec3(.50,.47,.44),wet*max(sand,rock));gRough=mix(gRough,.42,wet*sand);
+        gN=normalize(gN+vec3(bump.x,0.,bump.y));
+        diffuseColor.rgb=col;
+      }`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gRough;')
+    .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*gN);')
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      // Hills and clouds stand in the way of the sun; the hills in the way of some of the sky, too.
+      gSun*=cloudShadowAt(gP.xz);
+      reflectedLight.directDiffuse*=gSun;reflectedLight.directSpecular*=gSun;
+      // Light from the sky and off the ground about, the same as the trees are given.
+      reflectedLight.indirectDiffuse=BRDF_Lambert(diffuseColor.rgb)*3.14159*gSky*(uSkyLight*(.52+.34*gN.y)+uSunLight*.06);reflectedLight.indirectSpecular*=gSky;`);
 };
 
-let terrainChunkX = null, terrainChunkZ = null;
-function terrainRaw(x, z) { return simplex.noise2D(x*.00025,z*.00025)*500+simplex.noise2D(x*.0006,z*.0006)*200+simplex.noise2D(x*.002,z*.002)*60+simplex.noise2D(x*.008,z*.008)*15; }
 // Rendered seabed: sinks well under the surface so the continental shelf reads as real depth.
 function getTerrainHeight(x, z) { return Math.max(terrainRaw(x, z), -260); }
 // Collision floor: open water counts as solid ground, so you ditch at the surface.
 function getGroundHeight(x, z) { return Math.max(terrainRaw(x, z), WATER_LEVEL); }
 
-// Authored in sRGB and converted to the linear working space - the previous palette fed
-// display-referred values straight to the renderer, which is what bleached the landscape.
-const BIOME = [
-  [-260, new THREE.Color(0x2d3d47)],  // seabed
-  [ -35, new THREE.Color(0x6f6a52)],  // submerged shelf
-  [   3, new THREE.Color(0xb6a179)],  // beach
-  [  34, new THREE.Color(0x5c7238)],  // coastal grass
-  [ 130, new THREE.Color(0x33502a)],  // forest
-  [ 260, new THREE.Color(0x4a5734)],  // upland heath
-  [ 400, new THREE.Color(0x6a6052)],  // exposed rock
-  [ 560, new THREE.Color(0x8c857b)],  // scree
-  [ 700, new THREE.Color(0xe4eaee)]   // snowfield
-];
-const ROCK_COLOR = new THREE.Color(0x615a51), SNOW_COLOR = new THREE.Color(0xe8edf1);
-const CANOPY_COLOR = new THREE.Color(0x2c4326);
-// Shared by the ground tint and the billboard placement, so the painted forest and the
-// modelled one describe the same woods.
+// Where the woods are, for planting the trees; the maps' shader has the same sums (drawB).
 function forestDensity(wx, wz) {
   return simplex.noise2D(wx*.00035, wz*.00035)*.62 + simplex.noise2D(wx*.0014, wz*.0014)*.38;
 }
-function canopyAmount(y, wx, wz) {
-  const band = Math.min((y - 16) / 55, (430 - y) / 100, 1);
-  return THREE.MathUtils.clamp(band, 0, 1) * THREE.MathUtils.smoothstep(forestDensity(wx, wz), -.05, .45);
-}
-const _bc = new THREE.Color();
-function setTerrainColor(colors, offset, y, ny, wx, wz) {
-  // Jitter the elevation used for biome lookup so the bands stop reading as contour lines.
-  const jitter = simplex.noise2D(wx*.0011, wz*.0011)*46 + simplex.noise2D(wx*.0037, wz*.0037)*17;
-  const h = y + jitter;
-  let i = BIOME.length - 1;
-  while (i > 0 && h < BIOME[i][0]) i--;
-  if (i >= BIOME.length - 1) _bc.copy(BIOME[BIOME.length - 1][1]);
-  else {
-    const [h0, c0] = BIOME[i], [h1, c1] = BIOME[i + 1];
-    _bc.copy(c0).lerp(c1, THREE.MathUtils.clamp((h - h0) / (h1 - h0), 0, 1));
-  }
-  // Anything steep sheds soil and reads as bare rock; snow only settles on gentle ground.
-  const slope = 1 - Math.abs(ny);
-  const rockAmt = THREE.MathUtils.smoothstep(slope, .32, .72) * THREE.MathUtils.smoothstep(y, 10, 70);
-  _bc.lerp(ROCK_COLOR, rockAmt * .85);
-  // Paint the woods into the ground as well as instancing them. Billboards only reach a few
-  // kilometres, and without this the edge of that radius reads as a line between forested and
-  // bare hills; with it, the clumps merely add relief to ground that already looks wooded.
-  _bc.lerp(CANOPY_COLOR, canopyAmount(y, wx, wz) * (1 - rockAmt) * .72);
-  const snowAmt = THREE.MathUtils.smoothstep(h, 520, 760) * (1 - THREE.MathUtils.smoothstep(slope, .34, .66));
-  _bc.lerp(SNOW_COLOR, snowAmt);
-  colors[offset] = _bc.r; colors[offset+1] = _bc.g; colors[offset+2] = _bc.b;
+function canopyAmount(y, slope, wx, wz) {
+  const band = Math.min((y - SHORE_Y - 2) / 55, (430 - y) / 100, 1);
+  return band <= 0 ? 0 : band * THREE.MathUtils.smoothstep(forestDensity(wx, wz), -.30, .25) * (1 - THREE.MathUtils.smoothstep(slope, .55, .95));
 }
 
-// Highest the noise can reach: 500 + 200 + 60 + 15. Once a ray clears this it can no longer
-// be blocked, which bounds the march.
-const TERRAIN_CEILING = 775;
-// Mountains casting shadows into their own valleys is most of what makes a landscape read as
-// real, and nothing here was doing it - terrain was excluded from the shadow map entirely.
-// A shadow map big enough to cover a 12 km view would be uselessly coarse, and cascades would
-// mean re-rendering 600+ chunks per cascade every frame. The sun never moves, so instead each
-// vertex marches toward it once at build time and stores how much of the disc it can see.
-function sunVisibility(wx, wz, h) {
-  const sx = sunDirection.x, sy = sunDirection.y, sz = sunDirection.z;
-  let t = 26, softest = 1;
-  for (let i = 0; i < 17; i++) {
-    const py = h + sy * t;
-    if (py > TERRAIN_CEILING) break;               // ray is clear of every possible ridge
-    const gap = py - terrainRaw(wx + sx * t, wz + sz * t);
-    if (gap <= 0) return 0;
-    // Ratio of clearance to distance approximates the penumbra of a finite sun disc, so
-    // ridge shadows arrive with a soft edge instead of a hard stencil.
-    const soft = gap * 55 / t;
-    if (soft < softest) softest = soft;
-    t *= 1.42;
-  }
-  return softest < 1 ? softest : 1;
+// The mesh is squares of 32 by 32 quads, 250 m across underfoot and doubling with distance: a
+// square is quartered when the aircraft comes within TILE_REACH of its own width. Where two sizes
+// meet their edges do not quite, so every square has a skirt hanging from its edge to stop the gap.
+const TILE_MIN = 250, TILE_LEVELS = 7, TILE_SEG = 32, TILE_REACH = 1.8, TILE_SKIRT = TILE_SEG * 4, LAND_RADIUS = 40000;
+const tileIndex = (() => { const n = TILE_SEG + 1, idx = [], rim = [];
+  for (let z = 0; z < TILE_SEG; z++) for (let x = 0; x < TILE_SEG; x++) { const a = z * n + x; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); }
+  for (let i = 0; i < TILE_SEG; i++) rim.push(i); for (let i = 0; i < TILE_SEG; i++) rim.push(i * n + TILE_SEG);
+  for (let i = TILE_SEG; i > 0; i--) rim.push(TILE_SEG * n + i); for (let i = TILE_SEG; i > 0; i--) rim.push(i * n);
+  for (let i = 0; i < rim.length; i++) { const j = (i + 1) % rim.length, a = rim[i], b = rim[j], c = n * n + i, d = n * n + j; idx.push(a, b, c, b, d, c); }
+  return { idx: new Uint16Array(idx), rim }; })();
+const terrainTiles = new Map(), tilePool = [], terrainQueue = [], tileGroup = new THREE.Group(); scene.add(tileGroup);
+const tileKey = (l, x, z) => (l * 4096 + x + 2048) * 4096 + z + 2048, tileSize = l => TILE_MIN * 2 ** l;
+let tileX = 0, tileZ = 0, tilePass = 0, terrainCellX = null, terrainCellZ = null, tilesChanged = false;
+function tileAt(l, x, z) { const k = tileKey(l, x, z); let t = terrainTiles.get(k); if (!t) terrainTiles.set(k, t = { l, x, z, k, built: false, mesh: null, queued: false, pass: 0 }); return t; }
+function tileDistance(l, x, z) { const s = tileSize(l), dx = Math.max(x * s - tileX, tileX - (x + 1) * s, 0), dz = Math.max(z * s - tileZ, tileZ - (z + 1) * s, 0); return Math.hypot(dx, dz); }
+const tileSplits = (l, x, z) => l > 0 && tileDistance(l, x, z) < tileSize(l) * TILE_REACH;
+function buildTile(t) {
+  t.queued = false; if (t.built) return;
+  const s = tileSize(t.l), step = s / TILE_SEG, n = TILE_SEG + 1, x0 = t.x * s, z0 = t.z * s;
+  const m = tilePool.pop() || (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((n * n + TILE_SKIRT) * 3), 3)); g.setIndex(new THREE.BufferAttribute(tileIndex.idx, 1)); g.boundingSphere = new THREE.Sphere(); const q = new THREE.Mesh(g, terrainMaterial); q.receiveShadow = true; q.matrixAutoUpdate = false; return q; })();
+  const a = m.geometry.attributes.position.array; let lo = 1e9, hi = -1e9;
+  for (let z = 0, i = 0; z < n; z++) for (let x = 0; x < n; x++, i += 3) { const y = getTerrainHeight(x0 + x * step, z0 + z * step); a[i] = x * step; a[i + 1] = y; a[i + 2] = z * step; if (y < lo) lo = y; if (y > hi) hi = y; }
+  t.built = true;
+  if (hi < -14) { tilePool.push(m); return; }          // open sea: nothing the water would not hide
+  const drop = step * 1.5; let o = n * n * 3;
+  for (const r of tileIndex.rim) { a[o++] = a[r * 3]; a[o++] = a[r * 3 + 1] - drop; a[o++] = a[r * 3 + 2]; }
+  m.geometry.attributes.position.needsUpdate = true;
+  m.geometry.boundingSphere.center.set(s / 2, (lo + hi) / 2, s / 2); m.geometry.boundingSphere.radius = Math.hypot(s * .7072, (hi - lo) / 2 + drop);
+  m.position.set(x0, 0, z0); m.updateMatrix(); m.updateMatrixWorld(true); t.mesh = m; m.visible = false; tileGroup.add(m);
 }
-
-function createTerrainChunk(cx, cz, seg) {
-  const key = `${cx},${cz}`;
-  const existing = terrainChunks.get(key);
-  if (existing) {
-    if (existing.userData.seg === seg) return;          // already at the right detail
-    scene.remove(existing); existing.geometry.dispose(); // otherwise rebuild at the new LOD
-  }
-  const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, seg, seg); geo.rotateX(-Math.PI/2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const wx = pos.getX(i)+cx*CHUNK_SIZE, wz = pos.getZ(i)+cz*CHUNK_SIZE;
-    pos.setY(i, getTerrainHeight(wx, wz));
-  }
-  geo.computeVertexNormals();
-  const colors = new Float32Array(pos.count*3), normals = geo.attributes.normal;
-  const sunVis = new Float32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const wx = pos.getX(i)+cx*CHUNK_SIZE, wz = pos.getZ(i)+cz*CHUNK_SIZE, y = pos.getY(i);
-    setTerrainColor(colors, i*3, y, normals.getY(i), wx, wz);
-    sunVis[i] = sunVisibility(wx, wz, y);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aSunVis', new THREE.BufferAttribute(sunVis, 1));
-  const mesh = new THREE.Mesh(geo, terrainMaterial);
-  mesh.position.set(cx*CHUNK_SIZE, 0, cz*CHUNK_SIZE);
-  mesh.receiveShadow = true; mesh.castShadow = false;
-  mesh.userData.seg = seg;
-  scene.add(mesh); terrainChunks.set(key, mesh);
+function wantTile(t) { if (!t.queued) { t.queued = true; terrainQueue.push(t); } }
+// Is there something to draw for all of this square at the sizes wanted?
+function tileReady(l, x, z) { if (!tileSplits(l, x, z)) return tileAt(l, x, z).built; for (let i = 0; i < 4; i++) if (!tileReady(l - 1, x * 2 + (i & 1), z * 2 + (i >> 1))) return false; return true; }
+function keepTile(t, show) { t.pass = tilePass; if (t.mesh) t.mesh.visible = show; }
+function keepBelow(l, x, z) { if (l < 0) return; const t = terrainTiles.get(tileKey(l, x, z)); if (t && t.built) { keepTile(t, true); return; } for (let i = 0; i < 4; i++) keepBelow(l - 1, x * 2 + (i & 1), z * 2 + (i >> 1)); }
+function layTiles(l, x, z, hidden) {
+  const t = tileAt(l, x, z);
+  if (tileSplits(l, x, z)) {
+    // The old square stays until all that replaces it is there, so more detail never opens a hole.
+    const wait = hidden || t.built && !tileReady(l, x, z); if (wait) keepTile(t, !hidden);
+    for (let i = 0; i < 4; i++) layTiles(l - 1, x * 2 + (i & 1), z * 2 + (i >> 1), wait);
+  } else if (t.built) keepTile(t, !hidden);
+  else { t.pass = tilePass; wantTile(t); if (!hidden) for (let i = 0; i < 4; i++) keepBelow(l - 1, x * 2 + (i & 1), z * 2 + (i >> 1)); }
 }
-// Baking the sun march makes a near chunk cost a few milliseconds, and a boundary crossing
-// re-tiers dozens of them at once. Queue the work nearest-first and spend a fixed slice of
-// each frame on it; the old chunk stays on screen until its replacement is ready, so raising
-// detail never opens a hole.
-const terrainQueue = [];
-// Streaming assumes the aircraft moves a chunk at a time: an out-of-range chunk is dropped at
-// once while its replacement trickles in at a few per frame, which is invisible when the
-// replacement is the same ground at a new level of detail. A restart is not that. It
-// teleports the aircraft back to the spawn point, usually far from where it died, and none of
-// the ground there has a predecessor - so for hundreds of frames there was open sea where the
-// land should be. Build the whole view range at once instead, the way the first load does;
-// the restart click is already a pause in play.
+function layLand() {
+  tilePass++; tilesChanged = false; const l = TILE_LEVELS - 1, s = tileSize(l);
+  for (let x = Math.floor((tileX - LAND_RADIUS) / s); x * s < tileX + LAND_RADIUS; x++) for (let z = Math.floor((tileZ - LAND_RADIUS) / s); z * s < tileZ + LAND_RADIUS; z++)
+    if (tileDistance(l, x, z) < LAND_RADIUS) layTiles(l, x, z, false);
+  for (const [k, t] of terrainTiles) if (t.pass !== tilePass) { if (t.mesh) { tileGroup.remove(t.mesh); tilePool.push(t.mesh); } t.mesh = null; t.gone = true; terrainTiles.delete(k); }
+  let n = 0; for (const t of terrainQueue) if (!t.gone) terrainQueue[n++] = t; terrainQueue.length = n;
+  for (const t of terrainQueue) t.far = tileDistance(t.l, t.x, t.z); terrainQueue.sort((a, b) => a.far - b.far);   // the ground underfoot first
+}
+// A restart puts the aircraft down somewhere there is no land at all yet, and at a few squares a
+// frame there would be open sea there for seconds. Build all of it at once instead, as the first
+// load does; the click is already a pause in play.
 function rebuildWorldAround(px, pz) {
-  terrainChunkX = terrainChunkZ = null;           // updateTerrain treats this as a first load
+  terrainCellX = terrainCellZ = null;           // updateTerrain treats this as a first load
   updateTerrain(px, pz);
-  while (vegQueue.length) { const [cx, cz] = vegQueue.shift(); buildVegChunk(cx, cz); }
-  syncVegInstances(vegChunkX, vegChunkZ); vegDirty = false;
+  while (vegQueue.length) plantRows(vegQueue.shift(), 1e9);
 }
-
+// A square costs about a millisecond, and crossing into the next brings a few dozen: a fixed
+// slice of each frame.
 function stepTerrainBuild() {
-  if (!terrainQueue.length) return;
-  const deadline = performance.now() + 4;
-  while (terrainQueue.length && performance.now() < deadline) {
-    const job = terrainQueue.shift();
-    createTerrainChunk(job[0], job[1], job[2]);
-  }
-}
-function updateTerrain(px, pz) {
-  const pcx = Math.round(px/CHUNK_SIZE), pcz = Math.round(pz/CHUNK_SIZE);
-  if (pcx === terrainChunkX && pcz === terrainChunkZ) return;
-  const first = terrainChunkX === null;
-  const needed = new Set();
-  terrainQueue.length = 0;
-  for (let dx = -CHUNK_HALF; dx <= CHUNK_HALF; dx++)
-    for (let dz = -CHUNK_HALF; dz <= CHUNK_HALF; dz++) {
-      const cx = pcx+dx, cz = pcz+dz, key = `${cx},${cz}`;
-      needed.add(key);
-      const seg = chunkSegFor(Math.max(Math.abs(dx), Math.abs(dz)));
-      const have = terrainChunks.get(key);
-      if (have && have.userData.seg === seg) continue;
-      if (first) createTerrainChunk(cx, cz, seg);
-      else terrainQueue.push([cx, cz, seg, dx*dx + dz*dz]);
+  if (terrainQueue.length) {
+    const deadline = performance.now() + 4;
+    while (terrainQueue.length && performance.now() < deadline) {
+      buildTile(terrainQueue.shift()); tilesChanged = true;
     }
-  terrainQueue.sort((a, b) => a[3] - b[3]);      // ground underfoot first
-  for (const [key, mesh] of terrainChunks)
-    if (!needed.has(key)) { scene.remove(mesh); mesh.geometry.dispose(); terrainChunks.delete(key) }
-  terrainChunkX = pcx; terrainChunkZ = pcz;
-  updateVegetation(pcx, pcz);
+  }
+  if (tilesChanged) layLand();
+}
+const CHUNK_SIZE = 1000;          // what the trees are planted by
+function updateTerrain(px, pz) {
+  const cx = Math.round(px / 125), cz = Math.round(pz / 125); if (cx === terrainCellX && cz === terrainCellZ) return;
+  const first = terrainCellX === null; terrainCellX = cx; terrainCellZ = cz; tileX = px; tileZ = pz; layLand();
+  if (first) { while (terrainQueue.length) buildTile(terrainQueue.shift()); layLand(); }
+  const pcx = Math.round(px / CHUNK_SIZE), pcz = Math.round(pz / CHUNK_SIZE); if (pcx !== vegChunkX || pcz !== vegChunkZ) updateVegetation(pcx, pcz);
 }
 /* ═══════════════════ VEGETATION ═══════════════════ */
-// Canopy clumps rather than individual trees: from a cockpit you read forest as texture and
-// silhouette, not as trunks, and a clump covers the ground a few hundred trees would for one
-// instance. Camera-facing so they hold up looking straight down as well as across.
-const VEG_CHUNK_RADIUS = 2, VEG_STANDS = 900;
-const VEG_SPAN = VEG_CHUNK_RADIUS * 2 + 1;
-const VEG_PER_CHUNK = 640, MAX_VEG = VEG_SPAN * VEG_SPAN * VEG_PER_CHUNK;
-const VEG_FADE_NEAR = 1700, VEG_FADE_FAR = 2600;
-const VEG_BUILD_BUDGET = 3;   // chunks generated per frame, to keep crossings hitch-free
-
-function createCanopyTexture() {
-  const S = 128, R = S * .5;
-  const lump = tileableFBM(S, 5, 3, 777001), fine = tileableFBM(S, 4, 8, 24681);
-  const data = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const i = y * S + x, dx = (x - R + .5) / R, dy = (y - R + .5) / R;
-    // Lumpy, slightly squashed silhouette. The offsets are kept small enough that alpha
-    // reaches zero inside the inscribed circle, so the quad's own edge can never show.
-    const r = Math.sqrt(dx * dx + dy * dy * 1.22) + (lump[i] - .5) * .22 + (fine[i] - .5) * .08;
-    const a = 1 - THREE.MathUtils.smoothstep(r, .30, .60);
-    // Crowns catch the light, the underside of the clump sits in its own shadow.
-    const shade = (.50 + .76 * (1 - (dy * .5 + .5))) * (.78 + .40 * fine[i]);
-    const v = Math.max(0, Math.min(255, shade * 255));
-    data[i*4] = v; data[i*4+1] = v; data[i*4+2] = v;
-    data[i*4+3] = Math.max(0, Math.min(255, a * 255));
-  }
-  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
-  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
-  t.generateMipmaps = true; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  t.needsUpdate = true; return t;
-}
-const canopyTex = createCanopyTexture();
-
-const vegGeometry = new THREE.PlaneGeometry(1, 1);
-const vegTint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_VEG * 3), 3);
-vegTint.setUsage(THREE.DynamicDrawUsage);
-vegGeometry.setAttribute('iTint', vegTint);
-
-const vegMaterial = new THREE.ShaderMaterial({
-  uniforms: Object.assign({
-    uMap:      { value: canopyTex },
-    uFadeNear: { value: VEG_FADE_NEAR },
-    uFadeFar:  { value: VEG_FADE_FAR }
-  }, atmoUniforms, cloudShadowUniforms, fxCloudUniforms),
-  vertexShader: `attribute vec3 iTint;
-    varying vec2 vUv;varying vec3 vTint,vWorldPos;varying float vDist;
-    void main(){vUv=uv;vTint=iTint;
-    vec4 center=instanceMatrix*vec4(0.,0.,0.,1.);
-    vWorldPos=center.xyz;
-    vec4 mv=modelViewMatrix*center;
-    vec2 s=vec2(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz));
-    mv.xy+=position.xy*s;
-    vDist=-mv.z;
-    gl_Position=projectionMatrix*mv;}`,
-  fragmentShader: `uniform sampler2D uMap;uniform float uFadeNear,uFadeFar;
-    varying vec2 vUv;varying vec3 vTint,vWorldPos;varying float vDist;
-    ${atmosphereGLSL}
-    ${CLOUD_SHADOW_GLSL}
-    ${FX_CLOUD_GLSL}
+// Trees, drawn as cut-outs of trees modelled here. At load, four of them (two broadleaved, two
+// conifers) are ray-marched into one picture from four heights, level to nearly overhead, keeping
+// for each pixel which way the leaf there faces and how deep in the crown it is. A tree in the
+// world is one quad facing the camera with the two nearest of those views on it, lit by its own
+// normals; so the same tree is right from a valley floor and from a dive. They are solid: they
+// write depth, clouds and smoke go behind and before them, and the multisampling softens their
+// edges (alpha to coverage).
+const TREE_VIEWS = [4, 24, 48, 76], TREE_KINDS = 4;     // degrees above level
+const treeTex = (() => {
+  const rt = new THREE.WebGLRenderTarget(640, 640, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+  const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { uLumps: { value: lumpsTex } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: `varying vec2 vUv;uniform highp sampler3D uLumps;int kind;
+    float lump(vec3 p){return textureLod(uLumps,p,0.).r;}
+    // A tree a unit high. How far p is from it, more or less; negative inside.
+    float crown(vec3 p){
+      vec3 s=p+float(kind)*.37;
+      if(kind<2){vec3 r=kind==0?vec3(.33,.37,.33):vec3(.41,.33,.41);vec3 q=(p-vec3(0.,kind==0?.59:.64,0.))/r;return (length(q)-1.)*.30+.25-.26*lump(s*.75)-.11*lump(s*2.3)-.06*lump(s*6.1);}
+      float y=clamp((p.y-.07)/.93,0.,1.),n=kind==2?8.:11.,k=y*n,l=floor(k),f=k-l,a=atan(p.z,p.x),R=(kind==2?.27:.20)*(1.-y)*(1.-.35*f)*(.80+.20*cos(a*(7.+mod(l,3.))+l*2.4))+.012;
+      return max((length(p.xz)-R)*.6-.05*lump(s*2.2)-.03*lump(s*6.3)+.045,max(p.y-1.,.07-p.y));}
+    float tree(vec3 p){return min(crown(p),max(length(p.xz)-.022,abs(p.y-.2)-.2));}
     void main(){
-      vec4 tex=texture2D(uMap,vUv);
-      float a=tex.a*(1.-smoothstep(uFadeNear,uFadeFar,vDist));
-      a*=1.-smoothstep(.84,1.,length(vUv*2.-1.));
-      if(a<.02)discard;
-      // Treat the clump as a hemisphere so the sun models it like the cloud billboards.
-      vec2 d=vUv*2.-1.;
-      vec3 nWorld=normalize(vec3(d,sqrt(max(1.-dot(d,d),0.)))*mat3(viewMatrix));
-      float NoL=dot(nWorld,uSunDir);
-      // Dense scatterer: a strong sky-ambient floor plus the directional term, so a clump
-      // sits at roughly the brightness of the ground it grows on.
-      vec3 col=vTint*tex.r*(.72+.95*max(NoL,0.)*cloudShadowAt(vWorldPos.xz)+.18*max(-NoL,0.));
-      col=applyAerial(col,uCamPos,normalize(vWorldPos-uCamPos),vDist);
-      gl_FragColor=vec4(col*a,a);   // premultiplied
-      ${FX_PREMULTIPLIED_GLSL}
-    }`,
-  transparent:true, depthWrite:false, depthTest:true, fog:false,
-  blending:THREE.CustomBlending,
-  blendSrc:THREE.OneFactor, blendDst:THREE.OneMinusSrcAlphaFactor,
-  blendSrcAlpha:THREE.OneFactor, blendDstAlpha:THREE.OneMinusSrcAlphaFactor
+      vec2 c=vUv*vec2(${TREE_KINDS}.,${TREE_VIEWS.length}.),i=floor(c),f=(c-i-.5)*1.12;kind=int(i.x);
+      float e=(i.y<.5?${TREE_VIEWS[0]}.:i.y<1.5?${TREE_VIEWS[1]}.:i.y<2.5?${TREE_VIEWS[2]}.:${TREE_VIEWS[3]}.)*.0174533;
+      vec3 z=vec3(0.,sin(e),cos(e)),y=vec3(0.,cos(e),-sin(e)),o=vec3(0.,.5,0.)+vec3(1.,0.,0.)*f.x+y*f.y+z*.75;float t=0.,d=1.;
+      for(int k=0;k<72;k++){d=tree(o-z*t);if(d<.002||t>1.5)break;t+=max(d*.75,.004);}
+      gl_FragColor=vec4(.5,.5,.45,0.);if(t>1.5||d>.02)return;
+      vec3 p=o-z*t,n;const vec2 h=vec2(.012,0.);
+      n=normalize(vec3(tree(p+h.xyy)-tree(p-h.xyy),tree(p+h.yxy)-tree(p-h.yxy),tree(p+h.yyx)-tree(p-h.yyx))+1e-5);
+      vec3 mid=vec3(0.,kind<2?.55:p.y-.12,0.);n=normalize(n+.45*normalize(p-mid));     // leaves scatter: rounder than they are
+      bool wood=crown(p)>.012;
+      // Deep between the lumps, and under the crown, it is dark.
+      float open=clamp(.5+7.*(tree(p+n*.07)),0.,1.),shade=wood?.30:(.25+.75*open)*(.62+.38*smoothstep(.15,.75,p.y))*(.85+.3*lump(p*4.1));
+      gl_FragColor=vec4(dot(n,vec3(1.,0.,0.))*.5+.5,dot(n,y)*.5+.5,clamp(shade,0.,1.),1.);}` });
+  const q = new FullScreenQuad(m); renderer.setRenderTarget(rt); q.render(renderer); renderer.setRenderTarget(null); q.dispose(); m.dispose(); return rt.texture;
+})();
+
+// They stand in every kilometre square within two of the aircraft's, and have thinned out into the
+// painted woods (uCrowns) before the nearest edge of that.
+const TREE_SQUARES = 2, TREE_FADE_NEAR = 1300, TREE_FADE_FAR = 1980, TREE_PITCH = 8.5, TREE_CAP = 11000, TREE_ROWS = 12;
+const treeVertexGLSL = `
+  attribute vec4 iTree,iLook;                // where it stands and how tall; kind, shade, rank, breadth
+  uniform vec4 uTreeFade;varying vec4 vTreeUv;varying float vTreeMix;varying vec3 vTreeX,vTreeY,vTreeZ;
+  vec3 treeCorner(vec3 base,vec3 eye){
+    vec3 to=eye-base;float dist=length(to),up=clamp(to.y/dist,0.,.999),size=iTree.w;
+    // Further off there are fewer, larger ones, and then none.
+    float keep=mix(1.,.38,smoothstep(500.,1500.,dist))*uTreeFade.z;size*=step(iLook.z,keep)*mix(1.,1.28,smoothstep(500.,1500.,dist))*mix(1.25,1.,uTreeFade.z)*(1.-smoothstep(uTreeFade.x,uTreeFade.y,dist+iLook.z*160.));
+    vTreeZ=to/dist;vTreeX=normalize(vec3(to.z,0.,-to.x)+vec3(1e-5,0.,0.));vTreeY=cross(vTreeZ,vTreeX);
+    float e=asin(up)*57.29578,v=e<${TREE_VIEWS[1]}.?(e-${TREE_VIEWS[0]}.)/${TREE_VIEWS[1] - TREE_VIEWS[0]}.:e<${TREE_VIEWS[2]}.?1.+(e-${TREE_VIEWS[1]}.)/${TREE_VIEWS[2] - TREE_VIEWS[1]}.:2.+(e-${TREE_VIEWS[2]}.)/${TREE_VIEWS[3] - TREE_VIEWS[2]}.;
+    v=clamp(v,0.,2.999);float row=floor(v),side=iLook.y>.5?1.:-1.;vTreeMix=v-row;
+    vec2 q=vec2(position.x*side+.5,position.y+.5);float k=floor(iLook.x*255.+.5);
+    vTreeUv=vec4((k+q.x)/${TREE_KINDS}.,(row+q.y)/${TREE_VIEWS.length}.,(k+q.x)/${TREE_KINDS}.,(row+1.+q.y)/${TREE_VIEWS.length}.);vTreeX*=side;
+    return base+vec3(0.,iTree.w*.5-.3,0.)+(vTreeX*side*position.x*(.75+.5*iLook.w)+vTreeY*position.y)*size*1.12;}`;
+const treeFragmentGLSL = `uniform sampler2D uTrees;varying vec4 vTreeUv;varying float vTreeMix;varying vec3 vTreeX,vTreeY,vTreeZ;
+  vec4 treeTexel(){return mix(texture2D(uTrees,vTreeUv.xy),texture2D(uTrees,vTreeUv.zw),smoothstep(.25,.75,vTreeMix));}`;
+const treeUniforms = { uTrees: { value: treeTex }, uTreeFade: { value: new THREE.Vector4(TREE_FADE_NEAR, TREE_FADE_FAR, 1, 0) } };
+const treeMaterial = new THREE.ShaderMaterial({
+  uniforms: Object.assign({}, atmoUniforms, cloudShadowUniforms, landUniforms, treeUniforms), fog: false, alphaToCoverage: true,
+  vertexShader: `${treeVertexGLSL}
+    uniform vec3 uCamPos;
+    ${landSampleGLSL}
+    ${CLOUD_SHADOW_GLSL}
+    varying vec3 vAt;varying vec4 vTint;varying float vSun;
+    void main(){
+      vec3 base=(modelMatrix*vec4(iTree.xyz,1.)).xyz;vAt=treeCorner(base,cameraPosition);
+      // Sunlight at the top of it: hills, and the cloud overhead.
+      vSun=landMap(uLandA,base.xz,landLevel(base.xz,0.)).z*cloudShadowAt(base.xz);
+      float kind=floor(iLook.x*255.+.5),t=fract(iLook.y*2.);
+      vec3 c=kind<1.5?mix(${soilColor(0x45552a)},${soilColor(0x68713a)},t):mix(${soilColor(0x2d3f2b)},${soilColor(0x465434)},t);
+      vTint=vec4(c,clamp((vAt.y-base.y)/iTree.w,0.,1.));
+      gl_Position=projectionMatrix*viewMatrix*vec4(vAt,1.);}`,
+  fragmentShader: `${atmosphereGLSL}
+    ${treeFragmentGLSL}
+    varying vec3 vAt;varying vec4 vTint;varying float vSun;
+    void main(){
+      vec4 t=treeTexel();float a=(t.a-.45)/max(fwidth(t.a),.08)+.5;if(a<.25)discard;
+      vec2 q=t.rg*2.-1.;vec3 n=normalize(vTreeX*q.x+vTreeY*q.y+vTreeZ*sqrt(max(1.-dot(q,q),.02)));
+      float NoL=dot(n,uSunDir),through=pow(max(dot(-vTreeZ,uSunDir),0.),3.);
+      // Leaves are lit a little past the edge of shadow, and glow with the sun behind them.
+      vec3 sun=uSunLight*vSun*(1.15*clamp(NoL*.8+.2,0.,1.)+.5*through*vTint.w)*(.35+.65*vTint.w),sky=uSkyLight*.70*(.62+.38*n.y)*(.4+.6*vTint.w);
+      vec3 col=vTint.rgb*(.30+1.15*t.b)*(sun+sky);
+      vec3 ray=vAt-uCamPos;float d=length(ray);
+      gl_FragColor=vec4(applyAerial(col,uCamPos,ray/d,d),clamp(a,0.,1.));}`
 });
-const vegMesh = asEffect(createDynamicInstancedMesh(vegGeometry, vegMaterial, MAX_VEG));
-vegMesh.renderOrder = 2;
+// Seen from the sun, for the shadow map.
+const treeShadowMaterial = new THREE.ShaderMaterial({ uniforms: treeUniforms, fog: false,
+  vertexShader: `${treeVertexGLSL}
+    void main(){vec3 at=treeCorner((modelMatrix*vec4(iTree.xyz,1.)).xyz,cameraPosition);gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);}`,
+  fragmentShader: `#include <packing>
+    ${treeFragmentGLSL}
+    void main(){if(treeTexel().a<.4)discard;gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}` });
 
-const vegChunks = new Map();      // "cx,cz" -> flat array of [x,y,z,size,r,g,b]
-const vegQueue = [];
-const VEG_LOW = new THREE.Color(0x4e6b32), VEG_HIGH = new THREE.Color(0x38543a);
-const _vegCol = new THREE.Color();
-
-function buildVegChunk(cx, cz) {
-  const key = `${cx},${cz}`;
-  if (vegChunks.has(key)) return;
-  const out = [];
-  let rng = ((cx * 73856093) ^ (cz * 19349663) ^ 0x9e3779b9) >>> 0;
-  const rnd = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
-  // Site a stand, then scatter a grove around it. Testing every clump individually spends
-  // most of its noise lookups on candidates that get thrown away, and leaves the survivors
-  // scattered as isolated dots rather than joined into canopy.
-  for (let i = 0; i < VEG_STANDS && out.length < VEG_PER_CHUNK * 7; i++) {
-    const sxp = (cx + rnd() - .5) * CHUNK_SIZE, szp = (cz + rnd() - .5) * CHUNK_SIZE;
-    // Patchy woodland: broad stands with clearings between them.
-    const dens = forestDensity(sxp, szp);
-    if (dens < -.05) continue;
-    const h0 = terrainRaw(sxp, szp);
-    if (h0 < 16 || h0 > 430) continue;                     // above the beach, below the tree line
-    const e = 22;
-    const gx = terrainRaw(sxp+e, szp) - terrainRaw(sxp-e, szp);
-    const gz = terrainRaw(sxp, szp+e) - terrainRaw(sxp, szp-e);
-    if (Math.hypot(gx, gz) / (2*e) > .72) continue;        // too steep to hold soil
-    // Thin the grove towards the shore and the tree line instead of ending on a contour.
-    const band = Math.min((h0 - 16) / 55, (430 - h0) / 100, 1);
-    const fill = band * (.35 + Math.min(dens, 1) * .8);
-    if (fill <= .04) continue;
-    const spread = 26 + rnd() * 46;
-    const n = Math.round((9 + rnd() * 13) * fill);
-    for (let k = 0; k < n; k++) {
-      const ang = rnd() * 6.2832, rad = spread * Math.sqrt(rnd());
-      const wx = sxp + Math.cos(ang) * rad, wz = szp + Math.sin(ang) * rad;
-      const h = terrainRaw(wx, wz);
-      if (h < 12 || h > 452) continue;
-      const size = 13 + rnd() * 29;
-      _vegCol.copy(VEG_LOW).lerp(VEG_HIGH, THREE.MathUtils.clamp((h - 60) / 320, 0, 1));
-      const v = .82 + rnd() * .36;
-      out.push(wx, h + size * .30, wz, size, _vegCol.r * v, _vegCol.g * v, _vegCol.b * v);
+const treeQuad = new THREE.PlaneGeometry(1, 1), treePool = [];
+const vegSquares = new Map(), vegQueue = [];
+let vegChunkX = null, vegChunkZ = null;
+function treeMesh() {
+  const g = new THREE.InstancedBufferGeometry(); g.index = treeQuad.index.clone(); g.setAttribute('position', treeQuad.attributes.position.clone());
+  g.setAttribute('iTree', new THREE.InstancedBufferAttribute(new Float32Array(TREE_CAP * 4), 4)); g.setAttribute('iLook', new THREE.InstancedBufferAttribute(new Uint8Array(TREE_CAP * 4), 4, true));
+  g.boundingSphere = new THREE.Sphere(); const m = new THREE.Mesh(g, treeMaterial); m.customDepthMaterial = treeShadowMaterial; m.castShadow = true; return m;
+}
+// Plant a square: a jittered grid of places, each taken if the woods are thick enough there
+// (canopyAmount, as painted), and now and then where they are not. Its heights are the ones the
+// mesh underfoot has, so the trees stand on what is drawn. Some rows each frame.
+const TREE_GRID = CHUNK_SIZE / (TILE_MIN / TILE_SEG), TREE_N = Math.floor(CHUNK_SIZE / TREE_PITCH);
+function plantRows(job, rows) {
+  const x0 = (job.cx - .5) * CHUNK_SIZE, z0 = (job.cz - .5) * CHUNK_SIZE, n = TREE_GRID + 1, step = CHUNK_SIZE / TREE_GRID;
+  if (!job.y) { job.y = new Float32Array(n * n); job.row = -n; job.rng = ((job.cx * 73856093) ^ (job.cz * 19349663) ^ 0x9e3779b9) >>> 0; job.mesh = treePool.pop() || treeMesh(); job.count = 0; job.lo = 1e9; job.hi = -1e9; }
+  const y = job.y, at = job.mesh.geometry.attributes.iTree.array, look = job.mesh.geometry.attributes.iLook.array;
+  const rnd = () => { job.rng = (job.rng * 1664525 + 1013904223) >>> 0; return job.rng / 4294967296; };
+  for (; rows > 0 && job.row < TREE_N; rows--, job.row++) {
+    if (job.row < 0) { const j = job.row + n; for (let i = 0; i < n; i++) y[j * n + i] = terrainRaw(x0 + i * step, z0 + j * step); continue; }
+    for (let i = 0; i < TREE_N; i++) {
+      const x = (i + rnd()) * TREE_PITCH, z = (job.row + rnd()) * TREE_PITCH, a = rnd(), b = rnd(), u = Math.min(x / step, TREE_GRID - .001), v = Math.min(z / step, TREE_GRID - .001), p = Math.floor(u), q = Math.floor(v), fu = u - p, fv = v - q, k = q * n + p;
+      if (y[k] < SHORE_Y && y[k + n + 1] < SHORE_Y || job.count >= TREE_CAP) continue;
+      const h00 = y[k], h10 = y[k + 1], h01 = y[k + n], h11 = y[k + n + 1], h = fu + fv < 1 ? h00 + (h10 - h00) * fu + (h01 - h00) * fv : h11 + (h01 - h11) * (1 - fu) + (h10 - h11) * (1 - fv);
+      const c = canopyAmount(h, Math.hypot(h10 - h00 + h11 - h01, h01 - h00 + h11 - h10) / (2 * step), x0 + x, z0 + z);
+      if (c <= .02 || !(c + (a - .5) * .26 > .42 || b < .05)) continue;
+      const o = job.count++ * 4, high = THREE.MathUtils.clamp((h - 50) / 170 + (a - .5) * .9, 0, 1), s = rnd(), t = rnd();
+      at[o] = x; at[o + 1] = h; at[o + 2] = z; at[o + 3] = (8.5 + 7 * s) * (1 - .3 * high);
+      look[o] = (b * 20 % 1 < high ? 2 : 0) + (t < .5 ? 0 : 1); look[o + 1] = rnd() * 255; look[o + 2] = rnd() * 255; look[o + 3] = rnd() * 255;
+      if (h < job.lo) job.lo = h; if (h > job.hi) job.hi = h;
     }
   }
-  vegChunks.set(key, out);
+  if (job.row < TREE_N) return false;
+  const m = job.mesh, g = m.geometry; job.y = null; m.position.set(x0, 0, z0); m.updateMatrixWorld(); g.instanceCount = job.count; m.visible = job.count > 0;
+  for (const k of ['iTree', 'iLook']) { const t = g.attributes[k]; t.clearUpdateRanges(); t.addUpdateRange(0, job.count * 4); t.needsUpdate = true; }
+  g.boundingSphere.center.set(CHUNK_SIZE / 2, (job.lo + job.hi) / 2, CHUNK_SIZE / 2); g.boundingSphere.radius = Math.hypot(CHUNK_SIZE * .7072, (job.hi - job.lo) / 2 + 20);
+  scene.add(m); vegSquares.set(`${job.cx},${job.cz}`, m); return true;
 }
-
-const _vegMatrix = new THREE.Matrix4();
-function syncVegInstances(cx, cz) {
-  let n = 0;
-  for (let dx = -VEG_CHUNK_RADIUS; dx <= VEG_CHUNK_RADIUS; dx++)
-    for (let dz = -VEG_CHUNK_RADIUS; dz <= VEG_CHUNK_RADIUS; dz++) {
-      const list = vegChunks.get(`${cx+dx},${cz+dz}`);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i += 7) {
-        if (n >= MAX_VEG) break;
-        const s = list[i+3];
-        _vegMatrix.makeScale(s, s * .70, 1).setPosition(list[i], list[i+1], list[i+2]);
-        vegMesh.setMatrixAt(n, _vegMatrix);
-        vegTint.setXYZ(n, list[i+4], list[i+5], list[i+6]);
-        n++;
-      }
-    }
-  vegMesh.count = n;
-  if (n) { vegMesh.instanceMatrix.needsUpdate = true; vegTint.needsUpdate = true }
-}
-
-let vegChunkX = null, vegChunkZ = null, vegDirty = false;
 function updateVegetation(pcx, pcz) {
-  const keep = new Set();
-  vegQueue.length = 0;
-  for (let dx = -VEG_CHUNK_RADIUS; dx <= VEG_CHUNK_RADIUS; dx++)
-    for (let dz = -VEG_CHUNK_RADIUS; dz <= VEG_CHUNK_RADIUS; dz++) {
-      const key = `${pcx+dx},${pcz+dz}`;
-      keep.add(key);
-      if (!vegChunks.has(key)) vegQueue.push([pcx+dx, pcz+dz]);
-    }
-  for (const key of vegChunks.keys()) if (!keep.has(key)) vegChunks.delete(key);
-  vegChunkX = pcx; vegChunkZ = pcz; vegDirty = true;
+  vegChunkX = pcx; vegChunkZ = pcz; const near = (x, z) => Math.max(Math.abs(x - pcx), Math.abs(z - pcz)) <= TREE_SQUARES;
+  for (const [key, m] of vegSquares) { const [x, z] = key.split(',').map(Number); if (!near(x, z)) { scene.remove(m); treePool.push(m); vegSquares.delete(key); } }
+  const keep = vegQueue.filter(j => near(j.cx, j.cz) || (j.mesh && treePool.push(j.mesh), false)); vegQueue.length = 0; vegQueue.push(...keep);
+  for (let x = pcx - TREE_SQUARES; x <= pcx + TREE_SQUARES; x++) for (let z = pcz - TREE_SQUARES; z <= pcz + TREE_SQUARES; z++)
+    if (!vegSquares.has(`${x},${z}`) && !vegQueue.some(j => j.cx === x && j.cz === z)) vegQueue.push({ cx: x, cz: z, y: null });
+  vegQueue.sort((a, b) => Math.hypot(a.cx - pcx, a.cz - pcz) - Math.hypot(b.cx - pcx, b.cz - pcz));
 }
-// Placement is spread over frames so crossing a chunk boundary never stalls a frame.
-function stepVegetationBuild() {
-  if (vegQueue.length) {
-    for (let i = 0; i < VEG_BUILD_BUDGET && vegQueue.length; i++) {
-      const [cx, cz] = vegQueue.shift();
-      buildVegChunk(cx, cz);
-    }
-    vegDirty = true;
-  }
-  if (vegDirty && vegChunkX !== null) { syncVegInstances(vegChunkX, vegChunkZ); vegDirty = false }
-}
+// A few rows a frame, so crossing into the next square never stalls one.
+function stepVegetationBuild() { if (vegQueue.length && plantRows(vegQueue[0], TREE_ROWS)) vegQueue.shift(); }
 
 /* ═══════════════════ AIRFRAME SURFACE ═══════════════════ */
 // Panel seams, rivet lines and grime baked once, then shared by every aircraft. Combat jets
@@ -3549,8 +3766,8 @@ function createParticleMaterial(blending,softSmoke) {
         t=vAxis*t.x+vec2(-vAxis.y,vAxis.x)*t.y;
         vec3 nWorld=normalize(vec3(t,sqrt(max(1.-dot(t,t),.04)))*mat3(viewMatrix));
         float sun=smoothstep(-.55,.95,dot(nWorld,uSunDir))*mix(.45,1.,puff.b);
-        vec3 col=vColor*(vec3(1.62,1.42,1.18)*sun+vec3(.36,.43,.52)*(.75+.25*nWorld.y));
-        col+=(.15+.85*vColor)*vec3(1.,.94,.84)*pow(max(dot(ray,uSunDir),0.),8.)*.6;
+        vec3 col=vColor*(uSunLight*1.42*sun+uSkyLight*.42*(.75+.25*nWorld.y));
+        col+=(.15+.85*vColor)*uSunLight*pow(max(dot(ray,uSunDir),0.),8.)*.6;
         // The crowns cool first; what is still burning shows through the creases.
         float T=vLook.x*(1.3-.85*puff.b);
         vec3 fire=mix(vec3(.50,.035,.0),vec3(1.,.24,.025),smoothstep(.12,.45,T));
@@ -3788,7 +4005,7 @@ const cMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:false
     ${FX_CLOUD_GLSL}
     void main(){float a=vAlpha*(1.-vSide*vSide);if(a<.003)discard;
     vec3 ray=normalize(vWorldPos-uCamPos);
-    vec3 col=vec3(1.75,1.72,1.7)+vec3(1.,.94,.84)*pow(max(dot(ray,uSunDir),0.),8.)*1.2;
+    vec3 col=uSunLight*(1.1+1.2*pow(max(dot(ray,uSunDir),0.),8.))+uSkyLight*.62;
     gl_FragColor=vec4(applyAerial(col,uCamPos,ray,vDist)*a,a);
     ${FX_PREMULTIPLIED_GLSL}
     #include <tonemapping_fragment>
@@ -4356,16 +4573,17 @@ function levelOff(d){const most=THREE.MathUtils.clamp(1-(fightAgl()-FIGHT_AGL)/1
 // ENEMY_DECEL (under 2 g). Every rate is per second, so it flies the same at any frame rate.
 const ENEMY_TURN_MAX=60*Math.PI/180,ENEMY_ROLL_MAX=240*Math.PI/180,ENEMY_ACCEL=15,ENEMY_DECEL=18,ENEMY_G=9.81;
 const ENEMY_ROLL_GAIN=6,ENEMY_ROLL_RESPONSE=12,ENEMY_SPEED_RESPONSE=1.5;
-// Terrain: as the ground within ENEMY_LOOKAHEAD seconds ahead comes inside ENEMY_CLEAR_START, a
+// Terrain: as the ground within ENEMY_LOOKAHEAD seconds ahead (looked at in ENEMY_LOOKS places: a
+// ridge fits between four) comes inside ENEMY_CLEAR_START, a
 // climb of ENEMY_CLIMB (tan of its angle, about 35 degrees) is blended into the direction it
 // wants, completely by ENEMY_CLEAR_FULL. The step is integrated in substeps of at most
 // ENEMY_SUBSTEP, so the roll loop behaves the same at any frame rate.
-const ENEMY_CLEAR_START=220,ENEMY_CLEAR_FULL=60,ENEMY_CLIMB=.7,ENEMY_LOOKAHEAD=4,ENEMY_FLOOR=15,ENEMY_SUBSTEP=1/120;
+const ENEMY_CLEAR_START=220,ENEMY_CLEAR_FULL=60,ENEMY_CLIMB=.7,ENEMY_LOOKAHEAD=4,ENEMY_LOOKS=10,ENEMY_FLOOR=15,ENEMY_SUBSTEP=1/120;
 const _eUp=new THREE.Vector3(),_eDir=new THREE.Vector3(),_eLift=new THREE.Vector3(),_eGrav=new THREE.Vector3(),
   _eAcc=new THREE.Vector3(),_eAxis=new THREE.Vector3(),_eAhead=new THREE.Vector3(),_eClimb=new THREE.Vector3(),_eQ=new THREE.Quaternion();
 // The least height above the ground or sea along the next ENEMY_LOOKAHEAD seconds of its path.
 function enemyClearanceAhead(e){const p=e.mesh.position;let c=p.y-getGroundHeight(p.x,p.z);
-  for(let i=1;i<=4;i++){_eAhead.copy(p).addScaledVector(_eFwd,e.currentSpeed*ENEMY_LOOKAHEAD*i/4);
+  for(let i=1;i<=ENEMY_LOOKS;i++){_eAhead.copy(p).addScaledVector(_eFwd,e.currentSpeed*ENEMY_LOOKAHEAD*i/ENEMY_LOOKS);
     c=Math.min(c,_eAhead.y-getGroundHeight(_eAhead.x,_eAhead.z))}return c}
 function flyEnemy(e,target,dt,gain){
   const n=Math.max(1,Math.ceil(dt/ENEMY_SUBSTEP-1e-9)),h=dt/n;
@@ -4462,18 +4680,23 @@ const DIFF=()=>DIFFICULTY[settings.difficulty];
 // gets through costs her 40 of 100. `par` is the time, in seconds, for the medal: one for
 // winning, one for time and one for coming home in good order (the ship unhurt, or 60% hull).
 const MISSIONS=[
-  {id:'contact',name:'FIRST CONTACT',brief:'Two fighters are patrolling the strait, with three more close behind. Clear the sky.',par:150,
+  {id:'contact',time:'morning',name:'FIRST CONTACT',brief:'Two fighters are patrolling the strait, with three more close behind. Clear the sky.',par:150,
     phases:[{say:'SHOOT DOWN THE PATROL',level:1,foes:{fighter:2}},{say:'REINFORCEMENTS: SHOOT THEM DOWN',level:1,foes:{fighter:3}}]},
-  {id:'shield',name:'SHIELD',brief:'Bombers are making for the frigate Resolute. She can take two hits, not three.',par:210,ally:'RESOLUTE',
+  {id:'shield',time:'dawn',name:'SHIELD',brief:'Bombers are making for the frigate Resolute. She can take two hits, not three.',par:210,ally:'RESOLUTE',
     phases:[{say:'STOP THE BOMBERS',level:1,foes:{bomber:2}},{say:'MORE BOMBERS, WITH ESCORT',level:2,foes:{bomber:2,fighter:2}}]},
-  {id:'fast',name:'FAST MOVERS',brief:'Interceptors: quicker than you, and they fire missiles from long range. Keep your flares for them.',par:210,
+  {id:'fast',time:'noon',name:'FAST MOVERS',brief:'Interceptors: quicker than you, and they fire missiles from long range. Keep your flares for them.',par:210,
     phases:[{say:'DESTROY THE INTERCEPTORS',level:2,foes:{interceptor:2}},{say:'ANOTHER FLIGHT INBOUND',level:3,foes:{interceptor:3,fighter:1}}]},
-  {id:'strike',name:'SEA STRIKE',brief:'Two enemy frigates hold the channel. Sink both. Their missiles need height to find you, so go in low.',par:300,
+  {id:'strike',time:'golden',name:'SEA STRIKE',brief:'Two enemy frigates hold the channel. Sink both. Their missiles need height to find you, so go in low.',par:300,
     phases:[{say:'SINK THE FRIGATE',level:2,foes:{frigate:1,fighter:2}},{say:'SINK THE SECOND FRIGATE',level:3,foes:{frigate:1,interceptor:1}}]},
-  {id:'stream',name:'THE STREAM',brief:'Six bombers in two waves, and this time they have an escort. Hold the line for Resolute.',par:300,ally:'RESOLUTE',
+  {id:'stream',time:'dusk',name:'THE STREAM',brief:'Six bombers in two waves, and this time they have an escort. Hold the line for Resolute.',par:300,ally:'RESOLUTE',
     phases:[{say:'STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:1}},{say:'SECOND WAVE: STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:2}}]},
-  {id:'black',name:'BLACK SQUADRON',brief:'Their best pilots, in black jets with gold fins. Nobody has come back from meeting them.',par:330,
+  {id:'black',time:'night',name:'BLACK SQUADRON',brief:'Their best pilots, in black jets with gold fins. Nobody has come back from meeting them.',par:330,
     phases:[{say:'CLEAR THE SCREEN',level:3,foes:{fighter:3}},{say:'THE FIRST ACE',level:4,foes:{ace:1,interceptor:2}},{say:'BLACK SQUADRON',level:5,foes:{ace:3}}]}];
+// The hour a flight is at: the one chosen on the screens, or the mission's own; the waves take the
+// next one round each time they are flown.
+let survivals=0;
+if(settings.time!=='auto'&&!Object.hasOwn(TIMES,settings.time))settings.time='auto';
+function hourFor(i){return settings.time!=='auto'?settings.time:i>=0?MISSIONS[i].time:Object.keys(TIMES)[(survivals+1)%Object.keys(TIMES).length]}
 // Which the next launch flies: an index into MISSIONS, or -1 for the endless waves.
 let selected=0,mission=null,endKind='dead';
 const PROGRESS_KEY='skystrike.progress',progress={medals:{},best:0,wave:0};
@@ -5648,15 +5871,15 @@ const CONTROLS=[['Throttle up / down','W / S','Wheel','RT / LT'],['Nose down / u
 const MEDALS=['','BRONZE','SILVER','GOLD'],medal=n=>n?`<i class="medal m${n}"></i>${MEDALS[n]}`:'';
 function drawOptions(){
   const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
-  const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
-    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']]);
+  const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
+    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])]);
   for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
 function drawMenu(){
-  const next=nextMission(),card=(i,no,name,brief,mark)=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p><em>${mark}</em></button>`;
+  const next=nextMission();setTime(hourFor(next));const card=(i,no,name,brief,mark)=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p><em>${mark}</em></button>`;
   $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]))).join('')+
     card(-1,'∞','SURVIVAL','Wave after wave, each harder than the last, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'');
   $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
-function launch(i){selected=i;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
+function launch(i){selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
 function toMenu(){show('game-over',false);show('pause',false);snd.silence();if(paused){paused=false}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
 function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
@@ -5670,7 +5893,9 @@ $('game-over').addEventListener('click',endClick);
 $('pause').addEventListener('click',()=>{togglePause()});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();b.blur();const d=b.dataset;
   if(d.fly!==undefined)launch(+d.fly);
-  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';drawOptions()}
+  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();
+    // Paused, only the picture is drawn again, so the shadows on the land are baked here.
+    if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused)landMaps.update()}drawOptions()}
   else if(d.sens){settings.sens=Math.round(THREE.MathUtils.clamp(settings.sens+.1*d.sens,.3,3)*10)/10;saveSettings();drawOptions()}
   else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu()},true);
 // Enter on the keyboard, and A or Start on the pad, do what a click on the screen does.
@@ -5697,272 +5922,206 @@ updateTerrain(0,0);initClouds();
 /* ═══════════════════ VOLUMETRIC CLOUDS ═══════════════════ */
 // Billboards can only ever be flat cards that turn to face you; they cannot be flown through,
 // cannot self-shadow, and give away their sprite edges against a bright sky. This raymarches
-// an actual cloud layer instead. Density comes from the same 2D coverage map that shades the
-// ground, so a cloud and the shadow it casts are guaranteed to be the same cloud.
+// an actual cloud layer instead. Where the clouds are comes from the same field that shades the
+// ground, so a cloud and the shadow it casts are guaranteed to be the same cloud; what they are
+// made of is two small volumes of noise.
+//
+// Each frame marches half as many pixels each way as the picture has (GRAPHICS), from a starting point
+// shifted a little every frame, and blends the result into the last frames', carried across by
+// where the cloud was (cloudResolveShader). So a few dozen steps a frame come out as hundreds.
 
-// Tileable 3D value-noise fbm, used to erode the coverage into billows and wisps.
-function tileableFBM3(size, octaves, baseCells, seed) {
-  const out = new Float32Array(size * size * size);
-  let rng = seed >>> 0, amp = 1, norm = 0;
-  const rnd = () => { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296; };
-  for (let o = 0; o < octaves; o++) {
-    const c = baseCells << o; if (c > size) break;
-    const lat = new Float32Array(c * c * c);
-    for (let i = 0; i < lat.length; i++) lat[i] = rnd();
-    const step = size / c;
-    for (let z = 0; z < size; z++) {
-      const fz = z/step, z0 = Math.floor(fz), tz = fz-z0, sz = tz*tz*(3-2*tz);
-      const zA = (z0 % c)*c*c, zB = ((z0+1) % c)*c*c;
-      for (let y = 0; y < size; y++) {
-        const fy = y/step, y0 = Math.floor(fy), ty = fy-y0, sy = ty*ty*(3-2*ty);
-        const yA = (y0 % c)*c, yB = ((y0+1) % c)*c;
-        const row = z*size*size + y*size;
-        for (let x = 0; x < size; x++) {
-          const fx = x/step, x0 = Math.floor(fx), tx = fx-x0, sx = tx*tx*(3-2*tx);
-          const xA = x0 % c, xB = (x0+1) % c;
-          const a = lat[zA+yA+xA] + (lat[zA+yA+xB] - lat[zA+yA+xA])*sx;
-          const b = lat[zA+yB+xA] + (lat[zA+yB+xB] - lat[zA+yB+xA])*sx;
-          const cc= lat[zB+yA+xA] + (lat[zB+yA+xB] - lat[zB+yA+xA])*sx;
-          const d = lat[zB+yB+xA] + (lat[zB+yB+xB] - lat[zB+yB+xA])*sx;
-          const e = a + (b-a)*sy, f = cc + (d-cc)*sy;
-          out[row + x] += amp * (e + (f-e)*sz);
-        }
-      }
-    }
-    norm += amp; amp *= .5;
-  }
-  for (let i = 0; i < out.length; i++) out[i] /= norm;
-  return out;
-}
-
-function createCloudNoise3D() {
-  const S = 48;
-  const base = tileableFBM3(S, 3, 2, 1471), mid = tileableFBM3(S, 3, 4, 90210), fine = tileableFBM3(S, 2, 8, 5150);
-  const data = new Uint8Array(S*S*S*4);
-  for (let i = 0; i < S*S*S; i++) {
-    data[i*4]   = base[i] * 255;
-    data[i*4+1] = mid[i]  * 255;
-    data[i*4+2] = fine[i] * 255;
-    data[i*4+3] = 255;
-  }
-  const t = new THREE.Data3DTexture(data, S, S, S);
-  t.format = THREE.RGBAFormat;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  t.unpackAlignment = 1;
-  t.needsUpdate = true;
-  return t;
-}
-
-const CLOUD_SCALE = 0.5;          // raymarch resolution relative to the post buffer
-// A fair-weather cumulus is wider than it is tall. The cells this coverage field carves are
-// roughly a kilometre across, so the layer has to stay thin or every cloud comes out a spire.
-const CLOUD_BOTTOM = CLOUD_BOTTOM_REF, CLOUD_TOP = 2500;
+const CLOUD_BOTTOM = CLOUD_BOTTOM_REF, CLOUD_TOP = CLOUD_BOTTOM_REF + CLOUD_THICKNESS;
+const CLOUD_BASE_TILE = 2300, CLOUD_DETAIL_TILE = 310;     // metres the two volumes repeat over
 
 const cloudMarchShader = {
   uniforms: Object.assign({
-    tDiffuse:     { value: null },
     tDepth:       { value: null },
-    uNoise3D:     { value: null },
+    uBase:        { value: null },
+    uDetail:      { value: null },
     uInvProjView: { value: new THREE.Matrix4() },
     uCamFwd:      { value: new THREE.Vector3() },
     uNear:        { value: 1 },
     uFar:         { value: 45000 },
     uTime:        { value: 0 },
-    uCloudBottom: { value: CLOUD_BOTTOM },
-    uCloudTop:    { value: CLOUD_TOP },
-    uErode:       { value: 0.62 },
-    // Optical depth per metre at full density. The billow rework changed what "full" means -
-    // density follows the noise now rather than sitting near one - so this is set from the
-    // mean the new form actually produces inside a cell, about 0.7, not from its maximum.
-    uDensity:     { value: 0.0046 },
-    uLitColor:    { value: new THREE.Color(0xfff6e8) },
-    uDarkColor:   { value: new THREE.Color(0x7d8ea4) },
-    // Sunlit sea and land under the layer throw a surprising amount of light back up into
-    // the base of a cumulus. Leaving it out is most of why cloud undersides read as soot.
-    uBounceColor: { value: new THREE.Color(0x93a4ab) }
+    uFrame:       { value: 0 },
+    // Optical depth per metre inside. A real cumulus is about 0.05-0.1; at that the march would
+    // need steps shorter than the noise is fine.
+    uDensity:     { value: 0.030 }
   }, cloudShadowUniforms, atmoUniforms),
   vertexShader: `varying vec2 vUv;
     void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader: `
-    layout(location = 0) out vec4 outColor;
-    layout(location = 1) out vec4 outRange;    // view depth, km, of the cloud along the ray
-    uniform sampler2D tDiffuse, tDepth;
-    uniform sampler3D uNoise3D;
+    layout(location = 0) out vec4 outColor;    // rgb = in-scattered light, a = transmittance
+    layout(location = 1) out vec4 outRange;    // km: view depth where the cloud starts and ends, view depth of the scene, distance to the middle of the cloud
+    uniform sampler2D tDepth;
+    uniform sampler3D uBase, uDetail;
     uniform mat4 uInvProjView;
-    uniform vec3 uCamFwd, uLitColor, uDarkColor, uBounceColor;
-    uniform float uNear, uFar, uTime, uCloudBottom, uCloudTop, uErode, uDensity;
+    uniform vec3 uCamFwd;
+    uniform float uNear, uFar, uTime, uFrame, uDensity;
     varying vec2 vUv;
     ${atmosphereGLSL}
     ${CLOUD_SHADOW_GLSL}
 
-    #define PRIMARY_STEPS 40
-    #define LIGHT_STEPS 4
-    // Beyond this the step size gets too coarse to resolve a cloud, and haze has taken over.
-    const float MAX_MARCH = 12000.0;
+    #define MARCH_STEPS 96
+    const float BOTTOM = ${CLOUD_BOTTOM}.0, TOP = ${CLOUD_TOP}.0, MAX_MARCH = 38000.0;
 
-    float hash12(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float hg(float c, float g){ float g2 = g*g; return (1.0 - g2) / pow(1.0 + g2 - 2.0*g*c, 1.5); }
 
-    // Henyey-Greenstein: forward-scattering is what makes a cloud edge glow when the sun is
-    // behind it, and it is most of the difference between "cloud" and "grey blob".
-    float henyeyGreenstein(float c, float g){
-      float g2 = g*g;
-      return (1.0 - g2) / (12.566370614 * pow(1.0 + g2 - 2.0*g*c, 1.5));
-    }
-
-    // dw fades out the erosion detail with range. Past a few kilometres the step is longer
-    // than the wisps it is trying to resolve, and sampling them anyway prints the march as
-    // static; a smooth threshold there costs one texture fetch less and reads as distance.
-    float cloudDensity(vec3 p, float dw){
-      if (p.y < uCloudBottom || p.y > uCloudTop) return 0.0;
-      float cover = cloudCoverLod0(p.xz);
-      if (cover <= 0.01) return 0.0;
-      // Condensation level is the same height for the whole field, but a dead-flat plane
-      // across every cloud in sight looks manufactured; weaker cells hang a little higher.
-      float base = uCloudBottom + (1.0 - cover) * 70.0;
-      float h = (p.y - base) / (uCloudTop - base);
-      if (h < 0.0) return 0.0;
-      // A cumulus is roughly as tall as the cell is strong: the rim of one barely clears the
-      // condensation level while its core towers. Without this the height is the same
-      // everywhere and every cloud comes out an extruded prism with a flat top.
-      float hn = h / (0.14 + 0.86 * cover);
-      if (hn > 1.0) return 0.0;
-      // Flat condensation base, heaped and thinning towards the top.
-      float profile = smoothstep(0.0, 0.10, hn) * (1.0 - smoothstep(0.35, 1.02, hn));
-      if (profile <= 0.01) return 0.0;
-      float shape = profile * smoothstep(0.0, 0.62, cover);
-      if (shape <= 0.01) return 0.0;
-      float detail = 0.46;
-      if (dw > 0.02) {
-        vec3 np = p * 0.00042 + vec3(uTime * 0.0016, uTime * 0.0006, -uTime * 0.0011);
-        vec3 n = texture(uNoise3D, np).rgb;
-        detail = mix(0.46, n.r * 0.58 + n.g * 0.28 + n.b * 0.14, dw);
-      }
-      // The noise IS the cloud and the coverage sets the water line it stands out of: a
-      // full-strength cell shows most of the noise field as billows, a weak one shows only
-      // its peaks as wisps. Eroding (shape - noise) instead, as this did, cannot carve
-      // anything where shape has saturated at one, so cell interiors came out perfectly
-      // smooth. The water line rises gently rather than tracking (1 - shape) directly: tied
-      // to it one-for-one, density fell off a cliff the moment the vertical profile started
-      // to taper, and every cloud came out a flat-topped slab with vertical walls.
-      float waterline = 0.10 + 0.62 * (1.0 - shape) + (hn - 0.32) * uErode * 0.24;
-      return clamp((detail - waterline) / 0.34, 0.0, 1.0);
+    // How solid the cloud is at p, 0 to 1, given what the field says there. The dome (field.x at
+    // the base, thinning to nothing at the root of field.y up) is the cloud with its skin off; the noise takes
+    // that skin away in lumps, more of it near the outside. lod: which mip of the noise.
+    float cloudDensity(vec3 p, vec2 field, float lod, bool fine){
+      float h = p.y - BOTTOM, q = h * h / max(field.y, 1.0);
+      if (h < 0.0 || q > 1.0) return 0.0;
+      float dome = field.x * (1.0 - q);
+      // The noise rides the wind with the field, and turns over slowly.
+      vec3 np = vec3(p.xz + uCloudShadowXf.yz / uCloudShadowXf.x, p.y - uTime * 1.6).xzy;
+      float n = textureLod(uBase, np / ${CLOUD_BASE_TILE}.0, lod).r;
+      float d = dome - (1.0 - n) * 0.78 - 0.10 * (1.0 - smoothstep(0.0, 45.0, h));
+      if (d <= 0.0) return 0.0;
+      if (fine && d < 0.60) d -= (1.0 - textureLod(uDetail, np / ${CLOUD_DETAIL_TILE}.0, lod).r) * 0.42 * (1.0 - d / 0.60);
+      return clamp(d * 9.0, 0.0, 1.0);
     }
 
     void main(){
       vec4 clip = uInvProjView * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
       vec3 rayDir = normalize(clip.xyz / clip.w - uCamPos);
+      float toView = max(dot(rayDir, uCamFwd), 1e-3);
 
       // Stop the march at whatever the scene already drew, so terrain occludes cloud.
-      float dz = texture2D(tDepth, vUv).x;
-      float sceneDist = MAX_MARCH;
+      float dz = texture2D(tDepth, vUv).x, sceneDist = MAX_MARCH, sceneKm = 60.0;
       if (dz < 1.0) {
-        float ndc = dz * 2.0 - 1.0;
-        float viewZ = (2.0 * uNear * uFar) / (uFar + uNear - ndc * (uFar - uNear));
-        sceneDist = viewZ / max(dot(rayDir, uCamFwd), 1e-3);
+        float viewZ = (2.0 * uNear * uFar) / (uFar + uNear - (dz * 2.0 - 1.0) * (uFar - uNear));
+        sceneDist = viewZ / toView; sceneKm = viewZ * 0.001;
       }
 
       float invY = 1.0 / (abs(rayDir.y) < 1e-4 ? (rayDir.y >= 0.0 ? 1e-4 : -1e-4) : rayDir.y);
-      float t0 = (uCloudBottom - uCamPos.y) * invY;
-      float t1 = (uCloudTop    - uCamPos.y) * invY;
+      float t0 = (BOTTOM - uCamPos.y) * invY, t1 = (TOP - uCamPos.y) * invY;
       float tEnter = max(min(t0, t1), 0.0);
       float tExit  = min(max(t0, t1), min(sceneDist, MAX_MARCH));
       if (tExit <= tEnter) {
-        outColor = vec4(0.0, 0.0, 0.0, 1.0); outRange = vec4(60.0, 60.0, 0.0, 1.0); return;
+        outColor = vec4(0.0, 0.0, 0.0, 1.0); outRange = vec4(60.0, 60.0, sceneKm, 0.0); return;
       }
 
-      float dt = (tExit - tEnter) / float(PRIMARY_STEPS);
-      float t = tEnter + dt * hash12(vUv * 1024.0);    // jitter, or the layer bands visibly
-      // Detail is worth sampling exactly while the step is shorter than the wisps it is meant
-      // to resolve. That is a question about the step, not the distance: a ray climbing
-      // steeply through the layer crosses it in a few hundred metres and can afford full
-      // detail even far out, while one skimming the horizon crosses twelve kilometres of it
-      // and would only turn the detail into static.
-      float dw = 1.0 - smoothstep(120.0, 420.0, dt);
-      float cosSun = dot(rayDir, uSunDir);
-      // Two lobes: the forward one is the silver lining round a cloud with the sun behind it,
-      // the mild backward one is the glow off a cloud lit from over your shoulder.
-      float phase = mix(henyeyGreenstein(cosSun, 0.62), henyeyGreenstein(cosSun, -0.20), 0.35);
-      vec3 scatter = vec3(0.0);
-      float transmittance = 1.0;
-      float thick = uCloudTop - uCloudBottom;
-      float tFront = -1.0, tLast = 0.0;
+      // Two lobes, forward and back: the forward one is the silver lining round a cloud with the
+      // sun behind it. Light that has bounced several times inside has forgotten where it came
+      // from and been dimmed less, which is most of a cumulus's brightness; each further bounce
+      // is the same sum again with a flatter lobe, less light and less shadow (after Wrenninge).
+      float c = dot(rayDir, uSunDir);
+      vec3 lobes = vec3(min(mix(hg(c, 0.80), hg(c, -0.25), 0.30), 5.0), mix(hg(c, 0.40), hg(c, -0.12), 0.30), 1.0);
+      // Skylight in a cloud has bounced about with the sun's, and come out greyer.
+      vec3 sky = mix(vec3(dot(uSkyLight, vec3(0.2126, 0.7152, 0.0722))), uSkyLight, 0.55);
+      vec3 ground = (uSkyLight * 0.5 + uSunLight * uSunDir.y * 1.6) * vec3(0.15, 0.18, 0.18);
 
-      for (int i = 0; i < PRIMARY_STEPS; i++) {
+      // Interleaved gradient noise, moved on by the golden ratio each frame.
+      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uFrame * 0.61803399);
+      // Long strides through clear air. The stride that lands in a cloud is taken back and walked
+      // in short steps, so its surface is found where it is and not at the end of a stride: the
+      // difference showed as ridges, like a fingerprint, on every distant cloud.
+      float t = tEnter + max(34.0, tEnter * 0.02) * 2.5 * jitter, stride = 0.0;
+      vec3 scatter = vec3(0.0);
+      float trans = 1.0, tFront = -1.0, tLast = 0.0, tSum = 0.0, wSum = 0.0;
+      for (int i = 0; i < MARCH_STEPS; i++) {
+        if (t >= tExit) break;
+        float dt = max(34.0, t * 0.005), far = max(34.0, t * 0.02) * 2.5;
         vec3 p = uCamPos + rayDir * t;
-        float dens = cloudDensity(p, dw);
-        if (dens > 0.002) {
+        vec2 field = cloudFieldAt(p.xz);
+        float up = max(p.y - BOTTOM, 0.0);
+        if (field.x <= 0.0 || up * up > field.y) { stride = far; t += far; continue; }
+        float lod = log2(dt / 34.0), dens = cloudDensity(p, field, lod, true);
+        if (stride > 0.0) { if (dens > 0.0) { t = max(t - stride + dt * jitter, tEnter); stride = 0.0; } else { t += far * 0.4; stride = far * 0.4; } continue; }
+        if (dens > 0.0) {
           if (tFront < 0.0) tFront = t;
           tLast = t;
-          // Cone-ish light march: short steps close in, where occlusion actually shapes the
-          // cloud, doubling outwards so four taps still reach across a whole cumulus.
-          float toLight = 0.0, ls = thick * 0.10, lt = ls * 0.5;
-          for (int k = 0; k < LIGHT_STEPS; k++) {
-            toLight += cloudDensity(p + uSunDir * lt, dw) * ls;
-            lt += ls; ls *= 1.9;
-          }
-          float od  = toLight * uDensity;
-          float sun = exp(-od);
-          // Most of a cumulus's brightness is light that bounced many times inside it, which
-          // single scattering misses entirely. A softened shadow term stands in for it: deep
-          // cores stay dark, everything within a scattering length or two of daylight lifts.
-          float ms  = pow(sun, 0.22);
-          float hh  = clamp((p.y - uCloudBottom) / thick, 0.0, 1.0);
-          // Three sources, not one. The sun, through however much cloud is in the way; the
-          // sky dome, which reaches the top of a cumulus far more than its base; and the
-          // sunlit sea below, which reaches the base and not the top. Lighting a cloud from
-          // the sun alone is what leaves the undersides - the side you fly under all day -
-          // reading as dirty grey smudges instead of the soft pale grey they really are.
-          // The direct term is capped: looking into the sun the forward lobe runs to twenty
-          // times the rest, which tone-maps to a featureless white hole across half the sky.
-          vec3 lum = uLitColor    * (min(sun * phase * 12.0, 4.6) + ms * (0.50 + 0.42 * hh))
-                   + uDarkColor   * (0.36 + 0.36 * hh)
-                   + uBounceColor * (0.42 - 0.22 * hh);
-          float dTrans = exp(-dens * dt * uDensity);
-          scatter += transmittance * (1.0 - dTrans) * lum;
-          transmittance *= dTrans;
-          if (transmittance < 0.012) break;
-        }
-        t += dt;
+          // Towards the sun, in strides that double: the first few shape the lumps, the last
+          // reaches out of the biggest cloud.
+          float od = 0.0, lt = 0.0, ls = 26.0;
+          for (int k = 0; k < 5; k++) { vec3 q = p + uSunDir * (lt + ls * 0.6); vec2 f = cloudFieldAt(q.xz); if (f.x > 0.0) od += cloudDensity(q, f, lod + float(k) * 0.7, k < 2) * ls; lt += ls; ls *= 2.1; }
+          od *= uDensity;
+          float h = min(up / 900.0, 1.0), open = 1.0 - 0.62 * smoothstep(0.0, 0.8, field.x * (1.0 - up * up / field.y));
+          vec3 lit = uSunLight * 1.42 * dot(lobes * vec3(1.0, 0.50, 0.30), exp(-od * vec3(1.0, 0.32, 0.10)))
+                   + sky * (0.26 + 0.50 * h) * open + ground * (1.0 - 0.75 * h);
+          float a = 1.0 - exp(-dens * dt * uDensity), w = trans * a;
+          scatter += w * lit; tSum += w * t; wSum += w; trans *= 1.0 - a;
+          if (trans < 0.02) { trans = 0.0; break; }
+          t += dt;
+        } else t += dt * 1.5;
       }
 
-      // Haze the cloud by how far away it is, same model the rest of the scene uses.
-      float od = aerialDepth(uCamPos.y, rayDir.y, tEnter);
-      float haze = clamp(1.0 - exp(-od * od), 0.0, 1.0);
-      scatter = mix(scatter, hazeColor(rayDir) * (1.0 - transmittance), haze);
-      outColor = vec4(scatter, transmittance);
+      float tMid = wSum > 0.0 ? tSum / wSum : 0.0;
+      if (wSum > 0.0) {
+        // Haze by how far away it is, on the model the rest of the scene uses; and past that model's
+        // reach (which is for the ground, and thins with height) the furthest cloud still fades
+        // into the sky rather than stopping at the end of the march.
+        float od = aerialDepth(uCamPos.y, rayDir.y, tMid), reach = tMid / 21000.0;
+        scatter = mix(scatter, hazeColor(rayDir) * (1.0 - trans), 1.0 - exp(-od * od - reach * reach * reach));
+      }
+      outColor = vec4(scatter, trans);
       // Where this ray found no cloud, the stretch of the layer it crossed stands in. The
       // effects read transmittance filtered and this unfiltered, so along a cloud edge a
       // clear texel lends its span to a pixel dimmed by the cloud next to it - and that
       // cloud lies somewhere inside the same layer. A "no cloud here" marker instead let
       // effects behind the edge show through undimmed in a line round every silhouette.
       if (tFront < 0.0) { tFront = tEnter; tLast = tExit; }
-      else { tFront = max(tFront - 0.5 * dt, 0.0); tLast += 0.5 * dt; }
-      float toViewKm = max(dot(rayDir, uCamFwd), 1e-3) * 0.001;
-      outRange = vec4(tFront * toViewKm, tLast * toViewKm, 0.0, 1.0);
+      else { float s = max(17.0, tFront * 0.0025); tFront = max(tFront - s, 0.0); tLast += s; }
+      outRange = vec4(tFront * toView * 0.001, tLast * toView * 0.001, sceneKm, tMid * 0.001);
+    }`
+};
+
+// Blend this frame's march into the picture built up over the last ones. Each pixel asks where the
+// cloud it sees was on the last frame's screen, takes what was there, pulls it into the range of
+// colours round it now (so nothing that has gone leaves a ghost), and adds a tenth of the new.
+const cloudResolveShader = {
+  uniforms: { tNew: { value: null }, tRange: { value: null }, tOld: { value: null }, uInvProjView: { value: null }, uPrevViewProj: { value: new THREE.Matrix4() },
+              uCamPos: atmoUniforms.uCamPos, uBlend: { value: 1 } },
+  vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader: `uniform sampler2D tNew,tRange,tOld;uniform mat4 uInvProjView,uPrevViewProj;uniform vec3 uCamPos;uniform float uBlend;varying vec2 vUv;
+    // Four cheap taps that add up to a bicubic one: reading the last picture with the plain
+    // filter, over and over, blurs it away.
+    vec4 sharp(sampler2D s,vec2 uv,vec2 size){
+      vec2 p=uv*size,c=floor(p-.5)+.5,f=p-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w12=w1+w2,c12=(c+w2/w12)/size,c0=(c-1.)/size,c3=(c+2.)/size;
+      vec4 r=texture2D(s,vec2(c12.x,c0.y))*w12.x*w0.y+texture2D(s,vec2(c0.x,c12.y))*w0.x*w12.y+texture2D(s,c12)*w12.x*w12.y+texture2D(s,vec2(c3.x,c12.y))*w3.x*w12.y+texture2D(s,vec2(c12.x,c3.y))*w12.x*w3.y;
+      return r/(w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y);}
+    void main(){
+      ivec2 at=ivec2(gl_FragCoord.xy),size=textureSize(tNew,0);
+      vec4 m=vec4(0.),m2=vec4(0.),now=vec4(0.),soft=vec4(0.);float t=0.;
+      for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ivec2 q=clamp(at+ivec2(x,y),ivec2(0),size-1);vec4 v=texelFetch(tNew,q,0);float d=texelFetch(tRange,q,0).w;
+        m+=v;m2+=v*v;soft+=v*(x==0?2.:1.)*(y==0?2.:1.);if(x==0&&y==0)now=v;if(d>0.&&(t==0.||d<t))t=d;}
+      soft/=16.;gl_FragColor=soft;now=mix(now,soft,.6);      // smooth the grain away: entirely, with nothing to build on
+      if(uBlend>=1.)return;
+      vec4 clip=uInvProjView*vec4(vUv*2.-1.,1.,1.);vec3 ray=normalize(clip.xyz/clip.w-uCamPos);
+      vec4 was=uPrevViewProj*vec4(uCamPos+ray*(t>0.?t*1000.:15000.),1.);vec2 uv=was.xy/was.w*.5+.5;
+      if(was.w<=0.||any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return;
+      m/=9.;vec4 s=sqrt(max(m2/9.-m*m,0.))*1.35+.004;
+      gl_FragColor=max(mix(clamp(sharp(tOld,uv,vec2(size)),m-s,m+s),now,uBlend),0.);
     }`
 };
 
 const cloudCompositeShader = {
-  uniforms: { tDiffuse: { value: null }, tClouds: { value: null }, tDepth: { value: null },
-              uCloudTexel: { value: new THREE.Vector2() } },
+  uniforms: { tDiffuse: { value: null }, tClouds: { value: null }, tRange: { value: null }, tDepth: { value: null }, uNearFar: { value: new THREE.Vector2(1, 45000) } },
   // Copies the scene depth into the target it writes, for EffectsPass to test against. WebGL
   // drops depth writes whenever the depth test is off, hence ALWAYS rather than disabled.
   depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth,
   vertexShader: `varying vec2 vUv;
     void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader: `uniform sampler2D tDiffuse, tClouds, tDepth;uniform vec2 uCloudTexel;varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse, tClouds, tRange, tDepth;uniform vec2 uNearFar;varying vec2 vUv;
     void main(){
-      // Four taps on a rotated grid. Forty steps cannot resolve a cloud edge cleanly and the
-      // per-pixel jitter that hides the banding shows up as static; this averages it out for
-      // about a pixel of softness, which a cloud can afford.
-      vec4 c = texture2D(tClouds, vUv + uCloudTexel * vec2( 0.4,  0.9))
-             + texture2D(tClouds, vUv + uCloudTexel * vec2(-0.9,  0.4))
-             + texture2D(tClouds, vUv + uCloudTexel * vec2(-0.4, -0.9))
-             + texture2D(tClouds, vUv + uCloudTexel * vec2( 0.9, -0.4));
-      c *= 0.25;                                 // rgb = in-scattered light, a = transmittance
+      float dz = texture2D(tDepth, vUv).x, n = uNearFar.x, f = uNearFar.y;
+      float km = dz < 1.0 ? 2.0 * n * f / (f + n - (dz * 2.0 - 1.0) * (f - n)) * 0.001 : 60.0;
+      // Of the four half-size pixels round this one, those that looked past the same thing count:
+      // the cloud behind a wing is not to bleed over it, nor the hole the wing left to show round it.
+      ivec2 size = textureSize(tClouds, 0);
+      vec2 p = vUv * vec2(size) - 0.5, w = fract(p); ivec2 b = ivec2(floor(p));
+      vec4 c = vec4(0.0); float sum = 0.0;
+      for (int i = 0; i < 4; i++) {
+        ivec2 o = ivec2(i & 1, i >> 1), q = clamp(b + o, ivec2(0), size - 1);
+        float k = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y) + 1e-3;
+        k /= 0.03 + abs(texelFetch(tRange, q, 0).z - km) / km;
+        c += texelFetch(tClouds, q, 0) * k; sum += k;
+      }
+      c /= sum;                                  // rgb = in-scattered light, a = transmittance
       gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb * c.a + c.rgb, 1.0);
-      gl_FragDepth = texture2D(tDepth, vUv).x;
+      gl_FragDepth = dz;
     }`
 };
 
@@ -5970,39 +6129,53 @@ class VolumetricCloudPass extends Pass {
   constructor(width, height) {
     super();
     this.marchMaterial = new THREE.ShaderMaterial(cloudMarchShader);
-    this.marchMaterial.glslVersion = THREE.GLSL3;   // sampler3D needs GLSL ES 3.00
+    this.marchMaterial.glslVersion = THREE.GLSL3;   // sampler3D and two outputs need GLSL ES 3.00
+    this.resolveMaterial = new THREE.ShaderMaterial(cloudResolveShader);
     this.compositeMaterial = new THREE.ShaderMaterial(cloudCompositeShader);
     this.marchQuad = new FullScreenQuad(this.marchMaterial);
+    this.resolveQuad = new FullScreenQuad(this.resolveMaterial);
     this.compositeQuad = new FullScreenQuad(this.compositeMaterial);
-    this.cloudRT = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.round(width * CLOUD_SCALE)), Math.max(1, Math.round(height * CLOUD_SCALE)),
-      { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, count: 2 });
+    const w = Math.max(1, Math.round(width * graphics.clouds)), h = Math.max(1, Math.round(height * graphics.clouds));
+    this.cloudRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, count: 2 });
     // The cloud span is a hard boundary; interpolating it across an edge would invent depths.
     this.cloudRT.textures[1].minFilter = this.cloudRT.textures[1].magFilter = THREE.NearestFilter;
-    fxCloudUniforms.uFxCloud.value = this.cloudRT.textures[0];
+    // The picture being built up, and the one before it.
+    this.now = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false });
+    this.old = this.now.clone();
+    this.time = 0; this.frame = 0; this.built = 0; this.seen = false; this.viewProj = new THREE.Matrix4(); this.last = { time: -1, viewProj: new THREE.Matrix4(), at: new THREE.Vector3() };
+    this.resolveMaterial.uniforms.uInvProjView = this.marchMaterial.uniforms.uInvProjView;
     fxCloudUniforms.uFxRange.value = this.cloudRT.textures[1];
-    this.compositeMaterial.uniforms.uCloudTexel.value.set(
-      1 / this.cloudRT.width, 1 / this.cloudRT.height);
-    this.marchMaterial.uniforms.uNoise3D.value = createCloudNoise3D();
+    this.marchMaterial.uniforms.uBase.value = createVolume(96, `
+      void main(){vec3 u=vec3(vUv,uSlice);float p=abs(perlin(u,4.)*.60+perlin(u,8.)*.27+perlin(u,16.)*.13);
+        // The Perlin noise thins the lumps along its folds.
+        float l=lumps(u,5.);gl_FragColor=vec4(clamp((l+.42*(1.-3.2*p)*l-.12)*1.32,0.,1.),0.,0.,1.);}`);
+    this.marchMaterial.uniforms.uDetail.value = lumpsTex;
   }
   setSize(width, height) {
-    const w = Math.max(1, Math.round(width * CLOUD_SCALE));
-    const h = Math.max(1, Math.round(height * CLOUD_SCALE));
-    this.cloudRT.setSize(w, h);
-    this.compositeMaterial.uniforms.uCloudTexel.value.set(1 / w, 1 / h);
+    const w = Math.max(1, Math.round(width * graphics.clouds)), h = Math.max(1, Math.round(height * graphics.clouds));
+    for (const t of [this.cloudRT, this.now, this.old]) t.setSize(w, h);
+    this.seen = false;
   }
   render(renderer, writeBuffer) {
-    const u = this.marchMaterial.uniforms;
-    u.tDepth.value = sceneRT.depthTexture;
-    u.uNear.value = camera.near; u.uFar.value = camera.far;
+    const u = this.marchMaterial.uniforms, r = this.resolveMaterial.uniforms, c = this.compositeMaterial.uniforms, last = this.last;
+    this.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    // Drawing the same moment again gives the same picture: only a new one moves the grain on and
+    // takes the last picture as the one before. A jump of the camera starts afresh.
+    if (last.time !== this.time || !last.viewProj.equals(this.viewProj)) {
+      this.frame = (this.frame + 1) % 1024; [this.now, this.old] = [this.old, this.now];
+      r.uPrevViewProj.value.copy(last.viewProj); this.built = this.seen && last.at.distanceTo(camera.position) < 600 ? this.built + 1 : 1; r.uBlend.value = Math.max(1 / this.built, .1);
+      last.time = this.time; last.viewProj.copy(this.viewProj); last.at.copy(camera.position); this.seen = true;
+    }
+    u.tDepth.value = sceneRT.depthTexture; u.uTime.value = this.time; u.uFrame.value = this.frame;
+    u.uNear.value = camera.near; u.uFar.value = camera.far; c.uNearFar.value.set(camera.near, camera.far);
     camera.getWorldDirection(u.uCamFwd.value);
     u.uInvProjView.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
-    renderer.setRenderTarget(this.cloudRT);
-    renderer.clear();
+    renderer.setRenderTarget(this.cloudRT); renderer.clear();
     this.marchQuad.render(renderer);
-    this.compositeMaterial.uniforms.tDiffuse.value = sceneRT.texture;
-    this.compositeMaterial.uniforms.tClouds.value = this.cloudRT.texture;
-    this.compositeMaterial.uniforms.tDepth.value = sceneRT.depthTexture;
+    r.tNew.value = this.cloudRT.textures[0]; r.tRange.value = this.cloudRT.textures[1]; r.tOld.value = this.old.texture;
+    renderer.setRenderTarget(this.now); this.resolveQuad.render(renderer);
+    fxCloudUniforms.uFxCloud.value = this.now.texture;
+    c.tDiffuse.value = sceneRT.texture; c.tClouds.value = this.now.texture; c.tRange.value = this.cloudRT.textures[1]; c.tDepth.value = sceneRT.depthTexture;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     if (this.clear) renderer.clear();
     this.compositeQuad.render(renderer);
@@ -6010,7 +6183,7 @@ class VolumetricCloudPass extends Pass {
 }
 
 const volumetricClouds = new VolumetricCloudPass(
-  Math.round(window.innerWidth * POST_RATIO), Math.round(window.innerHeight * POST_RATIO));
+  Math.round(window.innerWidth * postRatio), Math.round(window.innerHeight * postRatio));
 // Straight after the scene and before bloom, so a sunlit edge blooms like the rest of it.
 // Draws the effects layer over the cloud composite, into the same buffer, against the depth
 // the composite carried across.
@@ -6041,11 +6214,10 @@ else {
 /* ═══════════════════ WATER REFLECTION ═══════════════════ */
 // The sea reflected an analytic sky dome and nothing else, so a hill beside a bay left no
 // trace in the water. This renders the world once more from a camera mirrored through the
-// surface, at half resolution, and the water samples it projectively. An oblique near plane
+// surface, at half resolution (GRAPHICS), and the water samples it projectively. An oblique near plane
 // clips everything below the waterline out of that pass so submerged ground is not reflected.
-const REFLECT_SCALE = 0.5;
 const reflectRT = new THREE.WebGLRenderTarget(
-  Math.round(window.innerWidth * REFLECT_SCALE), Math.round(window.innerHeight * REFLECT_SCALE),
+  Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect),
   { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: true, generateMipmaps: false });
 waterMat.uniforms.uReflectTex.value = reflectRT.texture;
@@ -6057,7 +6229,9 @@ const _rPlane = new THREE.Plane(), _rClip = new THREE.Vector4(), _rQ = new THREE
 const _rNormal = new THREE.Vector3(0, 1, 0);
 const REFLECT_CLIP_BIAS = 0.004;
 
+const REFLECT_ZOOM = .87;
 function renderWaterReflection() {
+  updateSkyTable(); landMaps.update();
   // Below the surface, or so close to it that the mirror degenerates, there is nothing useful
   // to reflect. High up you are looking almost straight down, where Fresnel leaves barely any
   // reflection to see, so the pass fades out and then stops being rendered at all.
@@ -6075,7 +6249,7 @@ function renderWaterReflection() {
   reflectCam.up.copy(_rUp);
   reflectCam.lookAt(_rTarget);
   reflectCam.near = camera.near; reflectCam.far = camera.far;
-  reflectCam.fov = camera.fov; reflectCam.aspect = camera.aspect;
+  reflectCam.fov = camera.fov; reflectCam.aspect = camera.aspect; reflectCam.zoom = REFLECT_ZOOM;
   reflectCam.updateProjectionMatrix();
   reflectCam.updateMatrixWorld();
 
@@ -6109,6 +6283,24 @@ function renderWaterReflection() {
   renderer.shadowMap.autoUpdate = prevShadowAuto;
 }
 
+// Change what the picture costs, at any time: every buffer that depends on it is made again.
+function applyGraphics() {
+  const want = GRAPHICS[settings.graphics] || (slowRun ? GRAPHICS.fast : GRAPHICS.high); if (want === graphics) return;
+  graphics = want; postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
+  sceneRT.samples = graphics.msaa; sceneRT.dispose(); composer.setPixelRatio(postRatio); volumetricClouds.setSize(sceneRT.width, sceneRT.height);
+  reflectRT.setSize(Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect));
+  sunLight.shadow.mapSize.set(graphics.shadow, graphics.shadow); if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
+  dressTrees(); syncPostResolution(window.innerWidth, window.innerHeight); syncOceanPixelAngle();
+}
+function dressTrees() { treeUniforms.uTreeFade.value.set(TREE_FADE_NEAR * graphics.reach, TREE_FADE_FAR * graphics.reach, graphics.trees, 0); }
+dressTrees();
+// Watched from a second into a flight, over three seconds, once.
+let frameTimes = 0, frameCount = -60;
+function watchFrameRate(dt) {
+  if (slowRun || settings.graphics !== 'auto' || frameCount >= 180) return;
+  if (++frameCount > 0) frameTimes += dt; if (frameCount === 180 && frameTimes / 180 > .024) { slowRun = true; applyGraphics(); }
+}
+
 /* ═══════════════════ MAIN LOOP ═══════════════════ */
 // Everything that has to sit on top of the viewer: the ocean grid, the sky dome, the sun,
 // the shadow frustum, and the camera position every atmosphere shader reads from.
@@ -6118,29 +6310,20 @@ const _sunOffset = new THREE.Vector3();
 const CLOUD_WIND = new THREE.Vector2(11.5, -6.2);
 function updateWorldAnchors(elapsed){
   cloudShadowUniforms.uCloudShadowXf.value.set(
-    0.000105,
-    -CLOUD_WIND.x * elapsed * 0.000105,
-    -CLOUD_WIND.y * elapsed * 0.000105);
+    1 / CLOUD_FIELD_TILE,
+    -CLOUD_WIND.x * elapsed / CLOUD_FIELD_TILE,
+    -CLOUD_WIND.y * elapsed / CLOUD_FIELD_TILE);
   atmoUniforms.uCamPos.value.copy(camera.position);
   // The FOV moves every frame with throttle and the fire pulse (60-80 degrees), so the
   // ocean's pixel footprint has to follow it here; computed only at load and resize, it
   // ran up to a quarter too small at full throttle and fine ripples aliased back in.
   syncOceanPixelAngle();
   gradePass.uniforms.uTime.value = elapsed;
-  volumetricClouds.marchMaterial.uniforms.uTime.value = elapsed;
+  volumetricClouds.time = elapsed;
   waterMat.uniforms.uTime.value = elapsed;
   water.position.x = camera.position.x; water.position.z = camera.position.z;
   sky.position.copy(camera.position);
-  // The Preetham model has no notion of the viewer's altitude, so climbing left the sky the
-  // same pale ground-level wash. Thinning the air above you as you climb deepens it the way
-  // it actually does.
-  // Aerosols live in the boundary layer, so climbing out of it strips the milkiness from the
-  // sky while Rayleigh scattering - the part that makes it blue - barely changes. Thinning
-  // both, as this did, drained the colour out of exactly the altitudes that should deepen.
-  const aer = 1 - THREE.MathUtils.clamp(camera.position.y / 6500, 0, .80);
-  sky.material.uniforms['turbidity'].value = SKY_TURBIDITY * (0.20 + 0.80 * aer);
-  sky.material.uniforms['rayleigh'].value = SKY_RAYLEIGH * (1 + 0.30 * (1 - aer));
-  sunSprite.position.copy(_sunOffset.copy(sunDirection).multiplyScalar(20000).add(camera.position));
+  skyMat.uniforms.uDrift.value = elapsed * .00006;
   sunLight.position.copy(_sunOffset.copy(sunDirection).multiplyScalar(1500).add(playerJet.position));
   sunLight.target.position.copy(playerJet.position);
 }
@@ -6149,7 +6332,7 @@ function animate(){requestAnimationFrame(animate);
   if (paused) { updateWorldAnchors(clock.getElapsedTime()); drawHUD(); composer.render(); return; }
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
   if(gameStarted&&!gameOver){
-    gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateFlares(dt);
+    watchFrameRate(dt);gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateFlares(dt);
     updateParticles(dt);updateDebris(dt);updateSpeedLines(dt);updateContrails(dt);
     updateKillNotifications(dt);updateThreatDetection();updateCamera(dt);
     updateTerrain(playerJet.position.x,playerJet.position.z);updateClouds(playerJet.position.x,playerJet.position.z,dt);

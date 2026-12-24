@@ -43,7 +43,10 @@ detail behind everything below; read it before starting work.**
   gets cloud composited over it however near it is. Put the object on
   `FX_LAYER` with `asEffect()` and dim its material by the cloud in front of it
   with `fxCloudFront()` (`fxCloudAware()` does that for built-in additive
-  materials); `EffectsPass` then draws it after the clouds.
+  materials); `EffectsPass` then draws it after the clouds. `asEffect`'s second
+  argument is its place in the drawing order, since none of them writes depth:
+  contrails, then smoke, then whatever adds light (the default). Smoke drawn
+  after a flame would cover it even where the flame is the nearer of the two.
 - **Use `smoothT(k, dt)` for smoothing, never `lerp(a, b, k * dt)`.** The latter
   is frame-rate dependent and diverges outright once `k * dt` exceeds 2, which a
   single long frame is enough to trigger.
@@ -65,7 +68,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Nine more tools in `.github/tools/` go further. They run locally, not in CI,
+Ten more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -92,8 +95,10 @@ before/after comparison is done.
 - `audio-check.mjs [--render]` — renders the SoundEngine offline and checks the
   mix against the engine, positional audio, Doppler, the enemy engines (heard
   over the player's, a head-on pass, which three are voiced, and their render
-  cost against the player's engine), the limiter, volume, and regressions the
-  audio has actually had. `--render` writes WAVs to listen to.
+  cost against the player's engine), hits on metal, earth and water and the
+  enemies' guns (told apart, near from far, and how many voices a stream of hits
+  makes), the limiter, volume, and regressions the audio has actually had.
+  `--render` writes WAVs to listen to.
 - `gunsight.mjs [--dt 0.0333]` — holds the gun cross on the HUD's lead marker
   against targets flying straight lines at 200–1,000 m and checks the rounds
   hit; follows every round to check that no round which left with the cue lit
@@ -121,6 +126,14 @@ before/after comparison is done.
   away (evading off, so flares are its only defence). Fails unless flares cut
   the hits and missiles without them mostly hit. Run it after touching flares
   or missile guidance.
+- `effects.mjs` — renders a frame with and without an effect and counts the
+  pixels that differ: smoke from an enemy 1 km off grows with its damage and is
+  absent without any; above 3,000 m an enemy shows by its contrail, below 900 m
+  it has none, and trails outlast the aircraft and then go; rounds mark land and
+  sea where they cross the surface, with the right sound; an explosion is the
+  same size at 30 and 60 fps, moves with what blew up, and leaves nothing after
+  20 s. Run it after touching the particles, the debris or the contrails, and
+  look at its frames.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags

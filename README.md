@@ -100,7 +100,8 @@ as a single artefact.
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
 | Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta; raymarched afterburner plumes with shock diamonds |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
-| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, explosions with terrain echo |
+| Effects | Lit smoke, fireballs that cool into their own soot, aircraft that come apart, smoke graded by damage, contrails by altitude, dust and splashes where rounds land |
+| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, hits on metal, earth and water, enemy guns, explosions with terrain echo |
 
 The sound levels were set by offline measurement, not by ear; `TODO.md` has
 the numbers and how to re-measure them.
@@ -181,6 +182,7 @@ with itself.
   and how to verify a change without a test suite.
 - **`TODO.md`** — the roadmap as ranked tasks (P1–P4), each saying what
   already exists, what is actually missing, and what done looks like; then a
-  reference section on how the sound engine works.
+  reference section on how the sound engine, the effects and the particle pool
+  work.
 
 Built with [Three.js](https://threejs.org) r163.

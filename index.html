@@ -94,6 +94,8 @@ function createSunGlowTexture(){const s=256,c=document.createElement('canvas');c
 /* ═══════════════════ SOUND ENGINE ═══════════════════ */
 // World units are metres, so distances and speeds here are in metres and metres per second.
 const SPEED_OF_SOUND = 343;
+// The least time between two impact sounds on one target, or on one kind of ground, in seconds.
+const IMPACT_GAP = 0.07;
 const AUDIO_SETTINGS_KEY = 'skystrike.audio';
 // Enemy engines (SoundEngine.enemyEngines): an enemy closer than ENEMY_ENGINE_RANGE can have
 // a voice, and loses it past that plus ENEMY_ENGINE_HYST, so one flying along the edge does
@@ -112,7 +114,7 @@ class SoundEngine {
     this.ctx = null; this.noiseBuffer = null;
     this.voices = []; this._engines = []; this._engineCands = [];
     this.listenerPos = new THREE.Vector3(); this.listenerVel = new THREE.Vector3(); this._listenerPlaced = false;
-    this._fireDuck = 1; this._gun = null; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
+    this._fireDuck = 1; this._gun = null; this._strikeAt = {}; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
     this.volume = 1; this.muted = false;
     try {
       const s = JSON.parse(localStorage.getItem(AUDIO_SETTINGS_KEY));
@@ -158,7 +160,7 @@ class SoundEngine {
       this.softClip = new Float32Array(1024).map((_, i) => Math.tanh(2.5 * (i / 511.5 - 1)) / Math.tanh(2.5));
       // One terrain echo shared by every explosion, fed by a send from each.
       this.echo = ctx.createConvolver(); this.echo.buffer = this._echoImpulse(); this.echo.connect(this.buses.world);
-      this._bakeGun();
+      this._bakeGun(); this._bakeImpacts();
       this._setupEngine(); this._setupWind();
       this._setupLock(); this._setupWarn();
     } catch (error) {
@@ -318,6 +320,32 @@ class SoundEngine {
     const l = this._bakeRounds(1, Array.from({ length: GUN_RATE }, (_, i) => (i + (Math.random() - 0.5) * 0.12) / GUN_RATE), true);
     SoundEngine._addWhine(l, sr, () => 1150, 0.06, 0);
     this.gunStartBuf = toBuf(s); this.gunLoopBuf = toBuf(l);
+  }
+  // What rounds do to what they hit, baked for the same reason as the cannon: hits come at up
+  // to 100 a second. Each kind is an array of variants, picked at random per hit.
+  //  metal  a hard bright tick, a knock from the skin and a short ring of partials that are
+  //         not multiples of one another, as a struck plate's are not
+  //  dirt   a dull thud and the patter of what it threw up
+  //  water  a slap, then the hiss of the spray falling back
+  //  enemyGun  four rounds of a slower, heavier cannon than the player's, one per round the
+  //         game fires, so that a volley runs together into a burst
+  _bakeImpacts() {
+    const sr = this.ctx.sampleRate, B = (type, f, q) => SoundEngine._biquad(type, f, q, sr), rnd = () => Math.random() * 2 - 1;
+    const bake = (len, fn) => { const d = new Float32Array(Math.floor(len * sr)); let pk = 0;
+      for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] = fn(t) * Math.min(1, t / 0.0003) * Math.min(1, (len - t) / 0.02); pk = Math.max(pk, Math.abs(d[i])); }
+      const b = this.ctx.createBuffer(1, d.length, sr); for (let i = 0; i < d.length; i++) d[i] /= pk; b.copyToChannel(d, 0); return b; };
+    const metal = () => { const tick = B('highpass', 3500, 0.7), knock = B('bandpass', 750 + Math.random() * 500, 1.6), f0 = 1500 + Math.random() * 900;
+      const ring = [1, 1.52, 2.17, 2.83, 3.79].map((m, k) => [2 * Math.PI * f0 * m * (0.97 + Math.random() * 0.06), 0.34 / (1 + 0.6 * k), 0.055 / (1 + 0.5 * k), Math.random() * 6]);
+      return bake(0.3, t => { const w = rnd(); let y = tick(w) * 1.5 * Math.exp(-t / 0.0025) + knock(w) * 2.4 * Math.exp(-t / 0.014);
+        for (const [w0, a, tau, ph] of ring) y += a * Math.sin(w0 * t + ph) * Math.exp(-t / tau); return y; }); };
+    const dirt = () => { const thud = B('lowpass', 260, 0.8), body = B('bandpass', 700, 0.7), grit = B('bandpass', 2600, 1.2);
+      const bits = Array.from({ length: 16 }, () => [0.04 + Math.random() ** 1.5 * 0.3, 0.2 + Math.random() * 0.8]);
+      return bake(0.42, t => { const w = rnd(); let k = 0; for (const [at, a] of bits) if (t > at) k += a * Math.exp(-(t - at) / 0.004);
+        return thud(w) * 4 * Math.exp(-t / 0.045) + body(w) * 0.9 * Math.exp(-t / 0.02) + grit(w) * k * 0.35 * Math.exp(-t / 0.15); }); };
+    const water = () => { const slap = B('bandpass', 1300 + Math.random() * 500, 0.5), low = B('lowpass', 420, 0.7), spray = B('highpass', 2800, 0.7), sprayLP = B('lowpass', 8000, 0.7);
+      return bake(0.5, t => { const w = rnd(); return slap(w) * 1.5 * Math.exp(-t / 0.016) + low(w) * 1.6 * Math.exp(-t / 0.03) + sprayLP(spray(w)) * 0.5 * Math.min(1, t / 0.05) * Math.exp(-t / 0.12); }); };
+    this.impactBufs = { metal: [metal(), metal(), metal(), metal()], dirt: [dirt(), dirt(), dirt()], water: [water(), water(), water()] };
+    const g = this._bakeRounds(0.2, [0, 0.04, 0.08, 0.12], false), b = this.ctx.createBuffer(1, g.length, sr); b.copyToChannel(g, 0); this.enemyGunBuf = b;
   }
   // Trigger down: play from wherever the barrels are in their spin-up (`spin` 0-1, since a
   // gun still winding down restarts faster), then the loop at full rate.
@@ -810,6 +838,46 @@ class SoundEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.1, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
     o.connect(g); g.connect(this.buses.cockpit); o.start(now); o.stop(now + 0.07);
+  }
+  // One baked sound at a place in the world. `target` (an enemy, or the player) or the kind of
+  // ground is what the rate is limited by: closer together than IMPACT_GAP they cannot be
+  // told apart, and each is a voice with its own HRTF panner. The low-pass is on top of the
+  // air's and closes much faster with distance than air does: these are short sounds with
+  // little above 4 kHz to lose, and with the air's alone a hit at 800 m was a quieter copy of
+  // one at 100 m. With it the ring goes first and a far hit is a knock.
+  _impact(kind, pos, vel, ref, level) {
+    const v = this._voice(pos, 'world', ref), bufs = this.impactBufs[kind], s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    if (vel) v.vel.copy(vel);
+    s.buffer = bufs[Math.floor(Math.random() * bufs.length)]; s.playbackRate.value = 0.9 + Math.random() * 0.2;
+    if (s.detune) v.detune.push(s.detune);
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0; lp.frequency.value = 14000 / (1 + v.dist / 150);
+    g.gain.value = level * (0.8 + Math.random() * 0.4); s.connect(lp); lp.connect(g); g.connect(v.input); s.start(this.ctx.currentTime + v.delay);
+    this._track(v, s.buffer.duration * 1.15 + 0.02);
+  }
+  // A round striking `target`'s airframe: heard as metal, on top of hitMarker's cockpit tone,
+  // from where the target is and when the sound gets here.
+  metalHit(target, pos, vel) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime; if (now - (target.metalAt ?? -1) < IMPACT_GAP) return;
+    target.metalAt = now; this._impact('metal', pos, vel, 90, 0.9);
+  }
+  // A round striking the ground or the sea.
+  strike(pos, water) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, k = water ? 'water' : 'dirt'; if (now - (this._strikeAt[k] ?? -1) < IMPACT_GAP) return;
+    this._strikeAt[k] = now; this._impact(k, pos, null, 90, water ? 0.55 : 0.8);
+  }
+  // An enemy's cannon, one call per round. A volley is one voice: its first round makes it and
+  // the rest play through it from wherever the enemy has got to.
+  enemyGun(e) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    let v = e.gunVoice;
+    if (!v || now > v.end || !this.voices.includes(v)) { v = e.gunVoice = this._voice(e.mesh.position, 'world', 110); v.level = this._bus(v.input, 0.9); this._track(v, 0.3); }
+    v.pos.copy(e.mesh.position); v.vel.copy(e.velocity);
+    const s = ctx.createBufferSource(); s.buffer = this.enemyGunBuf; s.playbackRate.value = 0.72; s.connect(v.level);
+    if (s.detune) v.detune.push(s.detune);
+    const at = now + this.listenerPos.distanceTo(v.pos) / SPEED_OF_SOUND; s.start(at); v.end = at + 0.35;
   }
   // Flares leaving the dispenser: a dull thump and a short hiss, over the headset.
   flares() {
@@ -1333,7 +1401,8 @@ const fxCloudUniforms = {
   uFxCloud:    { value: null },       // rgb = in-scattered light, a = transmittance
   uFxRange:    { value: null },       // xy = view depth, km, where the cloud starts and ends
   uFxInvRes:   { value: new THREE.Vector2(1, 1) },
-  uFxNearFar:  { value: new THREE.Vector2(1, 45000) }
+  uFxNearFar:  { value: new THREE.Vector2(1, 45000) },
+  uFxDepth:    { value: null }        // the scene's depth, for effects that fade out where they meet it
 };
 const FX_CLOUD_GLSL = `
   uniform float uFxOn;
@@ -1358,7 +1427,12 @@ const FX_CLOUD_GLSL = `
 const FX_ADDITIVE_GLSL = 'gl_FragColor.a *= fxCloudFront().a;';
 const FX_PREMULTIPLIED_GLSL =
   '{ vec4 fxc = fxCloudFront(); gl_FragColor.rgb = gl_FragColor.rgb * fxc.a + fxc.rgb * gl_FragColor.a; }';
-function asEffect(object) { object.layers.set(FX_LAYER); return object; }
+// Trees are drawn first (renderOrder 2), then contrails, then smoke, then everything that adds
+// light. Sorted by distance instead, a whole batch of smoke counts as one object at its middle,
+// so it and an afterburner in front of it swapped places as the batch spread. (With the
+// billboard clouds the old sort stays, as those have to be drawn over effects behind them.)
+const FX_CONTRAIL = 3, FX_SMOKE = 4, FX_LIGHT = 5;
+function asEffect(object, order = FX_LIGHT) { object.layers.set(FX_LAYER); if (USE_VOLUMETRIC_CLOUDS) object.renderOrder = order; return object; }
 // For built-in additive materials. clone() does not carry onBeforeCompile across, so a clone
 // has to go through here again.
 function fxCloudAware(material) {
@@ -2924,6 +2998,7 @@ const eWMat=airframeMaterial(0x63382f,{roughness:.53});
 // Enemies do not modulate their throttle, so their turbine faces are a fixed heat.
 const eGlowMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xff5a1a).multiplyScalar(3),map:turbineTex});
 const enemyCanopyMat = new THREE.MeshStandardMaterial({ color: 0x6a4a44, metalness: 1, roughness: .05, envMapIntensity: 2.6 });
+let enemyWreckGeos = null;   // the wing and the fin, for the wreckage (DEBRIS POOL)
 function createEnemyJet(){
   const j=new THREE.Group();
 
@@ -2981,6 +3056,7 @@ function createEnemyJet(){
     [5.20, 8.0, 1.3, .038, 0]
   ], 'y', 18);
   const fn = new THREE.Mesh(fin, eBMat); fn.position.y = .62; j.add(fn);
+  enemyWreckGeos = [wing, fin];
   const finFillet = loftFuselage([
     [ 4.2, 0.10, 0.05, 0, 2.4],
     [ 5.6, 0.30, 0.20, 0, 2.9],
@@ -3059,8 +3135,9 @@ const GUN_RATE=100,GUN_SPINUP=.3,GUN_SPINDOWN=.5,GUN_DAMAGE=2.5,GUN_TRACER_EVERY
 // either side of GUN_ORIGIN, the point the sight treats as the gun line's start.
 const GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=2.5,GUN_ORIGIN=new THREE.Vector3(0,-.6,-14);
 const MAX_BULLETS=400,bulletPool=[];
-const tracerGeo=new THREE.CylinderGeometry(.15,.15,4,4);tracerGeo.rotateX(Math.PI/2);
-const pBMat=new THREE.MeshBasicMaterial({color:0xffee44}),eBulletMat=new THREE.MeshBasicMaterial({color:0xff4422});
+// Tracers are bright enough to bloom: seen from behind the gun each is only a dot.
+const tracerGeo=new THREE.CylinderGeometry(.2,.2,8,5);tracerGeo.rotateX(Math.PI/2);
+const pBMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xffc040).multiplyScalar(9)}),eBulletMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xff4422).multiplyScalar(9)});
 for(let i=0;i<MAX_BULLETS;i++){const m=new THREE.Mesh(tracerGeo,pBMat);m.visible=false;m.userData={active:false,vel:new THREE.Vector3(),life:0,isEnemy:false};scene.add(m);bulletPool.push(m)}
 function spawnBullet(pos,dir,speed,isEnemy=false,tracer=true){for(const b of bulletPool)if(!b.userData.active){b.position.copy(pos);b.userData.vel.copy(dir).multiplyScalar(speed);b.userData.life=GUN_ROUND_LIFE;b.userData.active=true;b.userData.isEnemy=isEnemy;b.material=isEnemy?eBulletMat:pBMat;b.scale.set(isEnemy?1.5:1,isEnemy?1.5:1,isEnemy?1.5:1);b.visible=tracer;return b}}
 
@@ -3133,11 +3210,11 @@ function updateFlares(dt){const drag=Math.exp(-1.4*dt);
     u.smoke+=dt;if(u.smoke>.08){u.smoke=0;spawnP(emitters.flareSmoke,f.position,_flareRise,1.1,0xbbbbbb,2.5+Math.random()*2,'smoke')}}}
 function resetFlares(){for(const f of flarePool){f.userData.active=false;f.userData.decoy.alive=false;f.visible=false}}
 
-const MAX_PARTICLES=600,MAX_TRAIL_PARTICLES=360,PARTICLE_EFFECT_RESERVE=160,freeParticles=[],activeParticles=[];
-// A cannon hit's sparks are 9 particles living up to 3 s, and with the aim pull holding the
-// cross on a target the hits come fast enough to empty the pool; they are cosmetic, so they
-// are left out while fewer than this many particles are free, which keeps room for two kill
-// explosions (about 90 particles each).
+const MAX_PARTICLES=720,MAX_TRAIL_PARTICLES=460,PARTICLE_EFFECT_RESERVE=160,freeParticles=[],activeParticles=[];
+// A cannon hit is 6 particles living up to 0.65 s, and with the aim pull holding the cross on
+// a target the hits come fast; they are cosmetic, so they are left out while fewer than this
+// many particles are free, which keeps room for three kill explosions (about 55 particles
+// each, plus 14 near the ground).
 const HIT_SPARK_FLOOR=200;
 let activeTrailParticles=0;
 // Every spawnP request names its emitter, which counts what it asked for, what the pool
@@ -3147,17 +3224,33 @@ let activeTrailParticles=0;
 const particleEmitter=(name,trail)=>({name,trail,requested:0,dropped:0,evicted:0});
 const emitters={explosion:particleEmitter('explosion',false),impact:particleEmitter('impact',false),spark:particleEmitter('spark',false),
   launch:particleEmitter('launch',false),missileTrail:particleEmitter('missileTrail',true),
-  enemyExhaust:particleEmitter('enemyExhaust',false),muzzle:particleEmitter('muzzle',false),damage:particleEmitter('damage',false),
-  vapour:particleEmitter('vapour',false),debris:particleEmitter('debris',false),flareSmoke:particleEmitter('flareSmoke',true)};
-function createSmokeTexture(){
-  const S=128,R=S*.5,lump=tileableFBM(S,5,4,31337),data=new Uint8Array(S*S*4);
-  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
-    const i=y*S+x,dx=(x-R+.5)/R,dy=(y-R+.5)/R;
-    const r=Math.sqrt(dx*dx+dy*dy)+(lump[i]-.5)*.5;
-    const a=(1-THREE.MathUtils.smoothstep(r,.10,.70))*(.5+.5*lump[i]);
-    data[i*4]=255;data[i*4+1]=255;data[i*4+2]=255;
-    data[i*4+3]=Math.max(0,Math.min(255,a*255));
-  }
+  enemyExhaust:particleEmitter('enemyExhaust',false),muzzle:particleEmitter('muzzle',false),wound:particleEmitter('wound',true),
+  vapour:particleEmitter('vapour',false),debris:particleEmitter('debris',true),strike:particleEmitter('strike',true),flareSmoke:particleEmitter('flareSmoke',true)};
+// Four puffs of smoke in a 2x2 atlas. Each is a heap of balls seen from in front, big ones in
+// the middle and small ones studding the outline, which is what gives an explosion or a smoke
+// trail its cauliflower surface: rg is the surface's normal (as seen, x right and y up), b how
+// far it stands out towards the viewer (0 in the creases between balls, 1 on the crowns), and
+// a how thick the puff is there. The texture this replaced was alpha alone, so every puff was
+// lit as one smooth ball.
+const PUFF_CELL=128;
+function createPuffAtlas(){
+  const C=PUFF_CELL,S=C*2,data=new Uint8Array(S*S*4),top=new Float32Array(C*C),thick=new Float32Array(C*C);
+  let rng=90210;const rnd=()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296};
+  for(let v=0;v<4;v++){
+    const detail=tileableFBM(C,5,6,4242+v*77),balls=[];
+    for(let k=0;k<30;k++){const core=k<7,ring=core?rnd()*.3:.3+rnd()*.4,a=rnd()*Math.PI*2;
+      balls.push([Math.cos(a)*ring,Math.sin(a)*ring,core?rnd()*.12:-.12+rnd()*.3,core?.36+rnd()*.12:.14+rnd()*.15])}
+    for(let y=0;y<C;y++)for(let x=0;x<C;x++){const i=y*C+x,px=(x+.5)/C*2-1,py=(y+.5)/C*2-1,n=detail[i]-.5;let z=-1,sum=0;
+      for(const [bx,by,bz,r] of balls){const d2=(px-bx)**2+(py-by)**2,in2=r*r-d2;
+        z=Math.max(z,in2>0?bz+Math.sqrt(in2):bz-(Math.sqrt(d2)-r)*2);if(in2>0)sum+=in2/r}
+      top[i]=z+n*.2;thick[i]=sum*(1+n*2)}
+    const ox=(v&1)*C,oy=(v>>1)*C;
+    for(let y=0;y<C;y++)for(let x=0;x<C;x++){const i=y*C+x,o=((y+oy)*S+x+ox)*4;
+      const gx=(top[y*C+Math.min(x+1,C-1)]-top[y*C+Math.max(x-1,0)])*C/4,gy=(top[Math.min(y+1,C-1)*C+x]-top[Math.max(y-1,0)*C+x])*C/4;
+      const l=1/Math.hypot(gx,gy,1),rim=1-THREE.MathUtils.smoothstep(Math.hypot((x+.5)/C*2-1,(y+.5)/C*2-1),.78,.98);
+      data[o]=Math.round((.5-.5*gx*l)*255);data[o+1]=Math.round((.5-.5*gy*l)*255);
+      data[o+2]=Math.round(THREE.MathUtils.clamp((top[i]+.05)/.55,0,1)*255);
+      data[o+3]=Math.round(THREE.MathUtils.smoothstep(thick[i],0,1.15)*rim*255)}}
   const t=new THREE.DataTexture(data,S,S,THREE.RGBAFormat);
   t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
   t.generateMipmaps=true;t.needsUpdate=true;return t;
@@ -3173,54 +3266,88 @@ function createGlowTexture(){
   t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
   t.generateMipmaps=true;t.needsUpdate=true;return t;
 }
-const smokeTex=createSmokeTexture(),glowTex=createGlowTexture();
+const puffTex=createPuffAtlas(),glowTex=createGlowTexture();
 const particleGeo=new THREE.PlaneGeometry(1,1),smokeParticleGeo=new THREE.PlaneGeometry(1,1);
-// Smoke and fire are soft camera-facing billboards with real alpha. The old path drew
-// low-poly spheres through a stochastic-alpha discard, which needed a temporal filter to
-// resolve and without one punched a fixed screen-door pattern into every puff.
+// Smoke and fire are camera-facing billboards with real alpha. The old path drew low-poly
+// spheres through a stochastic-alpha discard, which needed a temporal filter to resolve and
+// without one punched a fixed screen-door pattern into every puff. Per particle:
+//  iStreak  a world-space length the billboard is drawn out along: a spark's motion, or the
+//           gap to the next puff in a trail, so a fast aircraft's smoke does not break into beads
+//  iLook.x  heat, 0 for smoke. A hot puff glows, hottest in its creases, and cools through
+//           orange and red to the smoke it is made of, so a fireball turns into its own cloud
+//  iLook.y  erosion, 0-1: the thin parts go first, so a puff breaks up rather than fading as a disc
+// Both fade out near the camera (flying through a puff filled the screen with one blurred
+// quad) and smoke fades where it meets the ground (it ended in a straight cut).
 function createParticleMaterial(blending,softSmoke) {
   const smoke = !!softSmoke;
   return new THREE.ShaderMaterial({
     defines: smoke ? { SOFT_SMOKE: 1 } : {},
-    uniforms: Object.assign({ uMap: { value: smoke ? smokeTex : glowTex } }, atmoUniforms, fxCloudUniforms),
-    vertexShader:`attribute vec3 iColor;attribute float iOpacity,iHashSeed;
-      varying vec2 vUv;varying vec3 vColor,vWorldPos;varying float vOpacity,vDist,vSpin;
-      void main(){vUv=uv;vColor=iColor;vOpacity=iOpacity;vSpin=iHashSeed;
+    uniforms: Object.assign({ uMap: { value: smoke ? puffTex : glowTex } }, atmoUniforms, fxCloudUniforms),
+    vertexShader:`attribute vec3 iColor,iStreak;attribute float iOpacity,iHashSeed;attribute vec2 iLook;
+      varying vec2 vUv,vAxis,vLook;varying vec3 vColor,vWorldPos;varying float vOpacity,vDist,vSpin,vSize,vLong;
+      void main(){vUv=uv;vColor=iColor;vSpin=iHashSeed;vLook=iLook;
       vec4 center=instanceMatrix*vec4(0.,0.,0.,1.);
       vWorldPos=center.xyz;
       vec4 mvPosition=modelViewMatrix*center;
       // Sphere radius -> billboard diameter, so sizes carry over from the old geometry.
       float s=length(instanceMatrix[0].xyz)*2.;
-      mvPosition.xy+=position.xy*s;
+      // Where the far end of the streak lands on this billboard's plane, not just its sideways
+      // part: a trail coming back past the camera runs outwards from the middle of the screen,
+      // and drawn by the sideways part alone its puffs stood across it as a string of beads.
+      vec3 sv=(viewMatrix*vec4(iStreak,0.)).xyz;
+      vec2 drawn=sv.xy-mvPosition.xy*clamp(sv.z/mvPosition.z,-.8,.8);float len=length(drawn);
+      vAxis=len>1e-3?drawn/len:vec2(1.,0.);
+      #ifdef SOFT_SMOKE
+        // In proportion to its size, which also bounds what a fireball costs to fly through.
+        vOpacity=iOpacity*smoothstep(.5*s+3.,1.2*s+14.,-mvPosition.z);
+      #else
+        vOpacity=iOpacity*smoothstep(2.,10.,-mvPosition.z);
+      #endif
+      if(vOpacity<=0.)s=len=0.;                      // nothing to see: no pixels to pay for
+      vLong=len/max(s+len,1e-3);
+      mvPosition.xy+=vAxis*position.x*(s+len)+vec2(-vAxis.y,vAxis.x)*position.y*s;vSize=s;
       vDist=-mvPosition.z;gl_Position=projectionMatrix*mvPosition;}`,
-    fragmentShader:`uniform sampler2D uMap;
-      varying vec2 vUv;varying vec3 vColor,vWorldPos;varying float vOpacity,vDist,vSpin;
+    fragmentShader:`uniform sampler2D uMap,uFxDepth;
+      varying vec2 vUv,vAxis,vLook;varying vec3 vColor,vWorldPos;varying float vOpacity,vDist,vSpin,vSize,vLong;
       ${atmosphereGLSL}
       ${FX_CLOUD_GLSL}
       void main(){
-      // Per-particle rotation keeps repeated puffs from stamping the same silhouette.
-      float c=cos(vSpin),sn=sin(vSpin);
-      vec2 uv=vec2(c*(vUv.x-.5)-sn*(vUv.y-.5),sn*(vUv.x-.5)+c*(vUv.y-.5))+.5;
-      float a=texture2D(uMap,uv).a*vOpacity;
-      a*=1.-smoothstep(.80,1.,length(vUv*2.-1.));
-      if(a<.004)discard;
+      vec2 d=vUv*2.-1.;
       vec3 ray=normalize(vWorldPos-uCamPos);
       #ifdef SOFT_SMOKE
-        // Treat the billboard as a hemisphere so the sun models the puff.
-        vec2 d=vUv*2.-1.;
-        vec3 nWorld=normalize(vec3(d,sqrt(max(1.-dot(d,d),0.)))*mat3(viewMatrix));
-        float NoL=dot(nWorld,uSunDir);
-        vec3 col=vColor*mix(.62,1.55,smoothstep(-.9,.9,NoL));
-        col+=vec3(1.,.94,.84)*pow(max(dot(ray,uSunDir),0.),8.)*.7;
+        // Per-particle rotation, and one of four puffs, keep a cloud of them from repeating.
+        float c=cos(vSpin),sn=sin(vSpin),pick=floor(fract(vSpin*7.31)*4.);
+        vec2 q=vec2(c*d.x-sn*d.y,sn*d.x+c*d.y);
+        vec4 puff=texture2D(uMap,(q*.5+.5+vec2(mod(pick,2.),floor(pick*.5)))*.5);
+        // A puff that stands alone keeps its lumpy outline; one drawn out to meet the next in a
+        // trail falls off smoothly, or the trail reads as a string of leaves.
+        float r=length(d),edge=mix(1.-smoothstep(.72,1.,r),exp(-3.2*r*r)*(1.-smoothstep(.8,1.,r)),min(vLong*1.7,1.));
+        float a=smoothstep(vLook.y*.7,vLook.y*.7+.8,puff.a)*vOpacity*edge;
+        if(uFxOn>.5){float n=uFxNearFar.x,f=uFxNearFar.y;
+          float behind=2.*n*f/(f+n-(texture2D(uFxDepth,gl_FragCoord.xy*uFxInvRes).x*2.-1.)*(f-n))-vDist;
+          a*=clamp(behind/(.25*vSize+.5),0.,1.);}
+        if(a<.004)discard;
+        // The puff's own relief over the hemisphere it stands for, turned back out of the
+        // texture's rotation and the billboard's.
+        vec2 t=puff.xy*2.-1.;t=vec2(c*t.x+sn*t.y,c*t.y-sn*t.x)*.75+d*.6;
+        t=vAxis*t.x+vec2(-vAxis.y,vAxis.x)*t.y;
+        vec3 nWorld=normalize(vec3(t,sqrt(max(1.-dot(t,t),.04)))*mat3(viewMatrix));
+        float sun=smoothstep(-.55,.95,dot(nWorld,uSunDir))*mix(.45,1.,puff.b);
+        vec3 col=vColor*(vec3(1.62,1.42,1.18)*sun+vec3(.36,.43,.52)*(.75+.25*nWorld.y));
+        col+=(.15+.85*vColor)*vec3(1.,.94,.84)*pow(max(dot(ray,uSunDir),0.),8.)*.6;
+        // The crowns cool first; what is still burning shows through the creases.
+        float T=vLook.x*(1.3-.85*puff.b);
+        vec3 fire=mix(vec3(.50,.035,.0),vec3(1.,.24,.025),smoothstep(.12,.45,T));
+        fire=mix(fire,vec3(1.,.66,.26),smoothstep(.5,1.05,T));
+        col+=fire*T*T*7.;
         col=applyAerial(col,uCamPos,ray,vDist);
         gl_FragColor=vec4(col*a,a);
-      #else
-        // Emissive: haze attenuates it rather than tinting it.
-        gl_FragColor=vec4(vColor*aerialTransmittance(uCamPos,ray,vDist),a);
-      #endif
-      #ifdef SOFT_SMOKE
         ${FX_PREMULTIPLIED_GLSL}
       #else
+        // Emissive: haze attenuates it rather than tinting it.
+        float a=texture2D(uMap,vUv).a*vOpacity;
+        if(a<.002)discard;
+        gl_FragColor=vec4(vColor*aerialTransmittance(uCamPos,ray,vDist),a);
         ${FX_ADDITIVE_GLSL}
       #endif
       #include <tonemapping_fragment>
@@ -3233,31 +3360,40 @@ function createParticleMaterial(blending,softSmoke) {
   });
 }
 function createParticleBatch(geometry,blending,hashed=false) {
-  const colors=new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES*3),3);
-  const opacities=new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES),1);
-  const hashSeeds=new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES),1);
-  colors.setUsage(THREE.DynamicDrawUsage);opacities.setUsage(THREE.DynamicDrawUsage);hashSeeds.setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute('iColor',colors);geometry.setAttribute('iOpacity',opacities);geometry.setAttribute('iHashSeed',hashSeeds);
+  const attr=(name,n)=>{const a=new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES*n),n);
+    a.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute(name,a);return a};
+  const colors=attr('iColor',3),opacities=attr('iOpacity',1),hashSeeds=attr('iHashSeed',1),streaks=attr('iStreak',3),looks=attr('iLook',2);
   const mesh=createDynamicInstancedMesh(geometry,createParticleMaterial(blending,hashed),MAX_PARTICLES);
-  return{mesh,colors,opacities,hashSeeds};
+  return{mesh,colors,opacities,hashSeeds,streaks,looks};
 }
 const smokeParticleBatch=createParticleBatch(smokeParticleGeo,THREE.NormalBlending,true);
 const fireParticleBatch=createParticleBatch(particleGeo,THREE.AdditiveBlending);
-asEffect(smokeParticleBatch.mesh);asEffect(fireParticleBatch.mesh);
-for(let i=0;i<MAX_PARTICLES;i++)freeParticles.push({position:new THREE.Vector3(),velocity:new THREE.Vector3(),color:new THREE.Color(),
-  opacity:0,scale:1,hashSeed:0,life:0,maxLife:1,size:1,type:'fire',isTrail:false,emitter:null,camD2:0});
+asEffect(smokeParticleBatch.mesh,FX_SMOKE);asEffect(fireParticleBatch.mesh);
+// `carry` is velocity a particle was given by whatever it came off (an aircraft that has just
+// blown up is still doing 250 m/s); it moves the particle and dies away with the same drag, but
+// does not draw it out. `streakT` draws it out by that many seconds of its own velocity;
+// `streak` by a fixed length. The rest are how it changes over its life (updateParticles).
+for(let i=0;i<MAX_PARTICLES;i++)freeParticles.push({position:new THREE.Vector3(),velocity:new THREE.Vector3(),carry:new THREE.Vector3(),streak:new THREE.Vector3(),color:new THREE.Color(),
+  opacity:0,scale:1,hashSeed:0,life:0,maxLife:1,size:1,type:'fire',isTrail:false,emitter:null,camD2:0,
+  drag:0,lift:0,grow:0,alpha:1,hold:1,fadeIn:0,erode:0,heat:0,heat0:0,burn:1,wear:0,streakT:0});
 // The reserve alone is not enough: cannon hit sparks and one explosion can use it up, and the
 // next kill then came out thin. So a request that is not a trail and finds the pool empty takes
 // the place of the most faded trail particle; the faint end of a trail going early shows far less.
 function evictTrailParticle(){let k=-1,faded=Infinity;
   for(let i=0;i<activeParticles.length;i++){const q=activeParticles[i];if(q.isTrail&&q.life/q.maxLife<faded){faded=q.life/q.maxLife;k=i}}
   if(k<0)return false;activeParticles[k].emitter.evicted++;releaseParticle(k);return true}
+// Returns the particle, or null if it was refused, so the caller can change how it behaves from
+// the defaults set here: smoke that rises, spreads to three times its size and fades, and
+// sparks that shrink and fade.
 function spawnP(emitter,pos,vel,life,color,size,type='fire'){emitter.requested++;const isTrail=emitter.trail;
-  if(isTrail&&(activeTrailParticles>=MAX_TRAIL_PARTICLES||freeParticles.length<=PARTICLE_EFFECT_RESERVE)){emitter.dropped++;return}
-  const p=freeParticles.pop()||(!isTrail&&evictTrailParticle()?freeParticles.pop():null);if(!p){emitter.dropped++;return}
+  if(isTrail&&(activeTrailParticles>=MAX_TRAIL_PARTICLES||freeParticles.length<=PARTICLE_EFFECT_RESERVE)){emitter.dropped++;return null}
+  const p=freeParticles.pop()||(!isTrail&&evictTrailParticle()?freeParticles.pop():null);if(!p){emitter.dropped++;return null}
+  const smoke=type==='smoke';
   p.position.copy(pos);p.velocity.copy(vel);p.life=life;p.maxLife=life;p.size=size;p.type=type;
-  p.color.set(color);p.opacity=type==='smoke'?.35:1;p.scale=size;p.hashSeed=Math.random()*6.2832;p.isTrail=isTrail;p.emitter=emitter;
-  if(isTrail)activeTrailParticles++;activeParticles.push(p)}
+  p.color.set(color);p.scale=size;p.hashSeed=Math.random()*6.2832;p.isTrail=isTrail;p.emitter=emitter;
+  p.carry.set(0,0,0);p.streak.set(0,0,0);p.streakT=0;p.heat=p.heat0=0;p.burn=1;p.erode=0;p.wear=smoke?.5:0;p.hold=1;p.fadeIn=0;
+  p.drag=smoke?1.2:3.7;p.lift=smoke?15:0;p.grow=smoke?2:-.7;p.alpha=p.opacity=smoke?.4:1;
+  if(isTrail)activeTrailParticles++;activeParticles.push(p);return p}
 function releaseParticle(index){const p=activeParticles[index],last=activeParticles.pop();if(index<activeParticles.length)activeParticles[index]=last;
   if(p.isTrail){p.isTrail=false;activeTrailParticles--}freeParticles.push(p)}
 const particleMatrix=new THREE.Matrix4();
@@ -3266,9 +3402,12 @@ function writeParticleBatch(batch,particles){
   batch.mesh.count=particles.length;
   for(let i=0;i<particles.length;i++){const p=particles[i];
     particleMatrix.makeScale(p.scale,p.scale,p.scale).setPosition(p.position);batch.mesh.setMatrixAt(i,particleMatrix);
-    batch.colors.setXYZ(i,p.color.r,p.color.g,p.color.b);batch.opacities.setX(i,p.opacity);batch.hashSeeds.setX(i,p.hashSeed)}
-  if(particles.length){batch.mesh.instanceMatrix.needsUpdate=true;batch.colors.needsUpdate=true;batch.opacities.needsUpdate=true;batch.hashSeeds.needsUpdate=true;
-    if(batch.mesh.material.transparent)batch.mesh.computeBoundingSphere()}
+    batch.colors.setXYZ(i,p.color.r,p.color.g,p.color.b);batch.opacities.setX(i,p.opacity);batch.hashSeeds.setX(i,p.hashSeed);
+    if(p.streakT>0)p.streak.copy(p.velocity).multiplyScalar(p.streakT);
+    batch.streaks.setXYZ(i,p.streak.x,p.streak.y,p.streak.z);batch.looks.setXY(i,p.heat,p.erode)}
+  if(particles.length){batch.mesh.instanceMatrix.needsUpdate=true;
+    for(const a of [batch.colors,batch.opacities,batch.hashSeeds,batch.streaks,batch.looks])a.needsUpdate=true;
+    if(!USE_VOLUMETRIC_CLOUDS)batch.mesh.computeBoundingSphere()}
 }
 // Smoke is premultiplied-over with no depth write, which composites correctly only when drawn
 // far to near - and an instanced batch draws in index order, so the list has to be sorted.
@@ -3289,37 +3428,159 @@ function resetParticlePool(){while(activeParticles.length){const p=activeParticl
   activeTrailParticles=0;smokeParticleBatch.mesh.count=0;fireParticleBatch.mesh.count=0}
 
 /* ═══════════════════ DEBRIS POOL ═══════════════════ */
-const MAX_DEBRIS=30,debrisPool=[];
-const debrisGeos=[new THREE.BoxGeometry(1.5,.5,1),new THREE.TetrahedronGeometry(.8),new THREE.BoxGeometry(.8,.3,2)];
-const debrisMat=airframeMaterial(0x4a4a48,{metalness:.35,roughness:.66});
-for(let i=0;i<MAX_DEBRIS;i++){const m=new THREE.Mesh(debrisGeos[i%3],debrisMat.clone());m.visible=false;m.userData={active:false,vel:new THREE.Vector3(),rotVel:new THREE.Vector3(),life:0};scene.add(m);debrisPool.push(m)}
-function spawnDebris(pos,count){for(let i=0;i<count;i++)for(const d of debrisPool)if(!d.userData.active){d.position.copy(pos);d.userData.vel.set((Math.random()-.5)*200,Math.random()*150+50,(Math.random()-.5)*200);d.userData.rotVel.set((Math.random()-.5)*10,(Math.random()-.5)*10,(Math.random()-.5)*10);d.userData.life=1.5+Math.random()*2;d.userData.active=true;d.visible=true;d.scale.setScalar(.8+Math.random()*1.5);d.material.color.setHex([0x555555,0x444444,0x666655,0x553333][Math.floor(Math.random()*4)]);break}}
+// What comes off an aircraft that blows up. MAX_DEBRIS torn plates of skin, and WRECK_SETS sets
+// of the enemy's own parts - nose, both wings, tail with its fin - so that what falls out of
+// the fireball is recognisably the aircraft that went into it. Some pieces burn as they fall.
+const MAX_DEBRIS=30,WRECK_SETS=3,debrisPool=[],wreckPool=[];
+// A plate with a torn outline, creased across the middle: a fan of triangles about its centre,
+// with a second set facing the other way.
+function tornPlate(seed){let rng=seed;const rnd=()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296};
+  const n=9,pos=[0,.12,0],uv=[.5,.5],idx=[];
+  for(let i=0;i<n;i++){const a=i/n*Math.PI*2,r=.45+rnd()*.65,x=Math.cos(a)*r*1.35,z=Math.sin(a)*r;
+    pos.push(x,-.22*Math.abs(x)+(rnd()-.5)*.16,z);uv.push(.5+x*.3,.5+z*.3)}
+  for(let i=0;i<n;i++)idx.push(0,1+(i+1)%n,1+i);
+  const m=pos.length/3;for(const k of idx.slice())idx.push(k+m);
+  for(let i=m*3;i<m*6;i+=3){const t=idx[i+1];idx[i+1]=idx[i+2];idx[i+2]=t}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos.concat(pos),3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv.concat(uv),2));g.setIndex(idx);g.computeVertexNormals();return g}
+const debrisGeos=[11,23,37,58].map(tornPlate);
+// Burnt versions of the skins they come from.
+const burntSkin=airframeMaterial(0x2a201c,{roughness:.8}),burntWing=airframeMaterial(0x3a241e,{roughness:.7}),burntGrey=airframeMaterial(0x4a4d50,{roughness:.7});
+function addPiece(pool,mesh){mesh.visible=false;mesh.userData={active:false,vel:new THREE.Vector3(),rotVel:new THREE.Vector3(),life:0,burn:0,smokeT:0,drag:.4,bounce:true};
+  scene.add(mesh);pool.push(mesh)}
+for(let i=0;i<MAX_DEBRIS;i++)addPiece(debrisPool,new THREE.Mesh(debrisGeos[i%debrisGeos.length],burntSkin));
+// The parts are cut from the same sections as createEnemyJet's fuselage; the wing and fin are its own.
+const wreckGeos=(()=>{const [wing,fin]=enemyWreckGeos;
+  const nose=loftFuselage([[-11.5,.03,.03,0,2],[-9.4,.5,.46,0,2.1],[-6,.98,.86,.06,2.5],[-4.2,1.14,.96,.08,2.7],[-2,1.3,1,.05,2.9],[-1.2,1.0,.6,.1,2.9]],16,true);
+  const tail=loftFuselage([[2.2,.9,.5,.1,3],[3,1.44,1,-.02,3],[5.6,1.36,.96,0,2.8],[8,1.26,.96,.02,2.6],[11.2,1,.9,.03,2.4]],16,true);
+  return{nose,tail,wing,fin}})();
+for(let s=0;s<WRECK_SETS;s++){
+  const nose=new THREE.Mesh(wreckGeos.nose,burntSkin),wL=new THREE.Mesh(wreckGeos.wing,burntWing),wR=wL.clone(),tail=new THREE.Mesh(wreckGeos.tail,burntSkin);
+  const fin=new THREE.Mesh(wreckGeos.fin,burntSkin);fin.position.y=.62;tail.add(fin);wR.scale.x=-1;
+  // Each turns about its own middle rather than the aircraft's.
+  for(const [m,x,z] of [[nose,0,-6],[wL,5,1],[wR,-5,1],[tail,0,7]]){const piece=new THREE.Group();m.position.set(-x,0,-z);piece.add(m);
+    piece.scale.setScalar(2);addPiece(wreckPool,piece);piece.userData.at=new THREE.Vector3(x*2,0,z*2);piece.userData.engine=m===tail}}
+const _dbgV=new THREE.Vector3(),NO_CARRY=new THREE.Vector3(),DEBRIS_SMOKE_RATE=12;
+function throwPiece(d,carry,spread,life,burn){const u=d.userData;
+  randomDirection(u.vel).multiplyScalar(spread*(.35+Math.random()*.65));u.vel.y+=spread*.3;u.vel.add(carry);
+  randomDirection(u.rotVel).multiplyScalar(2+Math.random()*7);u.life=life;u.burn=burn;u.smokeT=0;u.active=true;d.visible=true}
+function spawnDebris(pos,count,carry=NO_CARRY,skin=burntSkin){for(let i=0;i<count;i++)for(const d of debrisPool)if(!d.userData.active){
+  d.position.copy(pos);randomDirection(d.rotation);d.scale.setScalar(1+Math.random()*2.2);d.material=skin;
+  throwPiece(d,carry,130,2+Math.random()*2.5,i%2?0:.6+Math.random());break}}
+// The aircraft comes apart: the first free set of parts leaves from where each one was on it.
+function spawnWreck(e){for(let s=0;s<WRECK_SETS;s++){const set=wreckPool.slice(s*4,s*4+4);if(set.some(d=>d.userData.active))continue;
+  for(const d of set){const u=d.userData;d.position.copy(u.at).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);d.quaternion.copy(e.mesh.quaternion);
+    throwPiece(d,e.velocity,45,14,u.engine?14:Math.random()<.4?2.5:0);u.rotVel.multiplyScalar(.6);u.drag=.25}return}}
 
-function spawnExplosion(pos, count, emitter) {
-  spawnP(emitter, pos, new THREE.Vector3(), .15, 0xffffff, 20 + count * .5);
-  spawnP(emitter, pos, new THREE.Vector3(), .25, 0xffffcc, 12 + count * .3);
-  for (let i = 0; i < count; i++) { const v = new THREE.Vector3((Math.random()-.5)*250,(Math.random()-.5)*250,(Math.random()-.5)*250);
-    spawnP(emitter, pos, v, .4+Math.random()*.8, [0xff4400,0xff8800,0xffcc00,0xff2200,0xffaa00][Math.floor(Math.random()*5)], 1.5+Math.random()*3.5); }
-  for (let i = 0; i < count * .6; i++) { const v = new THREE.Vector3((Math.random()-.5)*80,Math.random()*60,(Math.random()-.5)*80);
-    spawnP(emitter, pos, v, 1+Math.random()*2, 0x333333, 2+Math.random()*5, 'smoke'); }
-  for (let i = 0; i < 18; i++) { const a = (i/18)*Math.PI*2;
-    spawnP(emitter, pos, new THREE.Vector3(Math.cos(a)*400,Math.sin(a*.3)*40,Math.sin(a)*400), .18, 0xffcc66, 2.5); }
-  if (count >= 30) spawnDebris(pos, 3 + Math.floor(Math.random()*3));
+function randomDirection(out){const z=Math.random()*2-1,a=Math.random()*Math.PI*2,r=Math.sqrt(1-z*z);return out.set(r*Math.cos(a),r*Math.sin(a),z)}
+const _xDir=new THREE.Vector3(),_xPos=new THREE.Vector3(),_xStill=new THREE.Vector3(),SOOT=0x35302c;
+// An explosion of `count` (55 an aircraft, 18 a missile on a hillside), about R metres across
+// when it has spread. A flash and a glow; burning puffs thrown outwards that drag stops and
+// that cool into the cloud of soot they leave; sparks; and wreckage from anything big. `carry`
+// is the velocity of whatever blew up, which the whole thing keeps for a moment, so a jet
+// killed at 250 m/s smears its fireball along its path instead of stopping dead.
+function spawnExplosion(pos,count,emitter,carry=NO_CARRY){
+  const R=34*Math.sqrt(count/50);let p;
+  if(p=spawnP(emitter,pos,_xStill,.11,0xfff1d8,R*2.1)){p.color.multiplyScalar(5);p.carry.copy(carry);p.grow=.3}
+  if(p=spawnP(emitter,pos,_xStill,.55,0xff8a3a,R*1.7)){p.color.multiplyScalar(.9);p.carry.copy(carry);p.drag=2.4}
+  for(let i=0,n=Math.round(10+count*.34);i<n;i++){randomDirection(_xDir);_xPos.copy(pos).addScaledVector(_xDir,R*.3*Math.random());
+    _xDir.multiplyScalar(R*(.3+1.5*Math.random()));_xDir.y+=R*.25;
+    if(p=spawnP(emitter,_xPos,_xDir,1.5+Math.random()*1.7,SOOT,R*(.23+Math.random()*.15),'smoke')){
+      p.carry.copy(carry);p.drag=2.4;p.lift=R*.12;p.grow=1.5+Math.random()*.7;p.alpha=.95;p.hold=2;p.wear=1;p.heat0=1.0+Math.random()*.35;p.burn=.35+Math.random()*.35}}
+  for(let i=0,n=Math.round(6+count*.32);i<n;i++){randomDirection(_xDir).multiplyScalar(R*(2.5+Math.random()*5.5));
+    if(p=spawnP(emitter,pos,_xDir,.35+Math.random()*.8,0xffa04a,.5+Math.random()*.6)){
+      p.color.multiplyScalar(7);p.carry.copy(carry);p.drag=1.6;p.lift=-45;p.streakT=.035;p.hold=2}}
+  if(count>=30)spawnDebris(pos,3+Math.floor(Math.random()*3),carry);
+  const ground=getGroundHeight(pos.x,pos.z);
+  if(pos.y-ground<R*.6)groundBurst(_xPos.set(pos.x,ground,pos.z),R*(ground<=WATER_LEVEL?1.1:.8),emitter);
 }
+
+/* ═══════════════════ IMPACTS ═══════════════════ */
+const EARTH=[[0,new THREE.Color(0xc4b084)],[40,new THREE.Color(0x9a8258)],[320,new THREE.Color(0x8a7a64)],[480,new THREE.Color(0x8c857b)],[640,new THREE.Color(0xe4eaee)]];
+const SPRAY=new THREE.Color(0xf2f8fc),_earth=new THREE.Color();
+const isWater=(x,z)=>getGroundHeight(x,z)<=WATER_LEVEL;
+// What is thrown up where something lands: sand, soil, rock or snow by height, or spray.
+function groundColor(x,y,z){if(isWater(x,z))return SPRAY;let i=0;while(i<EARTH.length-2&&y>EARTH[i+1][0])i++;
+  return _earth.copy(EARTH[i][1]).lerp(EARTH[i+1][1],THREE.MathUtils.clamp((y-EARTH[i][0])/(EARTH[i+1][0]-EARTH[i][0]),0,1))}
+// A fountain of earth or water `R` metres high, from a missile, a wreck or a bomb-sized hit.
+function groundBurst(pos,R,emitter){const water=isWater(pos.x,pos.z),color=groundColor(pos.x,pos.y,pos.z).getHex();let p;
+  for(let i=0;i<14;i++){const jet=i<6,a=Math.random()*Math.PI*2,out=jet?.12:.55+Math.random()*.5;
+    _xDir.set(Math.cos(a)*out,jet?1+Math.random()*.9:.25+Math.random()*.3,Math.sin(a)*out).multiplyScalar(R*(water?1.7:1.4));
+    if(p=spawnP(emitter,pos,_xDir,1.2+Math.random()*1.1,color,R*(.1+Math.random()*.08),'smoke')){
+      p.drag=1.1;p.lift=-R*(water?1.1:.7);p.grow=2.2;p.alpha=water?.8:.9;p.hold=1.8;p.wear=.9;p.streak.copy(_xDir).multiplyScalar(jet?.22:.1);if(water)p.color.multiplyScalar(1.35)}}}
+// A cannon round: a dart of dirt or water and the dust or mist it leaves. A strafing run lands
+// 33 tracers a second (the rounds between them are left out), so these are trail particles,
+// which give way to anything else that needs the pool.
+function emitStrike(pos,water){const color=groundColor(pos.x,pos.y,pos.z).getHex();let p;
+  _xDir.set((Math.random()-.5)*7,(water?34:24)+Math.random()*12,(Math.random()-.5)*7);
+  if(p=spawnP(emitters.strike,pos,_xDir,.45+Math.random()*.25,color,1.3,'smoke')){p.drag=1;p.lift=-50;p.grow=1.6;p.alpha=.9;p.hold=2;p.wear=.8;p.streak.set(0,water?10:6,0);if(water)p.color.multiplyScalar(1.35)}
+  _xDir.multiplyScalar(.3);
+  if(p=spawnP(emitters.strike,pos,_xDir,.9+Math.random()*.6,color,2.2,'smoke')){p.drag=1.5;p.lift=-3;p.grow=2.2;p.alpha=.6;p.wear=.8;if(water)p.color.multiplyScalar(1.35)}}
+// A round on an airframe: a flash, sparks back the way it came, and a puff of paint and smoke,
+// all moving with the aircraft that was hit.
+function emitHit(pos,from,carry){let p;
+  if(p=spawnP(emitters.spark,pos,_xStill,.07,0xffe2b0,5)){p.color.multiplyScalar(4);p.carry.copy(carry)}
+  for(let i=0;i<4;i++){randomDirection(_xDir).multiplyScalar(55).addScaledVector(from,-.05);
+    if(p=spawnP(emitters.spark,pos,_xDir,.16+Math.random()*.24,0xffb868,.35+Math.random()*.3)){p.color.multiplyScalar(6);p.carry.copy(carry);p.lift=-50;p.streakT=.05;p.hold=2}}
+  if(p=spawnP(emitters.spark,pos,_xStill,.35+Math.random()*.3,0x8a8580,1.3,'smoke')){p.carry.copy(carry).multiplyScalar(.8);p.drag=2;p.lift=0;p.alpha=.55}}
+// Smoke from a damaged aircraft: `hurt` is 0 for untouched to 1 for about to go. It starts as a
+// thin pale streak (fuel, coolant) and becomes a broad black one, with flame at its root for
+// the last third, so how close an enemy is to going down can be read from a kilometre away.
+// Puffs leave at a steady rate and are drawn out along the path to meet each other, however
+// fast the aircraft. `a.woundT` is the aircraft's own clock for it. The chase camera flies
+// through the player's, 46 m behind the tail, so those are smaller, closer together, and gone
+// soon after they pass it.
+const WOUND_ENEMY={rate:15,size:1,life:1,aft:18},WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
+function emitWound(a,mesh,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
+  a.woundT=(a.woundT||0)+dt*look.rate;const h=(hurt-.1)/.9;let p;
+  while(a.woundT>=1){a.woundT-=1;
+    _xPos.set((Math.random()-.5)*2,.5+Math.random(),look.aft).applyQuaternion(mesh.quaternion).add(mesh.position).addScaledVector(vel,-a.woundT/look.rate);
+    randomDirection(_xDir).multiplyScalar(2+4*h);
+    if(p=spawnP(emitters.wound,_xPos,_xDir,(.9+2.6*h)*look.life,0xffffff,(1.3+2.7*h)*look.size*(.85+Math.random()*.3),'smoke')){
+      p.color.lerpColors(_woundPale,_woundBlack,Math.min(1,h*1.35));p.carry.copy(vel).multiplyScalar(.12);p.drag=1.5;p.lift=2+4*h;p.grow=2.4;p.alpha=.28+.62*h;p.hold=1.5;p.wear=.7;
+      p.streak.copy(vel).multiplyScalar(1.8/look.rate);if(h>.62){p.heat0=.7+(h-.62)*1.6;p.burn=(.1+.12*(h-.62)/.38)/look.life}}}}
 
 const speedLines=[];for(let i=0;i<80;i++){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));const m=fxCloudAware(new THREE.LineBasicMaterial({color:0xaaddff,transparent:true,opacity:.3,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));const l=asEffect(new THREE.Line(g,m));l.visible=false;l.userData={active:false,life:0};scene.add(l);speedLines.push(l)}
 
 /* ═══════════════════ CONTRAILS ═══════════════════ */
-const contrailPos=[],CONTRAIL_MAX=120;
-const cGeo=new THREE.BufferGeometry(),cVerts=new Float32Array(CONTRAIL_MAX*3),cAlphas=new Float32Array(CONTRAIL_MAX);
-cGeo.setAttribute('position',new THREE.BufferAttribute(cVerts,3));
-cGeo.setAttribute('alpha',new THREE.BufferAttribute(cAlphas,1));
-const cMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
-  uniforms:Object.assign({},fxCloudUniforms),
-  vertexShader:`attribute float alpha;varying float vA;void main(){vA=alpha;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=mix(1.,4.,alpha);}`,
-  fragmentShader:`varying float vA;${FX_CLOUD_GLSL}void main(){gl_FragColor=vec4(.9,.93,1.,vA*.4);${FX_ADDITIVE_GLSL}}`});
-scene.add(asEffect(new THREE.Points(cGeo,cMat)));
-let contrailTimer=0;
+// One ribbon per aircraft, the player's and every enemy's, all in one mesh. How long a trail
+// lasts grows with the height it was laid at: nothing below CONTRAIL_FLOOR, about 5 s at
+// 2,000 m and CONTRAIL_LIFE from CONTRAIL_FULL up, where an enemy's trail is a kilometre or
+// more of white line that shows well before the aircraft drawing it does. (Real ones need
+// 8 km or so; the fight is down here.) An aircraft shot down leaves its trail to fade.
+const CONTRAIL_FLOOR=900,CONTRAIL_FULL=3400,CONTRAIL_LIFE=12,CONTRAIL_PTS=120,CONTRAIL_STEP=.11,MAX_CONTRAILS=16;
+const contrails=Array.from({length:MAX_CONTRAILS},()=>({owner:null,n:0,since:0,x:new Float32Array(CONTRAIL_PTS),y:new Float32Array(CONTRAIL_PTS),z:new Float32Array(CONTRAIL_PTS),
+  age:new Float32Array(CONTRAIL_PTS),life:new Float32Array(CONTRAIL_PTS)}));
+const CONTRAIL_VERTS=MAX_CONTRAILS*(CONTRAIL_PTS+2)*2,cGeo=new THREE.BufferGeometry();
+const cAttr=(name,n)=>{const a=new THREE.BufferAttribute(new Float32Array(CONTRAIL_VERTS*n),n);a.setUsage(THREE.DynamicDrawUsage);cGeo.setAttribute(name,a);return a};
+const cPos=cAttr('position',3),cTan=cAttr('aTangent',3),cLook=cAttr('aLook',3);   // aLook: side (-1 or 1), width in metres, opacity
+{const idx=[];for(let i=0;i+3<CONTRAIL_VERTS;i+=2)idx.push(i,i+1,i+2,i+2,i+1,i+3);cGeo.setIndex(idx)}
+const cMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:false,side:THREE.DoubleSide,
+  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
+  uniforms:Object.assign({uPixel:{value:.001}},atmoUniforms,fxCloudUniforms),
+  vertexShader:`attribute vec3 aTangent,aLook;uniform float uPixel;varying float vSide,vAlpha,vDist;varying vec3 vWorldPos;
+    void main(){vSide=aLook.x;vWorldPos=position;vec4 mv=viewMatrix*vec4(position,1.);vDist=-mv.z;
+    vec3 across=cross((viewMatrix*vec4(aTangent,0.)).xyz,mv.xyz);float l=length(across);
+    // Never narrower than a pixel and a half: thinner than that it is drawn at that width and
+    // proportionally fainter, or a far trail breaks into dashes.
+    float w=aLook.y>0.?max(aLook.y,uPixel*1.5*max(vDist,0.)):0.;
+    vAlpha=aLook.z*(w>0.?aLook.y/w:0.)*smoothstep(40.,140.,vDist);   // not across the chase camera
+    if(l>1e-4)mv.xyz+=across/l*(aLook.x*w*.5);
+    gl_Position=projectionMatrix*mv;}`,
+  fragmentShader:`varying float vSide,vAlpha,vDist;varying vec3 vWorldPos;
+    ${atmosphereGLSL}
+    ${FX_CLOUD_GLSL}
+    void main(){float a=vAlpha*(1.-vSide*vSide);if(a<.003)discard;
+    vec3 ray=normalize(vWorldPos-uCamPos);
+    vec3 col=vec3(1.75,1.72,1.7)+vec3(1.,.94,.84)*pow(max(dot(ray,uSunDir),0.),8.)*1.2;
+    gl_FragColor=vec4(applyAerial(col,uCamPos,ray,vDist)*a,a);
+    ${FX_PREMULTIPLIED_GLSL}
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    }`});
+const contrailMesh=asEffect(new THREE.Mesh(cGeo,cMat),FX_CONTRAIL);contrailMesh.frustumCulled=false;scene.add(contrailMesh);
+const contrailLife=y=>CONTRAIL_LIFE*THREE.MathUtils.smoothstep(y,CONTRAIL_FLOOR,CONTRAIL_FULL);
+function resetContrails(){for(const c of contrails){c.owner=null;c.n=0}}
 
 /* ═══════════════════ ENEMIES ═══════════════════ */
 const MAX_ENEMIES=8, enemies=[];
@@ -3334,7 +3595,7 @@ function spawnEnemy(wc){if(enemies.length>=MAX_ENEMIES)return;const m=enemyJetTe
   const hp=40+(wc.hpBonus||0);
   // Spawn pointing at the player, wings level, so the first thing it does is not a turn.
   _eLook.lookAt(m.position,playerJet.position,_axisY);m.quaternion.setFromRotationMatrix(_eLook);
-  const e={mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,alive:true,
+  const e={mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:null,
     aggression,skill,baseSpeed,currentSpeed:baseSpeed,speedCmd:baseSpeed,rollRate:0,
     turnMax:ENEMY_TURN_MAX*(.7+.25*skill),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill),
     flares:FLARE_ENEMY_SALVOS,flareCooldown:0,flareReact:0,
@@ -3348,7 +3609,11 @@ function spawnEnemy(wc){if(enemies.length>=MAX_ENEMIES)return;const m=enemyJetTe
 
 /* ═══════════════════ VFX ═══════════════════ */
 const _fwd = new THREE.Vector3();
-function emitMuzzle(pos){spawnP(emitters.muzzle,pos,new THREE.Vector3(),0.05,0xffffff,4);for(let i=0;i<5;i++){const v=new THREE.Vector3((Math.random()-.5)*50,(Math.random()-.5)*50,(Math.random()-.5)*50);spawnP(emitters.muzzle,pos,v,.05+Math.random()*.08,0xffffaa,2+Math.random()*3)}}
+// A flash that stays on the muzzle (it moves with the jet), big enough to show round the
+// fuselage from behind, and a tongue of flame ahead of it.
+function emitMuzzle(pos){let p;_xPos.copy(pos).addScaledVector(_fwd,5);
+  if(p=spawnP(emitters.muzzle,_xPos,_xStill,.05,0xffc878,5+Math.random()*2.5)){p.color.multiplyScalar(2.5);p.carry.copy(player.velocity);p.grow=0;p.hold=3}
+  if(p=spawnP(emitters.muzzle,_xPos,_xStill,.05,0xffa850,1.1+Math.random()*.5)){p.color.multiplyScalar(5);p.carry.copy(player.velocity);p.grow=0;p.hold=3;p.streak.copy(_fwd).multiplyScalar(7+Math.random()*5)}}
 function emitMissileLaunch(pos,dir,isEnemy){
   const back=dir.clone().normalize().negate();
   spawnP(emitters.launch,pos,back.clone().multiplyScalar(30),.18,0xffffff,7);
@@ -3395,7 +3660,8 @@ function emitMissileTrail(m,activeMissiles){
   while(distanceToNext<=travel){_missileTrailPos.lerpVectors(u.prevPos,m.position,distanceToNext/travel);
     _missileTrailVel.copy(_missileTrailBack).multiplyScalar(18);
     _missileTrailVel.x+=(Math.random()-.5)*7;_missileTrailVel.y+=(Math.random()-.5)*7;_missileTrailVel.z+=(Math.random()-.5)*7;
-    spawnP(emitters.missileTrail,_missileTrailPos,_missileTrailVel,1.2+Math.random()*.7,0x9aa0a6,1.5+Math.random()*1.2,'smoke');
+    const p=spawnP(emitters.missileTrail,_missileTrailPos,_missileTrailVel,1.2+Math.random()*.7,0xb8bcc0,1.2+Math.random()*.6,'smoke');
+    if(p){p.streak.copy(_missileTrailBack).multiplyScalar(spacing*1.9);p.alpha=.6;p.hold=1.3}
     if(Math.random()<.6)spawnP(emitters.missileTrail,_missileTrailPos,_missileTrailVel,.1+Math.random()*.08,u.isEnemy?0xff4422:0xff9933,.7+Math.random()*.7);
     distanceToNext+=spacing}
   u.trailDistance=(u.trailDistance+travel)%spacing;u.prevPos.copy(m.position);
@@ -3627,7 +3893,7 @@ function updatePlayer(dt){
         if(b)b.position.addScaledVector(b.userData.vel,player.gunPhase/rate);
         player.gunRound++}
       // A flash on roughly the old gun's cadence; one every frame would flood the particle pool.
-      if(Math.random()<.4)emitMuzzle(_gunPos)}}
+      if(Math.random()<smoothT(30,dt))emitMuzzle(_gunPos)}}
   else player.gunPhase=0;
 
   // Lock-on system. A missile leaves only on a lock: with nothing in the seeker no lock
@@ -3676,21 +3942,14 @@ function updatePlayer(dt){
     ar[0]=off.x;ar[1]=off.y;ar[2]=off.z;ar[3]=end.x;ar[4]=end.y;ar[5]=end.z;sl.geometry.attributes.position.needsUpdate=true;
     sl.userData.active=true;sl.userData.life=.12+Math.random()*.1;sl.material.opacity=.25*player.throttle;sl.visible=true;break}
 
-  // Damage smoke/fire
-  if(player.hp<70&&Math.random()<.05*(1-player.hp/70)){
-    const o=new THREE.Vector3((Math.random()-.5)*5,(Math.random()-.5)*3,(Math.random()-.5)*10).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    spawnP(emitters.damage,o,new THREE.Vector3((Math.random()-.5)*15,Math.random()*20,(Math.random()-.5)*15),.8+Math.random()*1.2,0x444444,1.5+Math.random()*2,'smoke')}
-  if(player.hp<40){const o=new THREE.Vector3((Math.random()-.5)*4,(Math.random()-.5)*2,5+Math.random()*8).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    spawnP(emitters.damage,o,new THREE.Vector3((Math.random()-.5)*10,Math.random()*15,(Math.random()-.5)*10),.6+Math.random(),0x333333,1+Math.random()*2.5,'smoke');
-    if(Math.random()<.15)spawnP(emitters.damage,o,new THREE.Vector3((Math.random()-.5)*80,(Math.random()-.5)*80,(Math.random()-.5)*80),.1+Math.random()*.15,0xffcc44,.3+Math.random()*.5)}
-  if(player.hp<20){const o=new THREE.Vector3((Math.random()-.5)*3,(Math.random()-.5)*2,3+Math.random()*6).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    spawnP(emitters.damage,o,new THREE.Vector3((Math.random()-.5)*20,Math.random()*30,(Math.random()-.5)*20),.2+Math.random()*.4,0xff4400,1+Math.random()*2)}
-  // Wing vapor
-  if(gForce>3&&Math.random()<.5){const wL=new THREE.Vector3(-12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    const wR=new THREE.Vector3(12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    const v=new THREE.Vector3((Math.random()-.5)*5,(Math.random()-.5)*5,(Math.random()-.5)*5);
-    spawnP(emitters.vapour,wL,v,.3+Math.random()*.4,0xddddff,.5+Math.random()*1.5,'smoke');
-    spawnP(emitters.vapour,wR,v,.3+Math.random()*.4,0xddddff,.5+Math.random()*1.5,'smoke')}
+  // Damage smoke, then fire, thickening from 70 hp down.
+  emitWound(player,playerJet,player.velocity,(70-player.hp)/70,dt,WOUND_PLAYER);
+  // Vapour off the wingtips above 3 g, thickening to 7: puffs 30 a second, each drawn out to the next.
+  if(gForce>3){player.vapourT=(player.vapourT||0)+dt*30;const pull=Math.min((gForce-3)/4,1);
+    while(player.vapourT>=1){player.vapourT-=1;for(const side of [-1,1]){
+      _tmpV1.set(side*12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(player.velocity,-player.vapourT/30);
+      const p=spawnP(emitters.vapour,_tmpV1,_xStill,.3+.5*pull,0xf4f6fa,.35+.35*pull,'smoke');
+      if(p){p.alpha=.25+.45*pull;p.lift=0;p.grow=2.5;p.streak.copy(player.velocity).multiplyScalar(2/30)}}}}
 
   snd.update(player.throttle,speed,trigger,lockProgress,incomingThreat,dt,seekSignal,player.gunSpin,
     missileThreat>0?1-missileThreat/MISSILE_WARN_RANGE:0);
@@ -3902,7 +4161,7 @@ function updateEnemies(dt){
         const inaccuracy=.08*(1-e.skill);
         shootDir.x+=(Math.random()-.5)*inaccuracy;shootDir.y+=(Math.random()-.5)*inaccuracy;shootDir.z+=(Math.random()-.5)*inaccuracy;
         shootDir.normalize();
-        spawnBullet(e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12)),shootDir,bs,true);
+        spawnBullet(e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12)),shootDir,bs,true);snd.enemyGun(e);
         if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=1.5+Math.random()*2*(1-e.aggression);e.burstCount=0}
       }
       if(e.aggression>.6&&dist<800&&dist>200&&facingPlayer>.9&&e.missileCooldown<=0){
@@ -3939,6 +4198,7 @@ function updateEnemies(dt){
     }
 
     flyEnemy(e,_eTarget,dt,turnRate);
+    emitWound(e,e.mesh,e.velocity,1-e.hp/e.hpMax,dt,WOUND_ENEMY);
     // Exhaust trail
     if(Math.random()<.3){const ep=e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(16));
       spawnP(emitters.enemyExhaust,ep,_eFwd.clone().multiplyScalar(-15),.2+Math.random()*.3,0xff6600,.3+Math.random()*.6)}
@@ -3948,7 +4208,8 @@ function updateEnemies(dt){
   snd.enemyEngines(enemies,dt);
 }
 
-function killEnemy(e,sv){e.alive=false;spawnExplosion(e.mesh.position,sv>100?55:40,emitters.explosion);
+function killEnemy(e,sv){e.alive=false;spawnExplosion(e.mesh.position,sv>100?55:45,emitters.explosion,e.velocity);spawnWreck(e);
+  shakeFrom(e.mesh.position,1);
   snd.explosion(e.mesh.position);snd.hitMarker();
   scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
   score+=sv;kills++;const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,MAX_MISSILE_AMMO);
@@ -3958,17 +4219,29 @@ function killEnemy(e,sv){e.alive=false;spawnExplosion(e.mesh.position,sv>100?55:
     waveState='cleared';waveTimer=4;waveDisplayText=`WAVE ${waveNumber} CLEARED`;waveDisplayTimer=3;
     player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=MAX_MISSILE_AMMO;player.flares=MAX_PLAYER_FLARES}}
 
+// A blast shakes the camera, less with distance, and not at all past 500 m.
+function shakeFrom(pos,size){const d=pos.distanceTo(playerJet.position);if(d<500)screenShake=Math.max(screenShake,size*(1-d/500)**2)}
+// Where a round that has just gone below the ground crossed it: halving its last step finds it
+// to within a metre, where the step itself is up to 20 m long.
+const _rndA=new THREE.Vector3(),_rndB=new THREE.Vector3();
+function landRound(b,dt){if(b.position.distanceToSquared(camera.position)>2000*2000)return;
+  _rndB.copy(b.position);_rndA.copy(b.position).addScaledVector(b.userData.vel,-dt);
+  for(let i=0;i<5;i++){_tmpV1.lerpVectors(_rndA,_rndB,.5);if(_tmpV1.y<getGroundHeight(_tmpV1.x,_tmpV1.z))_rndB.copy(_tmpV1);else _rndA.copy(_tmpV1)}
+  const water=isWater(_rndB.x,_rndB.z);emitStrike(_rndB,water);snd.strike(_rndB,water)}
 function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)continue;b.userData.life-=dt;
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
   if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){player.hp-=5;b.userData.active=false;b.visible=false;
-    for(let k=0;k<3;k++)spawnP(emitters.spark,b.position,new THREE.Vector3((Math.random()-.5)*60,(Math.random()-.5)*60,(Math.random()-.5)*60),.08,0xffaa44,1);
+    emitHit(_rndA.lerpVectors(playerJet.position,b.position,.5),b.userData.vel,player.velocity);snd.metalHit(player,playerJet.position,player.velocity);
     screenShake=.5;hitFlash=.15}}
   else{for(const e of enemies){if(!e.alive)continue;if(b.position.distanceTo(e.mesh.position)<GUN_HIT_RADIUS){
-    e.hp-=GUN_DAMAGE;e.wasHit=true;if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)spawnExplosion(b.position,4,emitters.spark);b.userData.active=false;b.visible=false;snd.hitMarker();
+    e.hp-=GUN_DAMAGE;e.wasHit=true;
+    // Rounds count as hits anywhere within GUN_HIT_RADIUS; the sparks go halfway in, on the airframe.
+    if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA.lerpVectors(e.mesh.position,b.position,.5),b.userData.vel,e.velocity);
+    b.userData.active=false;b.visible=false;snd.hitMarker();snd.metalHit(e,e.mesh.position,e.velocity);
     if(e.hp<=0)killEnemy(e,100);break}}}
-  if(b.position.y<getGroundHeight(b.position.x,b.position.z)){b.userData.active=false;b.visible=false}}}
+  if(b.userData.active&&b.position.y<getGroundHeight(b.position.x,b.position.z)){if(b.visible)landRound(b,dt);b.userData.active=false;b.visible=false}}}
 
 function updateMissiles(dt){
   let activeMissiles=0;for(const m of missilePool)if(m.userData.active)activeMissiles++;
@@ -4001,38 +4274,79 @@ function updateMissiles(dt){
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
       hitEnemy.hp-=50;hitEnemy.wasHit=true;u.active=false;m.visible=false;
-      if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact);snd.explosion(m.position,.6)}}
+      if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
   if(u.active&&u.isEnemy){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
     m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);
-    player.hp-=30;m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
+    player.hp-=30;m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
   }
   if(u.active&&terrainHitTime<Infinity){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,terrainHitTime);
-    u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5)}
+    u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5);shakeFrom(m.position,.6)}
   emitMissileTrail(m,activeMissiles);
   }}
 
+// Drag and lift are per second, so an explosion is the same size at any frame rate (it used to
+// lose a fixed share of its speed every frame, and spread up to twice as far at 30 fps as at 60).
 function updateParticles(dt){for(let i=activeParticles.length-1;i>=0;i--){const p=activeParticles[i];p.life-=dt;
   if(p.life<=0){releaseParticle(i);continue}
-  p.position.addScaledVector(p.velocity,dt);p.velocity.multiplyScalar(p.type==='smoke'?.98:.94);
-  if(p.type==='smoke')p.velocity.y+=15*dt;const r=p.life/p.maxLife;
-  p.opacity=(p.type==='smoke'?.3:1)*r;
-  p.scale=p.type==='smoke'?p.size*(1+(1-r)*2):p.size*(.3+r*.7)}}
+  p.position.addScaledVector(p.velocity,dt).addScaledVector(p.carry,dt);
+  const keep=Math.exp(-p.drag*dt);p.velocity.multiplyScalar(keep);p.carry.multiplyScalar(keep);p.velocity.y+=p.lift*dt;
+  const r=p.life/p.maxLife,u=1-r;
+  p.opacity=p.alpha*Math.min(1,r*p.hold)*(p.fadeIn>0?Math.min(1,u*p.maxLife/p.fadeIn):1);
+  p.scale=p.size*(1+p.grow*(p.type==='smoke'?1-r*r:u));p.erode=p.wear*u;
+  p.heat=p.heat0>0?p.heat0*Math.max(0,1-u/p.burn):0}}
 
-function updateDebris(dt){for(const d of debrisPool){if(!d.userData.active)continue;d.userData.life-=dt;
-  if(d.userData.life<=0){d.userData.active=false;d.visible=false;continue}
-  d.userData.vel.y-=180*dt;d.position.addScaledVector(d.userData.vel,dt);
-  d.rotation.x+=d.userData.rotVel.x*dt;d.rotation.y+=d.userData.rotVel.y*dt;d.rotation.z+=d.userData.rotVel.z*dt;
+function updateDebris(dt){for(const pool of [debrisPool,wreckPool])for(const d of pool){const u=d.userData;if(!u.active)continue;u.life-=dt;
+  if(u.life<=0){u.active=false;d.visible=false;continue}
+  u.vel.multiplyScalar(Math.exp(-u.drag*dt));u.vel.y-=50*dt;d.position.addScaledVector(u.vel,dt);
+  d.rotation.x+=u.rotVel.x*dt;d.rotation.y+=u.rotVel.y*dt;d.rotation.z+=u.rotVel.z*dt;
+  if(u.burn>0){u.burn-=dt;u.smokeT+=dt*DEBRIS_SMOKE_RATE;
+    while(u.smokeT>=1){u.smokeT-=1;const big=pool===wreckPool?1:.5,p=spawnP(emitters.debris,_dbgV.copy(d.position).addScaledVector(u.vel,-u.smokeT/DEBRIS_SMOKE_RATE),_xStill,(1.1+Math.random()*.9)*(.6+.8*big),SOOT,(1.9+Math.random())*big*1.5,'smoke');
+      if(p){p.carry.copy(u.vel).multiplyScalar(.1);p.lift=4;p.grow=2;p.alpha=.75;p.hold=1.4;p.wear=.8;p.heat0=1.1;p.burn=.22;p.streak.copy(u.vel).multiplyScalar(1.8/DEBRIS_SMOKE_RATE)}}}
   const h=getGroundHeight(d.position.x,d.position.z);
-  if(d.position.y<h){d.position.y=h;d.userData.vel.y*=-.3;d.userData.vel.x*=.7;d.userData.vel.z*=.7;
-    for(let j=0;j<2;j++)spawnP(emitters.debris,d.position,new THREE.Vector3((Math.random()-.5)*20,Math.random()*10,(Math.random()-.5)*20),.5+Math.random()*.5,0x222211,1.5+Math.random()*2,'smoke')}}}
+  if(d.position.y<h){d.position.y=h;const wreck=pool===wreckPool,water=h<=WATER_LEVEL;
+    // The piece with the engine in it goes up when it lands; anything else throws up earth or
+    // spray. Water takes it; on land a plate bounces once or twice and lies there.
+    if(wreck&&u.engine){spawnExplosion(d.position,14,emitters.impact);snd.explosion(d.position,.4)}
+    else if(u.vel.y<-15)groundBurst(d.position,wreck?14:5,emitters.debris);
+    if(wreck||water){u.active=false;d.visible=false;continue}
+    u.vel.y*=-.3;u.vel.x*=.6;u.vel.z*=.6;u.rotVel.multiplyScalar(.5);u.burn=0}}}
 
 function updateSpeedLines(dt){for(const sl of speedLines){if(!sl.userData.active)continue;sl.userData.life-=dt;if(sl.userData.life<=0){sl.userData.active=false;sl.visible=false}}}
 
-function updateContrails(dt){contrailTimer+=dt;
-  if(contrailTimer>.03&&playerJet.position.y>300){contrailTimer=0;contrailPos.push(playerJet.position.clone());if(contrailPos.length>CONTRAIL_MAX)contrailPos.shift()}
-  for(let i=0;i<CONTRAIL_MAX;i++){if(i<contrailPos.length){const p=contrailPos[i];cVerts[i*3]=p.x;cVerts[i*3+1]=p.y;cVerts[i*3+2]=p.z;cAlphas[i]=i/contrailPos.length}else cAlphas[i]=0}
-  cGeo.attributes.position.needsUpdate=true;cGeo.attributes.alpha.needsUpdate=true}
+// Adds a point behind `owner` every CONTRAIL_STEP, taking a trail for it the first time it is
+// high enough: a free one, or failing that the shortest whose aircraft is gone.
+const _ctPos=new THREE.Vector3();
+function layContrail(owner,mesh,aft,dt){let c=owner.contrail;const life=contrailLife(mesh.position.y);
+  if(!c||c.owner!==owner){owner.contrail=null;if(life<=0)return;c=null;
+    for(const t of contrails)if(!t.owner&&(!c||t.n<c.n))c=t;
+    if(!c)return;c.owner=owner;c.n=0;c.since=CONTRAIL_STEP;owner.contrail=c}
+  c.since+=dt;if(c.since<CONTRAIL_STEP)return;c.since%=CONTRAIL_STEP;
+  if(c.n===CONTRAIL_PTS)dropContrailPoint(c);
+  _ctPos.set(0,0,aft).applyQuaternion(mesh.quaternion).add(mesh.position);
+  const i=c.n++;c.x[i]=_ctPos.x;c.y[i]=_ctPos.y;c.z[i]=_ctPos.z;c.age[i]=0;c.life[i]=life}
+function dropContrailPoint(c){for(const a of [c.x,c.y,c.z,c.age,c.life])a.copyWithin(0,1,c.n);c.n--}
+function updateContrails(dt){
+  layContrail(player,playerJet,22,dt);for(const e of enemies)if(e.alive)layContrail(e,e.mesh,23,dt);
+  let v=0;
+  const put=(x,y,z,tx,ty,tz,w,a)=>{for(let s=-1;s<2;s+=2,v++){cPos.setXYZ(v,x,y,z);cTan.setXYZ(v,tx,ty,tz);cLook.setXYZ(v,s,w,a)}};
+  for(const c of contrails){
+    if(c.owner&&c.owner!==player&&!c.owner.alive)c.owner=null;
+    for(let i=0;i<c.n;i++)c.age[i]+=dt;
+    while(c.n&&c.age[0]>=c.life[0])dropContrailPoint(c);
+    if(c.n<2)continue;
+    // It starts at the last point laid, and fades in over the first half second behind the
+    // aircraft, as a real one does. A zero-width point at each end keeps the ribbons apart.
+    for(let i=0;i<c.n;i++){const a=Math.max(i-1,0),b=Math.min(i+1,c.n-1),tx=c.x[b]-c.x[a],ty=c.y[b]-c.y[a],tz=c.z[b]-c.z[a];
+      const u=c.life[i]>0?Math.min(c.age[i]/c.life[i],1):1,w=1.6+9*Math.sqrt(u)*c.life[i]/CONTRAIL_LIFE;
+      const alpha=.85*Math.min(1,c.life[i]/4)*Math.min(1,c.age[i]/.5)*(1-u)**1.2;
+      if(!i)put(c.x[0],c.y[0],c.z[0],tx,ty,tz,0,0);
+      put(c.x[i],c.y[i],c.z[i],tx,ty,tz,w,alpha);
+      if(i===c.n-1)put(c.x[i],c.y[i],c.z[i],tx,ty,tz,0,0)}}
+  // Drawn even when empty, so its shader is built in the first frame and not in mid-flight.
+  cGeo.setDrawRange(0,Math.max(0,v/2-1)*6);
+  for(const a of [cPos,cTan,cLook]){a.clearUpdateRanges();a.addUpdateRange(0,v*a.itemSize);a.needsUpdate=v>0}
+  cMat.uniforms.uPixel.value=2*Math.tan(camera.fov*Math.PI/360)/window.innerHeight}
 
 function updateThreatDetection(){incomingThreat=false;
   let md=MISSILE_WARN_RANGE;missileThreat=0;
@@ -4605,7 +4919,8 @@ function drawHUD(){
 
 /* ═══════════════════ GAME STATE ═══════════════════ */
 function checkGameOver(){if(player.hp<=0&&!gameOver){gameOver=true;snd.silence();deathCamTimer=3;deathCamCenter.copy(playerJet.position);deathCamAngle=0;
-  spawnExplosion(playerJet.position,60,emitters.explosion);snd.explosion(playerJet.position,2);playerJet.visible=false}}
+  spawnExplosion(playerJet.position,60,emitters.explosion,_tmpV1.copy(player.velocity).multiplyScalar(player.onGround?.1:.5));
+  spawnDebris(playerJet.position,8,_tmpV1,burntGrey);snd.explosion(playerJet.position,2);playerJet.visible=false}}
 
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
 function resetGame(){player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
@@ -4617,10 +4932,10 @@ function resetGame(){player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
   waveDisplayText='WAVE 1';waveDisplayTimer=3;
-  deathCamTimer=0;killNotifications.length=0;contrailPos.length=0;
+  deathCamTimer=0;killNotifications.length=0;resetContrails();player.contrail=null;player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;
-  resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);
+  resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(wreckPool);
   document.getElementById('game-over').style.display='none';
   document.getElementById('pause').style.display='none';
   clock=new THREE.Clock()}
@@ -4963,6 +5278,7 @@ class EffectsPass extends Pass {
     fxCloudUniforms.uFxOn.value = 1;
     fxCloudUniforms.uFxInvRes.value.set(1 / readBuffer.width, 1 / readBuffer.height);
     fxCloudUniforms.uFxNearFar.value.set(cam.near, cam.far);
+    fxCloudUniforms.uFxDepth.value = sceneRT.depthTexture;
     cam.layers.set(FX_LAYER);
     renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);

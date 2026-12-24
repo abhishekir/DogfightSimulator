@@ -19,6 +19,9 @@
  *    voiced (with hysteresis) and none out of earshot, an engine stopping when its blast
  *    is heard, the world bus ducked under a close blast, and eight enemies costing less to
  *    render than the player's engine (offline render time, medians of seven);
+ *  - impacts: rounds on metal, earth and water told apart by their spectra, near from far by
+ *    level and brightness, an enemy's gun heard, arrival delays, and how few voices a stream
+ *    of hits makes;
  *  - the limiter catches stacked peaks and is transparent below threshold; volume and mute;
  *  - regressions this code has actually had: the cannon fusing into a 100 Hz tone (energy
  *    piled below 250 Hz, waveform periodic at the round spacing), the seeker as a pure
@@ -32,7 +35,8 @@
  * 1.5 s burst with spin-up and release, the seeker going from seek tone through growl to
  * lock, and the empty-rack cue over the engine; flares.wav three flare salvos, warning.wav
  * the missile warning as a missile closes from the edge of its range, and flyby.wav an
- * enemy passing head-on 30 m off, over the engine.
+ * enemy passing head-on 30 m off, over the engine; impacts.wav hits on an enemy at 100 m and
+ * 800 m, rounds landing on earth and on the sea at 300 m, and an enemy's volley.
  * Exits 1 if any assertion fails or the page reports an error.
  */
 import { writeFile } from 'node:fs/promises';
@@ -293,6 +297,28 @@ const m = await p.evaluate(async (render) => {
     void hrtf;
   }
 
+  // ---- impacts and enemy guns ----
+  // A sustained stream, as the game sends it: hits every frame on one target, rounds landing
+  // every frame, and an enemy's volley of a round every 0.16 s. Measured for a second from
+  // when the sound first arrives.
+  { const at = d => new THREE.Vector3(0, 0, -d), still = new THREE.Vector3(), r1 = r.impacts = {};
+    const stream = async (name, d, fire) => { const { buf, s } = await run('world', 3 + d / C, (s, t) => { idle(s); if (t >= 0.1 && t < 1.3) fire(s, t); });
+      L[name] = measure(buf, 0.2 + d / C, 1.2 + d / C); return { buf, s }; };
+    for (const d of [100, 800]) { const target = {}, p = at(d); await stream(`hits on metal, ${d} m`, d, s => s.metalHit(target, p, still)); }
+    for (const [k, water] of [['land', false], ['sea', true]]) { const p = at(300); await stream(`rounds on ${k}, 300 m`, 300, s => s.strike(p, water)); }
+    const e = enemy([0, 0, -300], [0, 0, 1], [0, 0, 0]); let next = 0;
+    const { buf } = await stream('enemy guns, 300 m', 300, (s, t) => { if (t < next) return; next = t + 0.16; s.enemyGun(e); });
+    r1.gunOnset = +onset(buf).toFixed(3);
+    // One hit at 800 m is heard when it gets here; and how many voices a second of each makes.
+    const one = at(800); r1.hitOnset = +onset((await run('world', 4, (s, t) => { idle(s); if (Math.abs(t - 0.1) < FR / 2) s.metalHit({}, one, still); })).buf).toFixed(3);
+    const { s } = await run(null, 2, () => {}); s.voices.length = 0;
+    const voicesFor = fn => { const n = s.voices.length; fn(); const k = s.voices.length - n; s.voices.length = n; return k; };
+    // The clock stands still between these calls, so whatever comes after the first is limited.
+    const a = {}, b = {}; r1.voices = { tenHitsOneTarget: voicesFor(() => { for (let i = 0; i < 10; i++) s.metalHit(a, one, still); }),
+      oneHitOnAnother: voicesFor(() => s.metalHit(b, one, still)), tenRoundsOnTheSea: voicesFor(() => { for (let i = 0; i < 10; i++) s.strike(one, true); }),
+      sixRoundVolley: voicesFor(() => { for (let i = 0; i < 6; i++) s.enemyGun(e); }) };
+  }
+
   // ---- limiter, volume, mute ----
   { const { buf } = await run('world', 2, (s, t) => { idle(s); if (t === 0) for (let i = 0; i < 20; i++) s.explosion(new THREE.Vector3(0, 0, -1)); });
     r.twentyStackedPeak = measure(buf, 0, 2).peak; }
@@ -330,6 +356,12 @@ const m = await p.evaluate(async (render) => {
               warning: enc((await run(null, 5, (s, t) => s.update(0.7, 300, false, 0, false, FR, -1, 0, t < 0.5 ? 0 : Math.min((t - 0.5) / 4, 1)))).buf) };
     // The head-on pass of the enemy-engine checks, heard over the player's engine.
     const e = enemy([-30, 10, -2200], [0, 0, 1], [0, 0, 250]);
+    // Hits at 100 m and at 800 m, rounds on land and on the sea at 300 m, then an enemy's volley.
+    { const near = {}, far = {}, foe = enemy([60, 20, -300], [0, 0, 1], [0, 0, 0]), still = new THREE.Vector3(); let next = 0;
+      r.wav.impacts = enc((await run(null, 11, (s, t) => { s.update(0.4, 300, false, 0, false, FR, -1, 0);
+        if (t < 1) s.metalHit(near, new THREE.Vector3(0, 0, -100), still); else if (t < 2) s.metalHit(far, new THREE.Vector3(0, 0, -800), still);
+        else if (t > 4.5 && t < 5.5) s.strike(new THREE.Vector3(0, 0, -300), false); else if (t > 6.5 && t < 7.5) s.strike(new THREE.Vector3(0, 0, -300), true);
+        else if (t > 8.5 && t < 9.5 && t > next) { next = t + 0.16; s.enemyGun(foe); } })).buf); }
     r.wav.flyby = enc((await run(null, 7, (s, t, cam) => { idle(s); cam.position.z = -300 * t; e.mesh.position.z = -2200 + 250 * t; s.enemyEngines([e], FR); })).buf);
   }
   return r;
@@ -394,6 +426,18 @@ check('a killed enemy\'s engine is heard until the sound of its end arrives (3 s
 check('and keeps the Doppler shift it had in flight until then', m.enemyKilled.whineCents.alive > 1000 && m.enemyKilled.whineCents.dead === m.enemyKilled.whineCents.alive, m.enemyKilled.whineCents);
 check('a blast 100 m off ducks the world bus\'s engines by over 4 dB, one 2 km off barely', m.worldDuck.at100 < 0.63 && m.worldDuck.at2000 > 0.9, m.worldDuck);
 check('eight enemies cost less to render than the player\'s engine', m.enemyCost.eightEnemiesMs < m.enemyCost.engineMs, m.enemyCost);
+console.log('\nimpacts and enemy guns');
+const top = name => m.levels[name].bands[2] + m.levels[name].bands[3], low = name => m.levels[name].bands[0] + m.levels[name].bands[1];
+check('hits on an enemy 100 m off are above the engine (2..12 dB) and under the gun', within(rel('hits on metal, 100 m'), 2, 12) && rel('hits on metal, 100 m') < rel('gun burst'), rel('hits on metal, 100 m'));
+check('at 800 m they are over 10 dB quieter', rel('hits on metal, 100 m') - rel('hits on metal, 800 m') > 10, rel('hits on metal, 800 m'));
+check('and duller: less of the sound is above 4 kHz', m.levels['hits on metal, 800 m'].bands[3] < 0.7 * m.levels['hits on metal, 100 m'].bands[3], [m.levels['hits on metal, 100 m'].bands, m.levels['hits on metal, 800 m'].bands]);
+check('metal is mostly above 1 kHz, earth mostly below it, water between the two', top('hits on metal, 100 m') > 60 && low('rounds on land, 300 m') > 60 && within(top('rounds on sea, 300 m'), top('rounds on land, 300 m') + 10, 90),
+  [top('hits on metal, 100 m'), top('rounds on sea, 300 m'), top('rounds on land, 300 m')].map(v => +v.toFixed(1)));
+check('rounds landing 300 m off are heard near the engine\'s level (-8..+4)', within(rel('rounds on land, 300 m'), -8, 4) && within(rel('rounds on sea, 300 m'), -8, 4), [rel('rounds on land, 300 m'), rel('rounds on sea, 300 m')]);
+check('an enemy firing at 300 m is above the engine (1..9 dB) and under the player\'s gun', within(rel('enemy guns, 300 m'), 1, 9), rel('enemy guns, 300 m'));
+check('both arrive after d/343 (within 30 ms)', Math.abs(m.impacts.hitOnset - 0.1 - 800 / 343) < 0.03 && Math.abs(m.impacts.gunOnset - 0.1 - 300 / 343) < 0.03, m.impacts);
+check('hits are limited per target, landings per kind, and a volley is one voice', JSON.stringify(m.impacts.voices) === '{"tenHitsOneTarget":1,"oneHitOnAnother":1,"tenRoundsOnTheSea":1,"sixRoundVolley":1}', m.impacts.voices);
+
 console.log('\nlimiter and volume');
 // The limiter's 3 ms attack lets about 1.7 dB through on a transient; what matters is no clipping.
 check('20 stacked point-blank blasts do not clip (peak under -0.5 dBFS)', m.twentyStackedPeak < -0.5, m.twentyStackedPeak);
@@ -415,8 +459,8 @@ if (RENDER) {
     h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22);
     h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
     return Buffer.concat([h, pcm]); };
-  for (const k of ['gun', 'lock', 'rack', 'flares', 'warning', 'flyby']) await writeFile(join(out, `${k}.wav`), wav(m.wav[k]));
-  console.log(`\nwrote gun.wav, lock.wav, rack.wav, flares.wav, warning.wav and flyby.wav to ${out} (each normalised to the same peak)`);
+  for (const k of ['gun', 'lock', 'rack', 'flares', 'warning', 'flyby', 'impacts']) await writeFile(join(out, `${k}.wav`), wav(m.wav[k]));
+  console.log(`\nwrote gun.wav, lock.wav, rack.wav, flares.wav, warning.wav, flyby.wav and impacts.wav to ${out} (each normalised to the same peak)`);
 }
 const failed = results.filter(ok => !ok).length, errors = [...game.errors.entries()];
 for (const [k, n] of errors) console.error(`  ${k} x${n}`);

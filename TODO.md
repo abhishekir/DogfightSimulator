@@ -137,7 +137,8 @@ Where the gameplay lives, for anyone changing how the game plays:
 - **Damage.** The player has 100 HP. An enemy round costs 5, an enemy missile
   30, and touching the terrain is fatal in under half a second. A player round
   does 2.5 (`GUN_DAMAGE`), so a wave-1 enemy takes 16 hits; a missile does 50,
-  which kills outright through wave 3.
+  which kills outright through wave 3. An aircraft trails smoke in proportion to
+  the damage it has taken, readable from about 1 km (`emitWound`).
 - **Scoring and resupply** (`killEnemy`). A gun kill scores 100 and a missile
   kill 200. Every kill adds 2 missiles, up to 12.
 - **Flight and weapons** (`updatePlayer`). Roll, pitch and yaw are rates driven
@@ -250,6 +251,9 @@ diff. What worked during the rendering overhaul:
 - For how the enemies fly, `.github/tools/enemy-flight.mjs`: turn rate, roll
   rate, speed changes and terrain hops of every live enemy, every frame, at 60
   and at 30 fps.
+- For smoke, contrails, impacts and explosions, `.github/tools/effects.mjs`:
+  it renders one frame with and without the effect and counts the pixels that
+  differ, so it measures what can be seen rather than what was spawned.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
@@ -976,52 +980,16 @@ false` is the fallback. This cannot be done in a headless container.
 Two things added since cost GPU time that is just as unmeasured: 4x MSAA on the
 scene pass (`MSAA_SAMPLES`; 0 turns it off), which is mostly memory bandwidth
 and so may matter on integrated graphics, and the afterburner plumes, an
-18-step march per pixel they cover while the burner is lit.
+18-step march per pixel they cover while the burner is lit. The smoke shader is
+heavier than it was too (two textures, lit by its own relief) but covers about
+as much of the screen: "Reference: explosions, smoke and contrails" has the
+overdraw.
 
 **Done when:** frame time, and the share of it per pass, is recorded on at least
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it. The same for `MSAA_SAMPLES`.
 
-### 5. Hits and enemy gunfire make no physical sound — P2
-
-`hitMarker()` is a UI confirmation tone (limited to one per 80 ms) and should
-stay one, but there is no *physical* impact sound. Rounds striking an airframe
-should sound like metal being hit — a bright transient, a short metallic ring —
-as a `_voice` at the impact point. Hits on terrain and water want their own
-variants, dirt thud and water slap; a round striking the ground currently
-produces nothing at all, visual or audio (`updateBullets` just deactivates it
-below `getGroundHeight`), so add a dirt puff or splash at the same time. Land
-versus water is one comparison against `WATER_LEVEL`. Enemy guns are silent
-too; a positional burst per enemy volley would tell you you are being shot at.
-
-At 100 rounds a second, hit sounds need the same treatment as the cannon:
-bake or pool them, and rate-limit per target.
-
-**Done when:** hitting an enemy at 800 m sounds different from hitting one at
-100 m, and different again from hosing the sea; you hear an enemy firing at
-you.
-
-### 6. Enemy damage you can read at range — P2
-
-An enemy carries no visible damage state: you cannot tell one that is about to
-die from a fresh one. Smoke from a damaged enemy, thickening as HP falls, would
-make a wounded bandit identifiable at range. The player's single 20 HP
-threshold for tail flame should become graded at the same time. The smoke is a
-continuous emitter: see "Reference: the particle pool" for how to tag it.
-
-**Done when:** at 1 km you can tell a nearly dead enemy from a fresh one.
-
-### 7. Enemies leave no contrails — P2
-
-`updateContrails` draws one contrail, the player's, from the fuselage origin.
-At altitude a contrail is how you spot a bandit before the radar does, so
-giving enemies contrails is a gameplay benefit as much as a visual one. Vary
-persistence with altitude rather than the hard 300 m cut while doing it.
-
-**Done when:** an enemy above 3,000 m is visible by its contrail before it is
-visible as an aircraft.
-
-### 8. Cockpit view — P3
+### 5. Cockpit view — P3
 
 There is one chase camera (`camOff`, `camLookOff`) and nothing else. A cockpit
 or virtual-cockpit view would change how the game reads more than any other
@@ -1041,7 +1009,7 @@ already modelled. Before starting:
 **Done when:** a key toggles views, the canopy is transparent from inside
 without sorting artefacts, and the HUD sits on the combiner.
 
-### 9. The player's jet does not look like an F-22 — P3
+### 6. The player's jet does not look like an F-22 — P3
 
 The first playtest found the player's aircraft still does not look like an
 F-22, in its shape or in how its control surfaces move. What
@@ -1109,18 +1077,20 @@ What to do:
   (`scene.mjs` or a script like it).
 - The smoke test, the soak and the gunsight check pass.
 
-### 10. Battle damage on the airframe — P3
+### 7. Battle damage on the airframe — P3
 
-Beyond the smoke in "Enemy damage you can read at range", both the player and
-enemies go from pristine to
-exploding with nothing in between.
+Damage shows as smoke, and near the end flame, from the tail ("Reference:
+explosions, smoke and contrails"), and a kill leaves the aircraft's own nose,
+wings and tail falling. The airframe itself goes from pristine to that with
+nothing in between.
 
 - **Surface damage.** Scorch and soot around hit locations. The airframe
   materials already carry procedurally generated panel normal and roughness maps
   and the lofts carry arc-length UVs, so a damage mask blended into those maps
   fits naturally and needs no new texture assets.
-- **Structural loss.** Pieces departing on heavy hits — the debris pool already
-  exists — and a flame from an engine that has been killed.
+- **Structural loss.** Pieces departing on heavy hits (`spawnDebris` and
+  `throwPiece` already do it for kills) and a flame from an engine that has been
+  killed.
 
 Reuse the particle pool rather than adding another (see "Reference: the
 particle pool").
@@ -1129,7 +1099,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 11. Time of day — P3
+### 8. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1154,25 +1124,26 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 12. Wingtip vortices and contrail polish — P3
+### 9. Wingtip vortices and contrail polish — P3
 
-**Wingtip vapour** exists in `updatePlayer` under `// Wing vapor`: above 3 G it
-spawns pale smoke particles at both wingtips. It is a puff emitter, not a
-vortex. Remaining (enemy contrails are in "Enemies leave no contrails"):
+**Wingtip vapour** (`updatePlayer`, `// Wing vapor`) streams from both of the
+player's wingtips above 3 G, thicker, larger and longer-lived up to 7 G. Every
+aircraft draws one contrail, from its centreline. Remaining:
 
 - Emit contrails from each wingtip rather than the centreline, so a roll
-  visibly twists the pair.
+  visibly twists the pair. The ribbons already share one mesh with room for 16
+  (`MAX_CONTRAILS`); two for each of nine aircraft needs 18.
 - Make the vapour read as a vortex — a ribbon or tapered core with a lifetime —
-  and scale it with G rather than switching on at 3.
+  rather than drawn-out puffs. Enemies have none.
 - The wingtip positions are hardcoded as `±12 * 1.8` (semi-span times model
   scale). Derive them from the wing stations so they survive the next airframe
   change. That is part of the aircraft definition in "More aircraft:
   sixth-generation designs", so whichever task comes first does it.
 
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
-grows smoothly with G, and the wingtip positions come from the wing geometry.
+still grows with G, and the wingtip positions come from the wing geometry.
 
-### 13. More aircraft: sixth-generation designs — P3
+### 10. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1227,7 +1198,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 14. The flight model allows 30+ G — P4 (decision)
+### 11. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1275,7 +1246,7 @@ setting ("Settings screen"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 15. Settings screen — P4
+### 12. Settings screen — P4
 
 There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
 (`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
@@ -1302,7 +1273,7 @@ sets volume, mute, the graphics options and whichever of those other settings
 exist; they persist across a reload as volume does now, and `ui-test.mjs`
 covers them.
 
-### 16. Cloud and water quality — P4
+### 13. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1311,7 +1282,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 17. Small things to keep in mind — P4
+### 14. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1467,7 +1438,9 @@ player's crash 15 dB above, peaking into the limiter. An enemy's engine 100 m
 off, seen from its tail quarter where the roar peaks, is level with the engine;
 one closing head-on is 14 dB below it at 500 m in A-weighted terms, but its
 whine, raised an octave by the Doppler shift to 3 kHz where the engine is weak,
-is well clear of it there. Judging by ear on one pair of headphones is how the
+is well clear of it there. Cannon hits on an enemy 100 m off are 8 dB above the
+engine while they last and 10 dB below it at 800 m; rounds landing 300 m off are
+2 dB below, on earth or water; an enemy's volley at 300 m is 2 dB above. Judging by ear on one pair of headphones is how the
 engine once came to drown out everything else.
 
 **Mix.** Four buses (`this.buses.engines`, `.weapons`, `.world`, `.cockpit`)
@@ -1544,6 +1517,20 @@ send into one shared terrain-echo convolver that falls off more slowly with
 distance than the direct sound; level scales with `scale` (1 an enemy, 2 the
 player's crash). `impact(pos)` is the airframe striking the ground.
 
+**Hits and enemy guns.** `metalHit(target, pos, vel)` is a round on an airframe,
+`strike(pos, water)` one landing, `enemyGun(e)` an enemy firing. `_bakeImpacts`
+renders a few variants of each at load: metal is a tick, a knock and five
+inharmonic partials that ring for about 50 ms; earth a thud and falling grit;
+water a slap and spray. Measured, 94% of a metal hit is above 1 kHz, 61% of a
+splash and 2% of a thud. Each is a voice at the impact, so distance, direction
+and the delay come with it, and a low-pass of its own closes with distance much
+faster than air does (a fudge: with the air's alone a hit at 800 m was a quieter
+copy of one at 100 m; with it the ring goes and the knock stays). A cannon lands
+33 tracers a second and each voice has an HRTF panner, so one target, and one
+kind of ground, makes at most one sound every `IMPACT_GAP` (0.07 s), and an
+enemy's volley is one voice. The player hears enemy hits on their own jet the
+same way. `hitMarker()` is still the confirmation tone, dry and in the headset.
+
 **Enemy engines.** `snd.enemyEngines(enemies, dt)` runs at the end of
 `updateEnemies`. A voice (`_enemyEngine`) is two layers, against the player's
 five: a pink-noise roar through a low-pass, its churn baked into `jetRoarBuffer`
@@ -1592,22 +1579,82 @@ alive in another context while it timed.
 
 ---
 
+## Reference: explosions, smoke and contrails
+
+**Puffs.** Smoke is a camera-facing quad with one of four baked puffs
+(`createPuffAtlas`: a heap of balls, its normal, height and thickness), lit by
+the sun through its own relief. Three per-particle attributes do the rest.
+`iStreak` draws it out along a world-space length: trails set it to a little
+more than the gap to the next puff, so a jet at 250 m/s leaves a stream and not
+a string of beads. (The length is projected with perspective; its sideways part
+alone went wrong for every trail coming back past the camera.) `iLook.x` is
+heat: a hot puff glows, hottest in its creases, and cools into the soot it is
+made of. `iLook.y` is erosion: the thin parts go first. Smoke fades where it
+meets the scene's depth, and near the camera in proportion to its size, which
+also bounds what a fireball costs to fly through.
+
+**Explosions** (`spawnExplosion(pos, count, emitter, carry)`). `count` is the
+size: 55 a missile kill, 45 a gun kill, 18 a missile on a hillside. It is a flash, a
+glow, burning puffs that drag stops and that cool into the cloud they leave,
+sparks, and torn plates from anything of 30 or more. `carry` is the velocity of
+what blew up, and everything inherits it. Near the surface it adds a fountain
+of earth or water (`groundBurst`). A kill also throws the enemy's own nose,
+wings and tail (`spawnWreck`, three sets), some burning, and the piece with the
+engine in it blows up where it lands. Drag and lift are per second; they were
+per frame, and explosions spread further at 30 fps than at 60 (40% further in
+`effects.mjs` with that put back).
+
+**Damage smoke** (`emitWound`). From 10% damage an enemy trails a thin pale
+streak that thickens and blackens to the end, with flame at its root for the
+last third. The player's starts at 70 HP and is smaller and shorter-lived,
+because the chase camera flies through it. Seen from 1.1 km at 1280×720 it
+changes about 90 pixels at 60% health, 570 at 30% and 1,100 at 8%.
+
+**Contrails** (`layContrail`, `updateContrails`). One ribbon mesh holds every
+aircraft's. A trail's life follows the height it was laid at: none below 900 m,
+12 s from 3,400 m (a fudge: real ones need about 8 km, and the fight is lower).
+An enemy at 3,500 m and 2.4 km off shows as 850 pixels of trail and 23 of
+aircraft. The ribbon is never drawn narrower than a pixel and a half; below that
+it gets fainter instead, or it breaks into dashes. It fades out within 40–140 m
+of the camera, which otherwise flies inside the player's own.
+
+**Rounds landing** (`landRound`). The point where a round crossed the surface is
+found by halving its last step, within 1 m, and only within 2 km of the camera.
+Dust takes the terrain's colour by height; water is white.
+
+**Overdraw.** Counted on a person-like fight at 1280×720 as the area of every
+particle quad on screen, two four-minute runs a side: 0.17 and 0.28 screens on average,
+0.8 and 1.2 at the 99th percentile. Before this work it was 0.12 and 0.33, and
+0.8 and 1.7. So the bigger effects cost about the same area, with a heavier
+shader; the time either takes on a GPU is unmeasured.
+
+With `USE_VOLUMETRIC_CLOUDS = false` the billboard clouds are drawn over the
+effects whatever their distance, so a kill in front of a cloud is partly hidden.
+It was so before.
+
+---
+
 ## Reference: the particle pool
 
-`spawnP(emitter, ...)` takes from a fixed pool of `MAX_PARTICLES` (600). Every
+`spawnP(emitter, ...)` takes from a fixed pool of `MAX_PARTICLES` (720). Every
 request names an entry in `emitters`, which counts what it requested, what was
 dropped and how many of its particles were evicted. The soak prints that table
 and fails if any emitter not flagged as a trail is refused a particle.
 
-- **Trail emitters** (only `missileTrail`) are capped at `MAX_TRAIL_PARTICLES`
-  (360) and may not take the last `PARTICLE_EFFECT_RESERVE` (160) free entries.
-  Missile trails drop 6–9% of their requests in a 15-minute soak, by design.
+- **Trail emitters** (`missileTrail`, `wound`, `debris`, `strike` and
+  `flareSmoke`) share a cap of `MAX_TRAIL_PARTICLES` (460) and may not take the
+  last `PARTICLE_EFFECT_RESERVE` (160) free entries. They are refused some of
+  their requests in a heavy fight, by design: over eight 15-minute runs of the
+  person-like pilot, 0.3% of `missileTrail`'s (1.3% in the worst run), 0.5% of
+  `flareSmoke`'s (2.1%) and under 0.1% of the rest's. The fewest particles free
+  was 126.
 - **Every other emitter** takes from the whole pool, and if it finds the pool
   empty it evicts the most faded trail particle (lowest `life / maxLife`)
   rather than being dropped. It can still be dropped if the pool is full and
   holds no trail particle, which no soak has produced.
 
-Why it is built this way, measured with two 15-minute soaks per variant. Before
+Why it is built this way, measured with two 15-minute soaks per variant when the
+pool was 600 and `missileTrail` the only trail. Before
 eviction the pool's lowest free count was 6 and 16, and one run lost 49
 explosion particles over three kills, 14–20 of each kill's 84–108. At each loss
 the pool held 243–298 missile-trail particles, 142–215 cannon hit sparks, 69–80
@@ -1623,10 +1670,14 @@ trails as well was measured too, and rejected. They share the trail cap with
 the missile trails and run earlier in each frame, and missile-trail drops
 doubled to 13–18%. They also began dropping 0.2–2.5% of their own requests.
 That bought nothing, since eviction alone already stopped every one-off drop.
-A new continuous emitter (the smoke in "Enemy damage you can read at range")
-can hold dozens of
-particles per aircraft, so tag it as a trail: untagged, it cannot be evicted
-and can starve explosions. The soak's table will show which way it went.
 
-`MAX_PARTICLES` is unchanged: eviction made raising it unnecessary, and what the
-particle batches cost on a GPU is unmeasured ("GPU cost is unmeasured").
+The smoke from damaged aircraft, burning wreckage and flares, and the dust where
+rounds land, are trails all the same: a damaged enemy holds up to 50 or so
+puffs, and untagged they could not be evicted and would starve explosions.
+Sharing the old cap they cost the missile trails, as before (6% of
+`missileTrail`'s requests refused and 19% of `flareSmoke`'s in a 3-minute bot
+soak), so the pool and the cap were raised, from 600 and 360. Exhaust, vapour
+and muzzle flash stay untagged.
+
+What the particle batches cost on a GPU is unmeasured ("GPU cost is
+unmeasured"); "Overdraw" above counts the area they cover.

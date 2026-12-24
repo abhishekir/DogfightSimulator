@@ -62,7 +62,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Twelve more tools in `.github/tools/` go further. They run locally, not in CI,
+Thirteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done, and `--view cockpit` to run from the cockpit
@@ -142,6 +142,14 @@ view instead of the chase view.
   one's stays, that no trail still showing is overwritten, and that a restart
   clears them. Run it, and look at its frames, after touching the contrails,
   the sky or where enemies spawn.
+- `airframe.mjs [--tag name]` — lays the player's jet over outlines traced from the
+  US Air Force's three-view drawing of the F-22, from above, the side and the
+  front, and fails if they overlap too little or an edge strays; checks that the
+  definition's points (wingtips, exhausts, the pilot's eye) are on the model and
+  that no vertex value is NaN (one blacks out the frame); and flies with each key
+  held, checking that each control surface swings the right way, the same at 60
+  and 30 fps, comes back to rest, and changes enough pixels in the chase view to
+  be seen. Run it, and look at its frames, after touching the player's jet.
 - `cockpit.mjs [--tag name]` — checks the cockpit view (V): the toggle, through
   pause, death and restart; that the canopy is clear, crossed once by every pixel
   and drawn the same in any order; that smoke never covers the cockpit's frame;

@@ -58,12 +58,11 @@ fine in one screenshot:
 - Aerial perspective is one shared model injected into every material, so sea,
   land, aircraft and cloud all recede into the same atmosphere.
 
-The same standard applies to the aircraft. They are lofted surfaces — fuselage
-cross-sections and aerofoil sections skinned into continuous skin — rather than
-stacked primitives, and the parts are meant to read as **one object**: wing
-roots pass through the fuselage, the canopy sits in a coaming with a spine
-running aft, exhaust cans emerge from shrouds. A fighter that looks like a kit
-of parts flying in formation is a bug here, not a style.
+The same standard applies to the aircraft. They are continuous skins over fuselage
+cross-sections and aerofoils rather than stacked primitives, and the parts are
+meant to read as **one object**: wing roots pass through the fuselage, the canopy
+fairs into a spine running aft, the nozzles sit between the tail booms. A fighter
+that looks like a kit of parts flying in formation is a bug here, not a style.
 
 ### 2. It should be satisfying to fly and to fight
 
@@ -101,7 +100,7 @@ as a single artefact.
 | Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare |
 | Terrain | Procedural archipelago, streamed in 1 km chunks, triplanar rock, baked sun visibility, canopy vegetation |
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
-| Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta |
+| Aircraft | The player's F-22, its outline measured off a US Air Force drawing, with control surfaces that move with the keys; a hostile tailless canard delta with four stages of damage |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
 | Cockpit | A second view, on `V`: clear canopy, flight symbols on the HUD's glass that stay on the world behind it, working displays, everything outside heard muffled |
 | Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water, explosions with terrain echo |

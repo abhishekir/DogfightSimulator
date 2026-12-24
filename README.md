@@ -77,6 +77,7 @@ owe the player:
   being shot at, and how close the lock is. The radar, threat warning and lock
   tone exist for that. How badly an enemy is hurt shows on the enemy: holes, then
   a lost wingtip, then a burning wreck trailing black smoke you can see from 1 km.
+  Above the clouds, contrails give everyone away from beyond the radar's range.
 - **Feedback.** Hits, kills, gunfire, damage and speed should be felt —
   screen shake, hit flash, FOV pulse with throttle, tracers that read at range.
 - **Pace.** Waves ramp; the loop is engage, kill, breathe, repeat. Downtime is

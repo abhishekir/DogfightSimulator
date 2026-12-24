@@ -243,6 +243,8 @@ diff. What worked during the rendering overhaul:
 - For an enemy's model or its damage smoke, `.github/tools/damage.mjs`: how
   large a mark each damage stage makes on the screen at 1 km, and how much of
   the target its smoke hides in a tail chase.
+- For contrails, `.github/tools/contrails.mjs`: from how far a trail is seen
+  against how far the aircraft is, and that it hides no target in a tail chase.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
@@ -960,17 +962,7 @@ false` is the fallback. This cannot be done in a headless container.
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it.
 
-### 5. Enemies leave no contrails — P2
-
-`updateContrails` draws one contrail, the player's, from the fuselage origin.
-At altitude a contrail is how you spot a bandit before the radar does, so
-giving enemies contrails is a gameplay benefit as much as a visual one. Vary
-persistence with altitude rather than the hard 300 m cut while doing it.
-
-**Done when:** an enemy above 3,000 m is visible by its contrail before it is
-visible as an aircraft.
-
-### 6. Cockpit view — P3
+### 5. Cockpit view — P3
 
 There is one chase camera (`camOff`, `camLookOff`) and nothing else. A cockpit
 or virtual-cockpit view would change how the game reads more than any other
@@ -990,7 +982,7 @@ already modelled. Before starting:
 **Done when:** a key toggles views, the canopy is transparent from inside
 without sorting artefacts, and the HUD sits on the combiner.
 
-### 7. The player's jet does not look like an F-22 — P3
+### 6. The player's jet does not look like an F-22 — P3
 
 The first playtest found the player's aircraft still does not look like an
 F-22, in its shape or in how its control surfaces move. What
@@ -1056,7 +1048,7 @@ What to do:
   (`scene.mjs` or a script like it).
 - The smoke test, the soak and the gunsight check pass.
 
-### 8. Battle damage on the airframe — P3
+### 7. Battle damage on the airframe — P3
 
 Enemies now go through four damage models and trails ("Reference: enemy
 damage"). What is left:
@@ -1078,7 +1070,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 9. Time of day — P3
+### 8. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1103,11 +1095,12 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 10. Wingtip vortices and contrail polish — P3
+### 9. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** exists in `updatePlayer` under `// Wing vapor`: above 3 G it
 spawns pale smoke particles at both wingtips. It is a puff emitter, not a
-vortex. Remaining (enemy contrails are in "Enemies leave no contrails"):
+vortex. Contrails are one ribbon per aircraft, from its centre ("Reference:
+contrails"). Remaining:
 
 - Emit contrails from each wingtip rather than the centreline, so a roll
   visibly twists the pair.
@@ -1121,7 +1114,7 @@ vortex. Remaining (enemy contrails are in "Enemies leave no contrails"):
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
 grows smoothly with G, and the wingtip positions come from the wing geometry.
 
-### 11. More aircraft: sixth-generation designs — P3
+### 10. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1175,7 +1168,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 12. The flight model allows 30+ G — P4 (decision)
+### 11. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1223,7 +1216,7 @@ setting ("Settings screen"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 13. Settings screen — P4
+### 12. Settings screen — P4
 
 There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
 (`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
@@ -1250,7 +1243,7 @@ sets volume, mute, the graphics options and whichever of those other settings
 exist; they persist across a reload as volume does now, and `ui-test.mjs`
 covers them.
 
-### 14. Cloud and water quality — P4
+### 13. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1259,7 +1252,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 15. Small things to keep in mind — P4
+### 14. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1626,6 +1619,43 @@ closing, dead astern; sky and land behind): fresh 46-69, hit 52-641, crippled
 258-887, dying 445-6,809. A hit enemy cannot be told from a fresh one against
 the sky at that range: its smoke is pale and so is the sky. In a tail chase the
 smoke and fire hide at most 12% of the aircraft.
+
+## Reference: contrails
+
+Every aircraft leaves one above `CONTRAIL_FLOOR` (2,200 m, in the cloud deck).
+How long it lasts grows with the height it was laid at (`contrailLife`): 7.7 s
+at 3,000 m, 24 s from 6,500 m up, faint within about 700 m of the floor. Below
+the floor nobody leaves one, the player included.
+
+- They are not particles. `layContrail` writes straight segments into one ring
+  shared by all aircraft (`contrailData`, `CONTRAIL_SEGMENTS`); each carries the
+  times it was laid and how long it lasts, and the shader ages it against
+  `contrailNow`. So a trail outlives its aircraft, a pause freezes it, and only
+  new segments are uploaded. Eight enemies and the player at 7,000 m, with a
+  whole wave replaced at once, keep about 2,000 of the 3,200 showing.
+- **They are grey against the sky and white over the sea.** The sky behind a
+  level fight renders at 230-241 of 255, so a white trail cannot be seen on it.
+  The shader darkens the trail when it is seen from level or below, as the
+  underside of a cloud is dark, and brightens it when seen from above.
+- **An enemy arrives with its trail already laid** (`layApproach`), curving
+  away behind it to one side. Enemies spawn in mid-air pointing at the player,
+  so one laid only from then on is hidden behind the aircraft: with the curve
+  taken out, arriving enemies' trails changed no pixels at all.
+- It fades where it is seen end-on, close by, or wide across the view. Without
+  the end-on fade it hid up to 19% of the target in a tail chase.
+- An enemy on fire (damage stage 3) lays none; its black smoke takes over.
+
+`.github/tools/contrails.mjs` measures it. Pixels changed on a 1280x720 screen
+by an enemy at 3,000 m, aircraft / trail, least and most over six views
+(crossing, going away, closing; sky and sea behind):
+
+| 1.5 km | 3 km | 6 km | 10 km | 15 km |
+|---|---|---|---|---|
+| 21-42 / 263-4,272 | 0-9 / 110-296 | 0-2 / 58-160 | 0 / 4-117 | 0 / 0-75 |
+
+Two seconds after a real spawn, 1.6-2.3 km out: 0-4 / 36-180. "Changed" means by
+over 16 of 255 in some channel; nobody has judged by eye how early they notice
+one. The cost on a real GPU is unmeasured.
 
 ## Reference: the particle pool
 

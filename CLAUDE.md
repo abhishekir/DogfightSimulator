@@ -58,7 +58,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Ten more tools in `.github/tools/` go further. They run locally, not in CI,
+Eleven more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -126,6 +126,16 @@ before/after comparison is done.
   nothing and smoke does not fade while paused. Writes the frames and the four
   models close up to `.github/tools/out/`. Run it, and look at them, after
   touching an enemy's model, its smoke or the particle shader.
+- `contrails.mjs [--altitude 3000] [--tag name]` — renders an enemy at 3,000 m
+  from 1.5 to 15 km, crossing, going away and closing, with sky and with sea
+  behind, and counts the pixels the aircraft and its trail each change: fails
+  unless the trail is seen from further in every view, and unless an enemy
+  that has just spawned shows its trail too. Also that a trail lasts longer the
+  higher it is laid and there is none below the floor, that it does not hide
+  the target in a tail chase, that a burning enemy leaves none and a killed
+  one's stays, that no trail still showing is overwritten, and that a restart
+  clears them. Run it, and look at its frames, after touching the contrails,
+  the sky or where enemies spawn.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags

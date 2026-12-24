@@ -58,7 +58,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Nine more tools in `.github/tools/` go further. They run locally, not in CI,
+Ten more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done.
@@ -118,6 +118,14 @@ before/after comparison is done.
   the hits and missiles without them mostly hit, and unless a missile fired
   from lock range catches an enemy running at top speed. Run it after touching flares
   or missile guidance.
+- `damage.mjs [--range 1000] [--tag name]` — renders one enemy at each damage
+  stage 1 km away in eight views and counts the pixels it changes: fails unless
+  a dying enemy marks several times what a fresh one does, and more than a
+  crippled one. Then a tail chase at 150–450 m, failing if the smoke hides much
+  of the target; and that the model changes at each stage, a fresh enemy trails
+  nothing and smoke does not fade while paused. Writes the frames and the four
+  models close up to `.github/tools/out/`. Run it, and look at them, after
+  touching an enemy's model, its smoke or the particle shader.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags

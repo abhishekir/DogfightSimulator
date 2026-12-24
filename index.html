@@ -2959,13 +2959,11 @@ function createPlayerJet(){
   }
   const nL=buildNozzle();nL.position.set(.66,-.02,12.9);nL.scale.setScalar(1.02);j.add(nL);
   const nR=buildNozzle();nR.position.set(-.66,-.02,12.9);nR.scale.setScalar(1.02);j.add(nR);
-  j.userData.nozzleL=nL;j.userData.nozzleR=nR;
-  j.userData.nozzleGlowL=nL.userData.core;j.userData.nozzleGlowR=nR.userData.core;
   const ag=new THREE.ConeGeometry(.7,6,8);ag.rotateX(-Math.PI/2);
   const amL=fxCloudAware(new THREE.MeshBasicMaterial({color:0x4488ff,transparent:true,opacity:.75,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));
   const aL=asEffect(new THREE.Mesh(ag,amL));aL.position.set(.66,-.02,15.9);aL.visible=false;j.add(aL);
   const aR=asEffect(new THREE.Mesh(ag,fxCloudAware(amL.clone())));aR.position.set(-.66,-.02,15.9);aR.visible=false;j.add(aR);
-  j.userData.abL=aL;j.userData.abR=aR;
+  j.userData.engines=[{nozzle:nL,burner:aL},{nozzle:nR,burner:aR}];   // in the order of the definition's
 
   const nvg=new THREE.SphereGeometry(.13,6,6);
   const tipL=new THREE.Vector3(-12.1,.32,5.6), tipR=new THREE.Vector3(12.1,.32,5.6);
@@ -2976,8 +2974,27 @@ function createPlayerJet(){
   const pgl=new THREE.PointLight(0x00ff00,2,30);pgl.position.copy(tipR);j.add(pgl);
 
   j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});
-  j.scale.set(1.8,1.8,1.8);return j;
+  return j;
 }
+// What the rest of the game needs to know about the player's aircraft, so that a new shape or a
+// new type is one entry here and a builder. Lengths are metres in the jet's own axes (nose along
+// -z, the origin where it is hit and rolls), with the model already at its `scale`.
+//  - build: makes the model. Its userData carries `canopy`, the meshes the cockpit view hides,
+//    and `engines`, one {nozzle, burner} for each entry of `exhausts`;
+//  - exhausts, tips, gun, rail: where the exhaust leaves, where vapour comes off, the point the
+//    sight treats as the gun line's start with the muzzles `spread` either side of it, and where
+//    a missile leaves on the right (mirrored for the left);
+//  - chase, chaseLook: the chase camera's place and the point it looks at; eye: the pilot's;
+//  - handling: speeds in m/s, the pitch and yaw keys' push in rad/s^2, and the roll (see
+//    updatePlayer), which below 20 HP keeps `rollDamaged` of its rate.
+const AIRCRAFT={
+  raptor:{name:'F-22',build:createPlayerJet,scale:1.8,
+    exhausts:[new THREE.Vector3(.7*1.8,0,13*1.8),new THREE.Vector3(-.7*1.8,0,13*1.8)],
+    tips:[new THREE.Vector3(-12*1.8,0,0),new THREE.Vector3(12*1.8,0,0)],
+    gun:new THREE.Vector3(0,-.6,-14),spread:2.5,rail:new THREE.Vector3(5,-1.7,-1),
+    chase:new THREE.Vector3(0,10.5,46),chaseLook:new THREE.Vector3(0,2.5,-32),eye:new THREE.Vector3(0,2.7,-8.3),
+    handling:{minSpeed:40,maxSpeed:450,pitch:5.5,yaw:3,rollRate:210*Math.PI/180,rollResponse:15,rollDamaged:.63}}};
+const craft=AIRCRAFT.raptor;
 // The spawn: 350 m over the sea at the origin, pointed along whichever of 24 headings has the
 // lowest ground in the next SPAWN_CLEAR_RANGE (about 18 s of flight), ties going to the one
 // nearest -z. With no input the jet glides down at about 3 degrees, and the old fixed -z heading
@@ -2989,8 +3006,8 @@ const SPAWN_QUAT=(()=>{let best=0,lowest=Infinity;
     for(let d=25;d<=SPAWN_CLEAR_RANGE;d+=25)top=Math.max(top,getGroundHeight(SPAWN_POS.x+dx*d,SPAWN_POS.z+dz*d));
     if(top<lowest){lowest=top;best=h}}
   return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),best)})();
-const playerJet=createPlayerJet();playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
-const player={minSpeed:40,maxSpeed:450,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
+const playerJet=craft.build();playerJet.scale.setScalar(craft.scale);playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
+const player={minSpeed:craft.handling.minSpeed,maxSpeed:craft.handling.maxSpeed,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:MAX_MISSILE_AMMO,
   missileSide:1,fWasDown:false,flares:MAX_PLAYER_FLARES,flareCooldown:0,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
 
@@ -3164,7 +3181,7 @@ const GUN_RATE=100,GUN_SPINUP=.3,GUN_SPINDOWN=.5,GUN_DAMAGE=2.5,GUN_TRACER_EVERY
 // pull work only on a target closer than that. (Rounds used to live 2.5 s, 1,625 m ahead of the
 // jet, which was further than a missile could lock.) Enemy rounds are slower and have a life of
 // their own.
-const GUN_RANGE=1000,GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=GUN_RANGE/GUN_MUZZLE_SPEED,ENEMY_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=2.5,GUN_ORIGIN=new THREE.Vector3(0,-.6,-14);
+const GUN_RANGE=1000,GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=GUN_RANGE/GUN_MUZZLE_SPEED,ENEMY_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=craft.spread,GUN_ORIGIN=craft.gun;
 const MAX_BULLETS=400,bulletPool=[];
 const tracerGeo=new THREE.CylinderGeometry(.15,.15,4,4);tracerGeo.rotateX(Math.PI/2);
 const pBMat=new THREE.MeshBasicMaterial({color:0xffee44}),eBulletMat=new THREE.MeshBasicMaterial({color:0xff4422});
@@ -3625,7 +3642,7 @@ function addKillNotification(sv,missiles){const sc=`+${sv}`,ms=missiles>0?`+${mi
 // dt: it makes the feel depend on the frame rate, and past k*dt = 2 it does not converge at
 // all but oscillates away, so one long frame throws whatever it is smoothing across the map.
 const smoothT = (k, dt) => 1 - Math.exp(-k * dt);
-const camOff=new THREE.Vector3(0,10.5,46),camLookOff=new THREE.Vector3(0,2.5,-32);
+const camOff=craft.chase,camLookOff=craft.chaseLook;
 const camPos=new THREE.Vector3(),camLook=new THREE.Vector3();let camInit=false;
 function updateCamera(dt){
   if(gameOver && deathCamTimer>0)return;
@@ -3649,7 +3666,7 @@ function updateCamera(dt){
 // moved a few centimetres by the load and shaken by hits. The field of view does not follow the
 // throttle, which from inside would stretch the cockpit; a tall window widens it until the three
 // displays fit.
-const VIEW_SETTINGS_KEY='skystrike.view',COCKPIT_EYE=new THREE.Vector3(0,2.7,-8.3);
+const VIEW_SETTINGS_KEY='skystrike.view',COCKPIT_EYE=craft.eye;
 let cockpitView=false;try{cockpitView=localStorage.getItem(VIEW_SETTINGS_KEY)==='cockpit'}catch{}
 const inCockpit=()=>cockpitView&&!gameOver;
 const cockpitTan=()=>Math.max(Math.tan(35*Math.PI/180),.6/camera.aspect);   // of half the vertical field of view
@@ -3787,7 +3804,7 @@ function gunSight(){
 
 // Roll: full rate in rad/s, how fast the rate follows the keys (1/s), and the share of the
 // rate left with the hull under 20 (the old per-frame damping gave about the same share).
-const ROLL_RATE=210*Math.PI/180,ROLL_RESPONSE=15,ROLL_DAMAGED=.63;
+const PITCH_PUSH=craft.handling.pitch,YAW_PUSH=craft.handling.yaw,ROLL_RATE=craft.handling.rollRate,ROLL_RESPONSE=craft.handling.rollResponse,ROLL_DAMAGED=craft.handling.rollDamaged;
 function updatePlayer(dt){
   player.prevPosition.copy(playerJet.position);player.prevVelocity.copy(player.velocity);
   if(keys['KeyW'])player.throttle=Math.min(player.throttle+dt*.5,1);
@@ -3796,10 +3813,10 @@ function updatePlayer(dt){
 
   // Pitch (up arrow = nose dips down, down arrow = nose pulls up)
   const pI=(keys['ArrowDown']?1:0)-(keys['ArrowUp']?1:0);
-  player.pitchRate+=pI*5.5*dt;player.pitchRate*=Math.pow(.92,dt*60);
+  player.pitchRate+=pI*PITCH_PUSH*dt;player.pitchRate*=Math.pow(.92,dt*60);
   // Yaw (A/D)
   const yI=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);
-  player.yawRate+=yI*3.0*dt;player.yawRate*=Math.pow(.92,dt*60);
+  player.yawRate+=yI*YAW_PUSH*dt;player.yawRate*=Math.pow(.92,dt*60);
   // Roll (arrow left/right). The rate approaches ROLL_RATE while a key is held and zero when
   // it is let go, at ROLL_RESPONSE per second, and the roll is integrated exactly over the
   // step, so it responds the same at any frame rate: 90 degrees from wings level in 0.5 s.
@@ -3837,23 +3854,16 @@ function updatePlayer(dt){
   if(playerJet.position.y<3){playerJet.position.y=3;player.hp-=120*dt}
 
   // Afterburner
-  const ab=player.throttle>.8;const abL=playerJet.userData.abL,abR=playerJet.userData.abR;
-  abL.visible=abR.visible=ab;
-  if(ab){const s=.9+Math.random()*.5,len=1.5+(player.throttle-.8)*20;abL.scale.set(s,s,len);abR.scale.set(s,s,len);
+  const ab=player.throttle>.8,engines=playerJet.userData.engines;
+  if(ab){const s=.9+Math.random()*.5,len=1.5+(player.throttle-.8)*20;
     const hue=player.throttle>.95?.58:.08;const lit=player.throttle>.95?.7:.55;
-    abL.material.color.setHSL(hue,1,lit);abR.material.color.setHSL(hue,1,lit);
-    abL.material.opacity=.6+Math.random()*.3;abR.material.opacity=.6+Math.random()*.3}
-  const nL=playerJet.userData.nozzleL,nR=playerJet.userData.nozzleR;
-  // Both cans share one glow material, so one write drives the pair.
+    for(const{burner}of engines){burner.scale.set(s,s,len);burner.material.color.setHSL(hue,1,lit);burner.material.opacity=.6+Math.random()*.3}}
+  // Every nozzle shares one glow material, so one write drives them all.
   nozzleGlowMat.color.setHSL(.065,1,.05+Math.min(player.throttle,1)*.45);
   // Thrust vectoring - nozzles deflect opposite to pitch direction
   const tvAngle=THREE.MathUtils.clamp(-player.pitchRate*0.5,-.35,.35);
-  nL.rotation.x=tvAngle;nR.rotation.x=tvAngle;
-  if(ab){abL.rotation.x=tvAngle;abR.rotation.x=tvAngle}
-
-  const exL=new THREE.Vector3(.7*1.8,0,13*1.8).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-  const exR=new THREE.Vector3(-.7*1.8,0,13*1.8).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-  emitExhaust(exL,_fwd,player.throttle);emitExhaust(exR,_fwd,player.throttle);
+  for(const{nozzle,burner}of engines){nozzle.rotation.x=tvAngle;burner.visible=ab;if(ab)burner.rotation.x=tvAngle}
+  for(const at of craft.exhausts)emitExhaust(at.clone().applyQuaternion(playerJet.quaternion).add(playerJet.position),_fwd,player.throttle);
 
   // Cannon (space). Rounds alternate between the two muzzles. One fired partway through
   // the frame has already flown for the rest of it, so it is advanced by that much, which
@@ -3906,7 +3916,7 @@ function updatePlayer(dt){
     else{lockTarget=null;lockProgress=0}
     if(lockTarget&&lockProgress>=1&&player.missileCooldown<=0){
       const launchSide=player.missileSide;
-      const mp=new THREE.Vector3(launchSide*5,-1.7,-1).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+      const mp=craft.rail.clone().setX(launchSide*craft.rail.x).applyQuaternion(playerJet.quaternion).add(playerJet.position);
       const launched=spawnMissile(mp,fwd.clone(),player.velocity,lockTarget,false,launchSide);
       if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;snd.missileLaunch(launched);
         if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}
@@ -3934,11 +3944,8 @@ function updatePlayer(dt){
   for(let n=90*blaze*dt;Math.random()<n;n--){const o=new THREE.Vector3((Math.random()-.5)*3,(Math.random()-.5)*2,3+Math.random()*6).applyQuaternion(playerJet.quaternion).add(playerJet.position);
     spawnP(emitters.damage,o,new THREE.Vector3((Math.random()-.5)*20,Math.random()*30,(Math.random()-.5)*20),.2+Math.random()*.4,0xff4400,(1+Math.random()*2)*(.5+blaze))}
   // Wing vapor
-  if(gForce>3&&Math.random()<.5){const wL=new THREE.Vector3(-12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    const wR=new THREE.Vector3(12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    const v=new THREE.Vector3((Math.random()-.5)*5,(Math.random()-.5)*5,(Math.random()-.5)*5);
-    spawnP(emitters.vapour,wL,v,.3+Math.random()*.4,0xddddff,.5+Math.random()*1.5,'smoke');
-    spawnP(emitters.vapour,wR,v,.3+Math.random()*.4,0xddddff,.5+Math.random()*1.5,'smoke')}
+  if(gForce>3&&Math.random()<.5){const v=new THREE.Vector3((Math.random()-.5)*5,(Math.random()-.5)*5,(Math.random()-.5)*5);
+    for(const at of craft.tips)spawnP(emitters.vapour,at.clone().applyQuaternion(playerJet.quaternion).add(playerJet.position),v,.3+Math.random()*.4,0xddddff,.5+Math.random()*1.5,'smoke')}
 
   snd.update(player.throttle,speed,trigger,lockProgress,incomingThreat,dt,seekSignal,player.gunSpin,
     missileThreat>0?1-missileThreat/MISSILE_WARN_RANGE:0);

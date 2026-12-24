@@ -1459,6 +1459,11 @@ The first row is not quite like for like: those fights climbed without limit
 6.2 km (`levelOff`). CADET and ACE are four runs each: enough to say the three
 levels are far apart, not by how much.
 
+The new land and clouds left survival alone. PILOT, keys, eight 15-minute runs a
+side: 2.27 ± 0.08 kills per minute before (8141d73) and 2.23 ± 0.14
+after, gun kills 0.18 ± 0.04 and 0.20 ± 0.06, a death every 10.8 minutes and
+every 9.9 (11 and 12 deaths), and none into the ground in either.
+
 Missions, at PILOT, won of flown:
 
 | mission | keys | mouse | median time to win, keys / mouse |
@@ -1469,6 +1474,15 @@ Missions, at PILOT, won of flown:
 | Sea Strike | 10 of 12 | 11 of 12 | 167 s / 150 s |
 | The Stream | 6 of 12 | 11 of 12 | 132 s / 119 s |
 | Black Squadron | 6 of 8 | 5 of 8 | 357 s / 133 s |
+
+Flown again over the new land (keys, then mouse, of 8): First Contact 8 and 8,
+Shield 8 and 8, Fast Movers 8 and 7, Sea Strike 7 and 6, The Stream 6 and 6,
+Black Squadron 2 and 7. That 2 was flown 40 more times on each version: 26 won
+on the old land, 20 on the new (p = .26), and 16 of 24 on the new with enemies
+looking at the ground in four places again. So Black Squadron with the keys may
+be a little harder and is not shown to be; batches of eight ran from 2 to 7 won
+on one and the same game, so do not judge it by one. About a third of the
+flights not won were the tool stopping at 480 s, not a defeat.
 
 Two lessons from getting there. **When a mission looks too hard, see what kills
 the pilot first**: Sea Strike read 1 win in 8 with the keys, and all seven losses

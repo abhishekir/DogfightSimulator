@@ -3076,7 +3076,8 @@ const plumeMat = new THREE.ShaderMaterial({
       gl_FragColor.a *= fxCloudFront().a;
     }`
 });
-function createPlayerJet(){
+function createPlayerJet(def){
+  const ENGINE_X=def.nozzles[0].x;
   const j=new THREE.Group();
 
   // One continuous skin from radome to tail: pointed and round at the nose, squaring off
@@ -3271,7 +3272,6 @@ function createPlayerJet(){
   // Each can sits inside an airframe-coloured shroud that starts inside the fuselage skin, so
   // the exhaust emerges from a nacelle rather than being a pipe pushed into the back.
   // ENGINE_X apart enough that neither shroud's wall reaches into the other engine's pipe.
-  const ENGINE_X = .80;
   const shroudGeo = new THREE.CylinderGeometry(.86, .80, 1.9, 20, 1, true);
   shroudGeo.rotateX(Math.PI / 2);
   const shroudRimGeo = new THREE.RingGeometry(.66, .86, 20);   // faces +Z, aft
@@ -3282,25 +3282,30 @@ function createPlayerJet(){
     const rim = new THREE.Mesh(shroudRimGeo, darkMat);
     rim.position.set(sx, -0.02, 13.4); j.add(rim);
   }
-  const nL=buildNozzle();nL.position.set(ENGINE_X,-.02,12.9);nL.scale.setScalar(1.02);j.add(nL);
-  const nR=buildNozzle();nR.position.set(-ENGINE_X,-.02,12.9);nR.scale.setScalar(1.02);j.add(nR);
-  j.userData.nozzleL=nL;j.userData.nozzleR=nR;
-  j.userData.nozzleGlowL=nL.userData.core;j.userData.nozzleGlowR=nR.userData.core;
+  j.userData.nozzles=def.nozzles.map(n=>{const nz=buildNozzle();nz.position.set(n.x,n.y,n.z);nz.scale.setScalar(1.02);j.add(nz);return nz});
   // Starts just inside the can's exit (z = 14.0). Radius and length are set from the throttle.
-  const plumes=[ENGINE_X,-ENGINE_X].map(x=>{const m=asEffect(new THREE.Mesh(_plumeGeo,plumeMat));m.position.set(x,-.02,13.75);m.visible=false;j.add(m);return m});
-  j.userData.plumes=plumes;
+  j.userData.plumes=def.nozzles.map(n=>{const m=asEffect(new THREE.Mesh(_plumeGeo,plumeMat));m.position.set(n.x,n.y,n.z+.85);m.visible=false;j.add(m);return m});
 
   const nvg=new THREE.SphereGeometry(.13,6,6);
-  const tipL=new THREE.Vector3(-12.1,.32,5.6), tipR=new THREE.Vector3(12.1,.32,5.6);
-  const nr=new THREE.Mesh(nvg,new THREE.MeshBasicMaterial({color:0xff0000}));nr.position.copy(tipL);j.add(nr);
-  const ng2m=new THREE.Mesh(nvg,new THREE.MeshBasicMaterial({color:0x00ff00}));ng2m.position.copy(tipR);j.add(ng2m);
+  const nr=new THREE.Mesh(nvg,new THREE.MeshBasicMaterial({color:0xff0000}));nr.position.copy(def.tip);nr.position.x*=-1;j.add(nr);
+  const ng2m=new THREE.Mesh(nvg,new THREE.MeshBasicMaterial({color:0x00ff00}));ng2m.position.copy(def.tip);j.add(ng2m);
   const nw=new THREE.Mesh(nvg,new THREE.MeshBasicMaterial({color:0xffffff}));nw.position.set(1.30,5.35,10.6);j.add(nw);
-  const prl=new THREE.PointLight(0xff0000,2,30);prl.position.copy(tipL);j.add(prl);
-  const pgl=new THREE.PointLight(0x00ff00,2,30);pgl.position.copy(tipR);j.add(pgl);
 
   j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});
-  j.scale.set(1.8,1.8,1.8);return j;
+  return j;
 }
+/* ═══════════════════ AIRCRAFT ═══════════════════ */
+// Everything the game knows about an aircraft the player can fly, one row each. Places on the
+// airframe are in its own units (x right, y up, z aft; drawn at JET_SCALE): the nozzles, a
+// wingtip (the right one, where the lights and the vapour are), and how far the cockpit sits from
+// where it was modelled. The rest are world metres and rates: the missile rail, the chase
+// camera and what it looks at, and the handling.
+const JET_SCALE=1.8,RAD=Math.PI/180,_v3=(x,y,z)=>new THREE.Vector3(x,y,z);
+const AIRCRAFT={
+  f22:{name:'F-22',build:createPlayerJet,nozzles:[_v3(.8,-.02,12.9),_v3(-.8,-.02,12.9)],tip:_v3(12.1,.32,5.6),seat:_v3(0,0,0),
+    rail:_v3(5,-1.7,-1),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
+    roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,armour:1}
+};
 // The spawn: 350 m over the sea at the origin, pointed along whichever of 24 headings has the
 // lowest ground in the next SPAWN_CLEAR_RANGE (about 18 s of flight), ties going to the one
 // nearest -z. With no input the jet glides down at about 3 degrees, and the old fixed -z heading
@@ -3312,8 +3317,20 @@ const SPAWN_QUAT=(()=>{let best=0,lowest=Infinity;
     for(let d=25;d<=SPAWN_CLEAR_RANGE;d+=25)top=Math.max(top,getGroundHeight(SPAWN_POS.x+dx*d,SPAWN_POS.z+dz*d));
     if(top<lowest){lowest=top;best=h}}
   return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),best)})();
-const playerJet=createPlayerJet();playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
-const player={minSpeed:40,maxSpeed:450,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
+// The jet the game flies is this group; the airframe inside it is whichever aircraft was chosen
+// (takeAircraft). The lamps stay with the group: a light that came and went would have every
+// material in the world compiled again.
+let plane=AIRCRAFT.f22;
+const hangar={},playerJet=new THREE.Group(),navLights=[0xff0000,0x00ff00].map(c=>new THREE.PointLight(c,2,30));
+playerJet.scale.setScalar(JET_SCALE);
+function takeAircraft(id){
+  if(!Object.hasOwn(AIRCRAFT,id))id='f22';
+  if(playerJet.userData.air)playerJet.remove(playerJet.userData.air);
+  plane=AIRCRAFT[id];const air=hangar[id]||(hangar[id]=plane.build(plane));playerJet.userData.air=air;playerJet.add(air);
+  Object.assign(playerJet.userData,air.userData);
+  navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)})}
+takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
+const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:MAX_MISSILE_AMMO,
   missileSide:1,fWasDown:false,flares:MAX_PLAYER_FLARES,flareCooldown:0,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
 
@@ -3326,7 +3343,7 @@ const player={minSpeed:40,maxSpeed:450,throttle:.3,velocity:new THREE.Vector3(0,
 // so that the panel clears the deck the canopy stands on.
 // Nothing here is nearer the eye than the camera's near plane (a metre; the airframe is drawn
 // at 1.8 times these units), and none of it takes shadows: the map's texels are nearly a metre.
-const COCKPIT_EYE=new THREE.Vector3(0,1.95,-4.6),JET_SCALE=playerJet.scale.x;
+const COCKPIT_EYE=new THREE.Vector3(0,1.95,-4.6);
 const cockpitMat=new THREE.MeshStandardMaterial({color:0x15181b,roughness:.82,metalness:.05,envMapIntensity:.30,side:THREE.DoubleSide});
 const cockpitRimMat=new THREE.MeshStandardMaterial({color:0x2a2f34,roughness:.5,metalness:.35,envMapIntensity:.5});
 // The panel's screens, drawn by drawPanel; the glass's symbols, by drawGlass.
@@ -4144,7 +4161,6 @@ function addKillNotification(sv,missiles,type){const sc=`+${sv}`,text=type&&type
 // dt: it makes the feel depend on the frame rate, and past k*dt = 2 it does not converge at
 // all but oscillates away, so one long frame throws whatever it is smoothing across the map.
 const smoothT = (k, dt) => 1 - Math.exp(-k * dt);
-const camOff=new THREE.Vector3(0,10.5,46),camLookOff=new THREE.Vector3(0,2.5,-32);
 const camPos=new THREE.Vector3(),camLook=new THREE.Vector3();let camInit=false;
 // Views. V changes between the chase camera and the cockpit. T turns either onto the target:
 // the chase camera moves to the far side of the jet from it, so both are in the picture, and in
@@ -4194,7 +4210,7 @@ function updateCamera(dt){
     }else{
       camSwing=false;
       // The pad's right stick looks round: it swings the camera about the jet.
-      const tP=camOff.clone(),tL=camLookOff.clone();
+      const tP=plane.camera.clone(),tL=plane.look.clone();
       head.yaw+=(-ctl.lookX*2.6-head.yaw)*smoothT(8,dt);head.pitch+=(-ctl.lookY*1.1-head.pitch)*smoothT(8,dt);
       if(Math.abs(head.yaw)+Math.abs(head.pitch)>.002){_camQ.setFromAxisAngle(_axisY,head.yaw).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch));tP.applyQuaternion(_camQ);tL.applyQuaternion(_camQ)}
       tP.applyQuaternion(playerJet.quaternion).add(jw);tL.applyQuaternion(playerJet.quaternion).add(jw);
@@ -4238,7 +4254,7 @@ const _gunAimAt=new THREE.Vector3(),_gunDir=new THREE.Vector3();
 const _hudEuler=new THREE.Euler();
 
 // Throttle sets the speed the jet is flying toward, and the guns fire at it plus the muzzle speed.
-function commandedSpeed(){return player.minSpeed+(player.maxSpeed-player.minSpeed)*player.throttle}
+function commandedSpeed(){return player.minSpeed+(plane.speed-player.minSpeed)*player.throttle}
 function findNearestEnemy(){let n=null,md=Infinity;for(const e of enemies){if(!e.alive)continue;const d=e.mesh.position.distanceTo(playerJet.position);if(d<md&&d<1500){md=d;n=e}}return n}
 // The target: what the seeker holds, else the one picked with Tab, else the nearest inside
 // 1,500 m. The gun sight, the round assist, the aim pull and the target box all go by this.
@@ -4343,12 +4359,12 @@ function gunSight(){
   return out;
 }
 
-// Roll: full rate in rad/s, how fast the rate follows the keys (1/s), and the share of the
-// rate left with the hull under 20 (the old per-frame damping gave about the same share).
-const ROLL_RATE=210*Math.PI/180,ROLL_RESPONSE=15,ROLL_DAMAGED=.63;
+// Roll: the full rate is the aircraft's (AIRCRAFT); here, how fast the rate follows the keys (1/s),
+// and the share of the rate left with the hull under 20 (the old per-frame damping gave about the same share).
+const ROLL_RESPONSE=15,ROLL_DAMAGED=.63;
 // Pitch and yaw, the same way. (They used to add 5.5 and 3 rad/s^2 and keep 92% a frame, which
 // at 60 fps comes to these rates and this response, and at 30 fps to 4% less.)
-const PITCH_RATE=60.4*Math.PI/180,YAW_RATE=33*Math.PI/180,STICK_RESPONSE=5,PITCH_DAMAGED=.66;
+const STICK_RESPONSE=5,PITCH_DAMAGED=.66;
 // One step of an axis: its rate approaches `to` at k per second, integrated exactly over the
 // step, so it responds the same at any frame rate. Returns the angle turned; the new rate is in
 // _axisRate.
@@ -4367,7 +4383,7 @@ function moveAim(dt){
   _mR.set(1,0,0).applyQuaternion(camera.quaternion);_mU.set(0,1,0).applyQuaternion(camera.quaternion);
   a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-mouse.dx*s)).applyQuaternion(_mQ.setFromAxisAngle(_mR,(settings.invert?1:-1)*mouse.dy*s));
   // A and D still turn the jet: they carry the aim round with them.
-  const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*YAW_RATE*dt));
+  const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*plane.yaw*dt));
   if(Math.abs(a.y)>AIM_STEEP){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
   _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   const off=_mF.angleTo(a);if(off>AIM_LEAD){_mW.crossVectors(_mF,a).normalize();a.copy(_mF).applyQuaternion(_mQ.setFromAxisAngle(_mW,AIM_LEAD))}
@@ -4386,13 +4402,13 @@ function flyToAim(){
   _mD.copy(mouse.aim).applyQuaternion(_mI);_mW.copy(mouse.rate).applyQuaternion(_mI);_mU.set(0,1,0).applyQuaternion(_mI);
   const pE=Math.atan2(_mD.y,-_mD.z),yE=Math.atan2(-_mD.x,-_mD.z),c=THREE.MathUtils.clamp;
   const axis=(err,sweep,rate,max)=>c((AIM_GAIN*err+sweep-AIM_GAIN*(rate-sweep)/STICK_RESPONSE)/max,-1,1);
-  ctl.pitch=axis(pE,_mW.x,player.pitchRate,PITCH_RATE);ctl.yaw=axis(yE,_mW.y,player.yawRate,YAW_RATE);
+  ctl.pitch=axis(pE,_mW.x,player.pitchRate,plane.pitch);ctl.yaw=axis(yE,_mW.y,player.yawRate,plane.yaw);
   // Across the nose, in the jet's frame (x right, y toward the canopy): the turn, less any part
   // of it that points down in the world, then gravity.
   const un=Math.hypot(_mU.x,_mU.y)||1,ux=_mU.x/un,uy=_mU.y/un;
   let tx=-(AIM_GAIN*yE+_mW.y)*AIM_TURN,ty=(AIM_GAIN*pE+_mW.x)*AIM_TURN;const down=Math.min(tx*ux+ty*uy,0);
   tx-=ux*down;ty-=uy*down;tx+=_mU.x*9.81;ty+=_mU.y*9.81;
-  ctl.roll=c(AIM_ROLL_GAIN*Math.atan2(-tx,ty)/ROLL_RATE,-1,1);
+  ctl.roll=c(AIM_ROLL_GAIN*Math.atan2(-tx,ty)/plane.roll,-1,1);
 }
 // This frame's stick, throttle and buttons, from whichever device has them.
 function readControls(dt){
@@ -4421,9 +4437,9 @@ function updatePlayer(dt){
   // degrees from wings level in 0.5 s. (Roll used to add 6.5 rad/s^2 and decay 7% a frame: 82 deg/s
   // at 60 fps, 80 at 30, and 1.3 s to 90 degrees, which made every gun solution late.)
   const hurt=player.hp<20;
-  const pitchStep=axisStep(player.pitchRate,ctl.pitch*PITCH_RATE*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
-  const yawStep=axisStep(player.yawRate,ctl.yaw*YAW_RATE,STICK_RESPONSE,dt);player.yawRate=_axisRate;
-  const rollStep=axisStep(player.rollRate,ctl.roll*ROLL_RATE*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
+  const pitchStep=axisStep(player.pitchRate,ctl.pitch*plane.pitch*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
+  const yawStep=axisStep(player.yawRate,ctl.yaw*plane.yaw,STICK_RESPONSE,dt);player.yawRate=_axisRate;
+  const rollStep=axisStep(player.rollRate,ctl.roll*plane.roll*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
   _qR.setFromAxisAngle(_axisZ,rollStep);
   _qP.setFromAxisAngle(_axisX,pitchStep);
   _qY.setFromAxisAngle(_axisY,yawStep);
@@ -4458,14 +4474,13 @@ function updatePlayer(dt){
   const burn=player.burner,lit=burn>.02;plumeUniforms.uBurn.value=burn;plumeUniforms.uPlumeTime.value=gameTime;
   // Combustion roughness, tens of hertz: a few percent of the length, not a random size a frame.
   const flick=1+.035*Math.sin(gameTime*151)+.025*Math.sin(gameTime*233+1.3);
-  const nL=playerJet.userData.nozzleL,nR=playerJet.userData.nozzleR;
   // Both cans share one glow material, so one write drives the pair.
   // Dull red at idle, orange at full dry thrust, white-hot past 1 in burner.
   nozzleGlowMat.color.setRGB(1,.30+.32*burn,.07+.22*burn).multiplyScalar(.10+1.1*player.throttle*player.throttle+5*burn);
   nozzleLinerMat.emissive.copy(nozzleGlowMat.color).multiplyScalar(.22);
   // Thrust vectoring - nozzles deflect opposite to pitch direction
   const tvAngle=THREE.MathUtils.clamp(-player.pitchRate*0.5,-.35,.35);
-  nL.rotation.x=tvAngle;nR.rotation.x=tvAngle;
+  for(const n of playerJet.userData.nozzles)n.rotation.x=tvAngle;
   for(const m of playerJet.userData.plumes){m.visible=lit;m.rotation.x=tvAngle;m.scale.set(1.3,1.3,(3.2+7.8*burn)*flick)}
 
   // Cannon (space). Rounds alternate between the two muzzles. One fired partway through
@@ -4519,7 +4534,7 @@ function updatePlayer(dt){
     else{lockTarget=null;lockProgress=0}
     if(lockTarget&&lockProgress>=1&&player.missileCooldown<=0){
       const launchSide=player.missileSide;
-      const mp=new THREE.Vector3(launchSide*5,-1.7,-1).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+      const mp=new THREE.Vector3(launchSide*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
       const launched=spawnMissile(mp,fwd.clone(),player.velocity,lockTarget,false,launchSide);
       if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;snd.missileLaunch(launched);
         if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}
@@ -4540,7 +4555,7 @@ function updatePlayer(dt){
   // Vapour off the wingtips above 3 g, thickening to 7: puffs 30 a second, each drawn out to the next.
   if(gForce>3){player.vapourT=(player.vapourT||0)+dt*30;const pull=Math.min((gForce-3)/4,1);
     while(player.vapourT>=1){player.vapourT-=1;for(const side of [-1,1]){
-      _tmpV1.set(side*12*1.8,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(player.velocity,-player.vapourT/30);
+      _tmpV1.set(side*plane.tip.x*JET_SCALE,0,0).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(player.velocity,-player.vapourT/30);
       const p=spawnP(emitters.vapour,_tmpV1,_xStill,.3+.5*pull,0xf4f6fa,.35+.35*pull,'smoke');
       if(p){p.alpha=.25+.45*pull;p.lift=0;p.grow=2.5;p.streak.copy(player.velocity).multiplyScalar(2/30)}}}}
 

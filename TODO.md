@@ -386,15 +386,14 @@ standard error:
 **Still open:**
 
 - **Difficulty.** The first playtest of all of it found the game plays a lot
-  better; whether it is now too easy is for play to say. The enemy flares'
-  chance and salvo count are the knobs (note that decoyed missiles can still
-  hit, so the chance does less than it reads), and enemies that survive one
-  missile or harder waves are the other ways. Measure against the "all of it"
-  column above.
+  better, and the person-like pilot found it much easier. It has since been
+  made harder and given three levels ("Reference: missions, enemy types and
+  difficulty" has the figures); whether that is right is for play to say. The
+  knobs are `ENEMY_LEAD`, `ENEMY_GUN_RANGE`, the rounds' spread, each type's
+  `msl` and `flares`, the wave ramp (`getWaveConfig`) and `DIFFICULTY`.
 - **A playtest** that no longer finds the enemies twitchy.
 
-**Done when:** the playtest agrees, and the difficulty has been decided and
-measured.
+**Done when:** the playtest agrees, on both.
 
 ### 2. Aim assist for the gun — P2
 
@@ -1276,6 +1275,12 @@ whichever of those other settings exist; they persist across a reload, and
 
 ### 13. Small things to keep in mind — P4
 
+- **Not tried by hand:** a real gamepad (the checks feed the game a made-up one),
+  its rumble, the mouse in Firefox and Safari, and what the new sounds are like
+  to hear.
+- **Bombers and frigates only appear in missions.** The endless waves have
+  fighters, interceptors and aces.
+
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
   cannon's sound reaches full rate in 0.3 s of real time while the barrels in
@@ -1360,11 +1365,12 @@ worth. `spawnEnemy(config, kind)` makes one.
 - *Interceptor*: 60 m/s faster, three quarters of the turn, attacks from 2,100 m
   with pairs of missiles 0.9 s apart, so that one salvo of flares does not
   answer both, and breaks away at 420 m.
-- *Ace*: twice a wave-1 fighter's hull, 12% more turn, six salvos of flares.
+- *Ace*: a hull of 90 where a fighter's is 40 (before what the wave adds), 12%
+  more turn, pairs of missiles, six salvos of flares.
 - *Bomber* (`flyBomber`): 110 m long, flies straight for the ship, releases one
-  missile and leaves; a tail turret inside 750 m.
+  missile and leaves; a tail turret inside 550 m, 2.8 s or more between bursts.
 - *Frigate* (`sailShip`): 190 m, under way at 6 m/s in water checked to be deep
-  enough; a turret inside 1,300 m and a missile every 8–13 s at a player above
+  enough; a turret inside 1,200 m and a missile every 8–13 s at a player above
   40 m. Flying into it is fatal. It burns and sinks over half a minute.
 
 A hit on a big one is tested against a line along its length (`touches`).
@@ -1382,7 +1388,41 @@ a row; `missions.mjs` picks it up.
 **Difficulty** (`DIFFICULTY`) scales four things: damage taken, how well enemies
 lead, the pauses between their bursts and missiles, and score.
 
-@@FIGURES@@
+**What it measured**, flown by the person-like pilot (see the next section for
+what that is worth). Survival, 15-minute runs, forced crashes left out:
+
+| level, controls | runs | game-minutes per death | wave reached at death (median, range) | kills per minute | gun kills per minute |
+|---|---|---|---|---|---|
+| before this (f8b8066), keys | 16 | 34 | 4 (1–5) | 1.46 ± 0.11 | 0.14 ± 0.02 |
+| PILOT, keys | 16 | 14 | 5 (3–6) | 2.11 ± 0.10 | 0.13 ± 0.03 |
+| PILOT, mouse | 8 | 12 | 6 (4–7) | 2.75 ± 0.13 | 0.90 ± 0.07 |
+| CADET, mouse | 4 | none in 60 | – | 2.17 ± 0.13 | 0.73 ± 0.07 |
+| ACE, mouse | 4 | 3.9 | 2 (1–6) | 3.43 ± 0.27 | 1.11 ± 0.15 |
+
+The first row is not quite like for like: those fights climbed without limit
+(27% of the time above 5 km, 31 km at the highest), and now they stay under
+6.2 km (`levelOff`). CADET and ACE are four runs each: enough to say the three
+levels are far apart, not by how much.
+
+Missions, at PILOT, won of flown:
+
+| mission | keys | mouse | median time to win, keys / mouse |
+|---|---|---|---|
+| First Contact | 8 of 8 | 8 of 8 | 86 s / 59 s |
+| Shield | 12 of 12 | 12 of 12 | 118 s / 104 s |
+| Fast Movers | 8 of 8 | 7 of 8 | 100 s / 68 s |
+| Sea Strike | 10 of 12 | 11 of 12 | 167 s / 150 s |
+| The Stream | 6 of 12 | 11 of 12 | 132 s / 119 s |
+| Black Squadron | 6 of 8 | 5 of 8 | 357 s / 133 s |
+
+Two lessons from getting there. **When a mission looks too hard, see what kills
+the pilot first**: Sea Strike read 1 win in 8 with the keys, and all seven losses
+were into the ground. In the two traced, the test pilot had rolled on its back at
+400 m to turn round and pulled into the sea; once it turned back level it won 10
+of 12 with nothing about the ship changed. **And count the damage by who did
+it**: The Stream was won 1 time in 16, and in the flights lost that were counted
+the bombers' tail guns had taken 25 to 90 of the hull and the escort's missiles
+30 to 60, so those two were what changed.
 
 ---
 
@@ -1413,6 +1453,12 @@ how the game plays is measured with it:
   aircraft itself, not a lead marker) is near the aim point under 1,500 m, keeps
   holding while the lock diamond shows, and lets go when it sees none or sees
   the launch.
+- With `--mouse` it moves the game's mouse aim instead, with the same delay and
+  noise, no faster than a hand does.
+- In a mission it picks its target from the markers, as with TAB: a fighter close
+  by, then the bomber nearest the ship it is guarding, then a ship. It attacks a
+  ship in runs, in from 2.6 km and out again, and turns back level, not over the
+  top, when it is low.
 
 `.github/tools/track.mjs` calibrates it against one target flying a straight
 line, its AI skipped altogether (`straightTargets` in `lib.mjs`; moving a
@@ -1448,8 +1494,10 @@ review, 15-minute runs; kills per minute is the mean of the runs with its
 standard error. "All" is the game after the first five playability changes;
 the two rows after that are `main` after them and the game after the next three
 ("Enemies fly twitchily", "Aim assist for the gun", with the fight held at a
-sane altitude: see "Where the fight is"); the last two are before and after the
-new explosions, smoke, contrails and impact sounds. The first figure is the
+sane altitude: see "Where the fight is"); the next two are before and after the
+new explosions, smoke, contrails and impact sounds; the last two are survival
+with the enemy types and the harder waves ("Reference: missions, enemy types and
+difficulty"). The first figure is the
 author's campaign; where a reviewer re-ran a variant independently, theirs
 follows after a slash.
 
@@ -1469,6 +1517,8 @@ follows after a slash.
 | then the enemy flight model, flares and aim pull | 16 | 1.48 ± 0.11 | 33 in 4 h | 8.23% | 0 | 7 of 21 inside 10 s |
 | the same rules with the rendering fixed (d3f8e1d), re-run | 16 | 1.27 ± 0.13 | 27 in 4 h | 7.84% | 0 | 14 of 18 inside 10 s |
 | then the new explosions, smoke, contrails and impact sounds | 16 | 1.46 ± 0.11 | 33 in 4 h | 9.16% | 0 | 13 of 23 inside 10 s |
+| then enemy types, new waves and a harder PILOT | 16 | 2.11 ± 0.10 | 32 in 4 h | 7.37% | 0 | 12 of 33 inside 10 s |
+| the same, flown with the mouse | 8 | 2.75 ± 0.13 | 107 in 2 h | 12.55% | 0 | 15 of 18 inside 10 s |
 
 The two campaigns agree in direction more often than in size, and the same
 game differs between them by up to 0.2 kills a minute. Read accordingly:

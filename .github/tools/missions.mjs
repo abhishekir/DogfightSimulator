@@ -8,7 +8,8 @@
  * the jet and wins at the last; the end screen says so, the medal is stored, and a click goes on
  * to the next mission. Being shot down, and having the ship sunk where there is one, each lose it
  * and store nothing. Bombers left alone reach the ship and fire, three hits sink her, and a
- * bomber that has fired goes home and does not hold the phase up. Frigates are on open water.
+ * bomber that has fired goes home and does not hold the phase up. Frigates are on open water,
+ * even when there is none near the player.
  *
  * --fly has the person-like pilot (person.mjs) fly each mission named, `runs` times over, and
  * reports how often it wins, how long it takes, the hull left, and what lost it. It fails only
@@ -16,12 +17,14 @@
  */
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { openGame, stepper, arg, flag, outDir } from './lib.mjs';
+import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 import { installPerson, PERSON } from './person.mjs';
 
 const FLY = arg('fly', null), RUNS = Number(arg('runs', 6)), LEVEL = arg('level', 'pilot'), TAG = arg('tag', null);
+// With __dry set there is no open water near the player, as far inland.
+const SEA = 'function findSea(x0,z0,r0,r1=9000){';
 async function open() {
-  const g = await openGame({ transform: stepper, viewport: { width: 1280, height: 720 } });
+  const g = await openGame({ transform: h => stepper(splice(h, SEA, SEA + 'if(window.__dry&&r0===0)return null;')), viewport: { width: 1280, height: 720 } });
   await g.page.waitForFunction(() => window.__g, null, { timeout: 90000 });
   await g.page.evaluate(level => { window.__g.snd.init = () => {}; window.__g.settings.difficulty = level; }, LEVEL);
   return g; }
@@ -97,6 +100,9 @@ async function rules(p, mine) {
     check(`${d.id}: being shot down loses it`, s.end === 'dead' && s.screen && s.title === 'AIRCRAFT DESTROYED' && !Object.keys(s.medals).length, `${s.end}, "${s.title}"`);
     await p.evaluate(() => document.getElementById('game-over').click()); s = await state();
     check(`${d.id}: and a click flies it again`, s.name === d.id && !s.over && !s.screen, `flying ${s.name}`);
+    if (/frigate/.test(d.phases[0])) { await p.evaluate(i => { window.__dry = true; window.__g.launch(i); }, i); await step(6);
+      const a = await state(); await p.evaluate(() => { window.__dry = false; });
+      check(`${d.id}: far inland, the ship is put to sea all the same`, a.foes === d.phases[0] && a.wet, a.foes); }
     if (!d.ally) continue;
     // Left alone, the bombers get there. The player waits out of the way.
     const wait = () => p.evaluate(() => { const G = window.__g, seen = []; let t = 0, hp = 100;

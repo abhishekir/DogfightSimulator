@@ -128,7 +128,7 @@ export const straightTargets = html => splice(html,
  * `errors`, a Map of everything the page reported as broken (uncaught exceptions, console
  * errors, WebGL errors, failed requests) with a count for each.
  */
-export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, args = [] } = {}) {
+export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, scale = 1, args = [] } = {}) {
   const page = arg('page', join(ROOT, 'index.html'));
   const html = transform(await readFile(page, 'utf8'));
   const { chromium } = await import(process.env.SMOKE_PLAYWRIGHT || 'playwright');
@@ -136,7 +136,7 @@ export async function openGame({ transform = h => h, viewport = { width: 640, he
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
     '--ignore-gpu-blocklist', '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...args] });
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale });
   if (VENDOR) {
     if (!existsSync(VENDOR)) throw new Error(`SMOKE_VENDOR_DIR does not exist: ${VENDOR}`);
     await context.route('https://cdn.jsdelivr.net/npm/three@*/**', route => {

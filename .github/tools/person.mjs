@@ -127,6 +127,10 @@ export function installPerson(C) {
     else { m.subVectors(target.mesh.position, jet.position); const off = m.normalize().dot(fwd);
       if (P.out) P.out = s.range < C.shipRun; else if (s.range < 550 || (s.range < 1100 && off < .4)) P.out = true;
       if (P.out) { m.multiplyScalar(-1).setY(0).normalize(); m.y = clamp((350 - s.agl) / 700, .5); s.outward = m.normalize().applyQuaternion(qi).clone(); s.outward.jet = true; } }
+    // Turning back in, low over the water, it turns level: rolling on its back to pull through is
+    // how it used to fly into the sea.
+    if (s.ship && !P.out) { m.subVectors(target.mesh.position, jet.position); const h = wrap(Math.atan2(m.x, m.z) - Math.atan2(fwd.x, fwd.z));
+      if (Math.abs(h) > .5 && s.agl < 900) { const a = Math.atan2(fwd.x, fwd.z) + clamp(h, 1.2); s.outward = m.set(Math.sin(a), clamp((350 - s.agl) / 700, .3), Math.cos(a)).normalize().applyQuaternion(qi).clone(); s.outward.jet = true; } }
     if (s.ship) { s.clear = Infinity; for (let t = .5; t <= 4; t += .5) { v.copy(pl.velocity).multiplyScalar(t).add(jet.position); s.clear = Math.min(s.clear, v.y - G.ground(v.x, v.z)); } }
     s.cue = cue; s.ring = ring; s.onScreen = onScreen(mark);
     // The target box, apart from the mark: it is what a missile lock is judged by, and with a

@@ -41,6 +41,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .go{padding:7px 18px;border:1px solid rgba(120,200,230,.35);border-radius:3px;letter-spacing:.08em;background:rgba(8,24,36,.6)}
 .row{display:flex;gap:10px}
 @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+/* A big window gets big screens, not small ones in the middle of it. */
+@media (min-width:1600px) and (min-height:950px){.overlay>.in{zoom:1.3}}
+@media (min-width:2300px) and (min-height:1250px){.overlay>.in{zoom:1.7}}
 @media (max-width:900px){#missions{grid-template-columns:repeat(2,1fr)}.card p{min-height:0}}
 @media (max-width:520px){.controls-box td,.controls-box th{padding-right:8px;white-space:normal}}
 #hud{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10}
@@ -4451,7 +4454,8 @@ function enemyPositioningSpeed(e,dist,baseMultiplier,catchupWeight){
 // how well their guns lead and how tightly they group (`aim`), how long they wait between
 // attacks (`pace`), and what a kill is worth.
 const DIFFICULTY={cadet:{name:'CADET',dmg:.5,aim:.7,pace:1.6,worth:.75},pilot:{name:'PILOT',dmg:1,aim:1,pace:1,worth:1},ace:{name:'ACE',dmg:1.5,aim:1.25,pace:.65,worth:1.5}};
-const DIFF=()=>DIFFICULTY[settings.difficulty]||DIFFICULTY.pilot;
+if(!Object.hasOwn(DIFFICULTY,settings.difficulty))settings.difficulty='pilot';   // a save from another version
+const DIFF=()=>DIFFICULTY[settings.difficulty];
 // A mission is a list of phases, each a set of enemies to destroy, resupplied between them; the
 // last one cleared wins it. `level` is the wave whose pilots and aircraft they match. With
 // `ally`, a frigate of ours lies near the start and the bombers are making for her: each that
@@ -4467,7 +4471,7 @@ const MISSIONS=[
   {id:'strike',name:'SEA STRIKE',brief:'Two enemy frigates hold the channel. Sink both. Their missiles need height to find you, so go in low.',par:300,
     phases:[{say:'SINK THE FRIGATE',level:2,foes:{frigate:1,fighter:2}},{say:'SINK THE SECOND FRIGATE',level:3,foes:{frigate:1,interceptor:1}}]},
   {id:'stream',name:'THE STREAM',brief:'Six bombers in two waves, and this time they have an escort. Hold the line for Resolute.',par:300,ally:'RESOLUTE',
-    phases:[{say:'STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:1}},{say:'SECOND WAVE: STOP THE BOMBERS',level:3,foes:{bomber:3,interceptor:1}}]},
+    phases:[{say:'STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:1}},{say:'SECOND WAVE: STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:2}}]},
   {id:'black',name:'BLACK SQUADRON',brief:'Their best pilots, in black jets with gold fins. Nobody has come back from meeting them.',par:330,
     phases:[{say:'CLEAR THE SCREEN',level:3,foes:{fighter:3}},{say:'THE FIRST ACE',level:4,foes:{ace:1,interceptor:2}},{say:'BLACK SQUADRON',level:5,foes:{ace:3}}]}];
 // Which the next launch flies: an index into MISSIONS, or -1 for the endless waves.
@@ -4505,7 +4509,7 @@ function nextPhase(){
   for(const kind in ph.foes)for(let i=0;i<ph.foes[kind];i++){let at=null;const type=ENEMY_TYPES[kind];
     if(kind==='bomber')at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(big-1)/2)*330).setY(1000+Math.random()*250);
     else if(big)at=from.clone().addScaledVector(dir,BOMBER_FROM-900).addScaledVector(across,(i-.5)*500).setY(1500+i*120);
-    else if(type.ship)at=findSea(playerJet.position.x+_fwd.x*4200,playerJet.position.z+_fwd.z*4200,0);
+    else if(type.ship)at=findSea(playerJet.position.x+_fwd.x*4200,playerJet.position.z+_fwd.z*4200,0)||findSea(0,0,500);   // inland, with no sea in reach: the strait the mission began over
     m.queue.push({kind,wc,at})}
 }
 const BOMBER_FROM=12000;
@@ -4698,7 +4702,7 @@ function flyBomber(e,dt,dist,toPN){
   else if(e.dropped&&(d<1500||p.distanceTo(mission&&mission.ally?mission.ally.mesh.position:p)>6500)){e.left=true;return}
   _bmT.copy(goal);_bmT.y=e.cruise;if(_bmT.distanceTo(p)<800)_bmT.addScaledVector(_eFwd,800);
   flyEnemy(e,_bmT,dt,.6);
-  turret(e,dist,toPN,700,.12,_eFwd.dot(toPN)<.35,-34,4,1.9);
+  turret(e,dist,toPN,550,.12,_eFwd.dot(toPN)<.35,-34,4,2.8);
 }
 // A frigate: slow ahead while the water lasts, guns inside 1,200 m, and a missile every eight to
 // thirteen seconds at anything from 900 m to 4 km, up off the deck and over.
@@ -5232,9 +5236,12 @@ function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally;
 // the bombers, frigates and aces that are further off than the target box reaches.
 const HUD_ALLY='#6db8ff',_mk=new THREE.Vector3();
 function drawMarkers(w,h,boxed){
+  const names=[];   // [x, y, half width] of those written: one that would print over another is left out
   const mark=(at,color,text,up)=>{_mk.copy(at);_mk.y+=up;const d=_mk.distanceTo(playerJet.position),p=hudPoint(_mk,w,h);if(!p||p.x<8||p.x>w-8||p.y<8||p.y>h-8)return;
     hud.strokeStyle=hud.fillStyle=color;hud.lineWidth=1.5;hud.beginPath();hud.moveTo(p.x,p.y+7);hud.lineTo(p.x-7,p.y);hud.lineTo(p.x,p.y-7);hud.lineTo(p.x+7,p.y);hud.closePath();hud.stroke();
-    hud.font=HF[12];hud.textAlign='center';hud.fillText(`${text} ${d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km'}`,p.x,p.y-13);hud.textAlign='left'};
+    const t=`${text} ${d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km'}`,hw=t.length*3.7;
+    if(names.some(n=>Math.abs(n[0]-p.x)<n[2]+hw&&Math.abs(n[1]-p.y)<14))return;names.push([p.x,p.y,hw]);
+    hud.font=HF[12];hud.textAlign='center';hud.fillText(t,p.x,p.y-13);hud.textAlign='left'};
   if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
   for(const e of enemies)if(e.alive&&e!==boxed&&(e.type.big||e.type===ENEMY_TYPES.ace))mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
 // The cockpit's combining glass. Its symbols lie on what they stand for: each is put where the
@@ -5478,9 +5485,15 @@ function drawHUD(){
   // are their origins. No text in them is under 12 units: at 720p that is 16.5 px, the size a
   // playtest settled on.
   hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
-  hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-HUD_LH,HUD_PW,HUD_LH);
-  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SPEED',12,-121);hud.fillText('ALTITUDE',102,-121);
-  hud.fillText('THR',12,-59);hud.fillText('MSL',12,-42);hud.fillText('FLR',12,-25);hud.fillText('SKR',12,-8);
+  // In the cockpit the glass and the instrument panel have all of the left one but the seeker's
+  // line, so that is all it shows, until the head turns away from them.
+  const ahead=inside&&Math.abs(head.yaw)<.45&&Math.abs(head.pitch+HEAD_DOWN)<.35,lh=ahead?22:HUD_LH;
+  const empty=player.missileAmmo<=0,blink=rackEmptyFlash>0&&Math.floor(rackEmptyFlash*6)%2===0;
+  hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-lh,HUD_PW,lh);
+  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SKR',12,-8);
+  if(!ahead){
+  hud.fillText('SPEED',12,-121);hud.fillText('ALTITUDE',102,-121);
+  hud.fillText('THR',12,-59);hud.fillText('MSL',12,-42);hud.fillText('FLR',12,-25);
   hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;hud.beginPath();hud.moveTo(12,-76);hud.lineTo(178,-76);hud.stroke();
   // velocity is in m/s: knots for the readout, Mach from the raw figure.
   const alt=Math.round(playerJet.position.y),mps=player.velocity.length();
@@ -5494,13 +5507,12 @@ function drawHUD(){
   // The missile rack and the flare salvos, a pip each, and under them what the seeker is doing
   // while F is held. An empty rack blinks for 2 s when it empties and whenever F is pressed
   // with none left.
-  const empty=player.missileAmmo<=0,blink=rackEmptyFlash>0&&Math.floor(rackEmptyFlash*6)%2===0;
   for(let i=0;i<MAX_MISSILE_AMMO;i++){hud.fillStyle=i<player.missileAmmo?HUD_TXT:HUD_FAINT;hud.fillRect(42+i*9,-51,6,9)}
   for(let i=0;i<MAX_PLAYER_FLARES;i++){hud.fillStyle=i<player.flares?HUD_TXT:HUD_FAINT;hud.fillRect(42+i*9,-34,6,9)}
   hud.textAlign='right';hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(player.throttle*100)}%`,180,-59);
   hud.fillStyle=empty?(blink?'transparent':HUD_BAD):HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-42);
   hud.fillStyle=player.flares>0?HUD_TXT:HUD_BAD;hud.fillText(`${player.flares}`,180,-25);
-  hud.textAlign='left';
+  hud.textAlign='left'}
   let sk=ctl.by==='mouse'?'RIGHT BTN TO LOCK':ctl.by==='pad'?'HOLD X TO LOCK':'HOLD F TO LOCK';hud.fillStyle=HUD_DIM;
   if(empty){sk='NO MISSILES';hud.fillStyle=blink?'transparent':HUD_BAD}
   else if(seekerState==='search'){sk='SEARCHING';hud.fillStyle=HUD_TXT}

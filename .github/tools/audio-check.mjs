@@ -23,6 +23,10 @@
  *    against water, an enemy's guns heard over the engine from where it opens fire, the rate
  *    limit, one voice per thing struck, travel time to a moving listener, and render cost;
  *  - the limiter catches stacked peaks and is transparent below threshold; volume and mute;
+ *  - the cockpit view: the engine, the cannon and a blast come through the canopy quieter and
+ *    duller, the cannon still clear over the engine, the headset's tones unchanged, the change
+ *    made in a tenth of a second or so without a click, and the camera's jump between the two
+ *    views not heard as motion;
  *  - regressions this code has actually had: the cannon fusing into a 100 Hz tone (energy
  *    piled below 250 Hz, waveform periodic at the round spacing), the seeker as a pure
  *    tone, the baked filter helper giving low-pass coefficients for a high-pass, and a
@@ -122,6 +126,27 @@ const m = await p.evaluate(async (render) => {
   const idle = (s) => s.update(0.7, 300, false, 0, false, FR, -1, 0);
   const fake = (x, y, z, vx = 0, vy = 0, vz = 0) => ({ position: new THREE.Vector3(x, y, z), userData: { active: true, vel: new THREE.Vector3(vx, vy, vz) } });
   const r = { levels: {} }, L = r.levels;
+
+  // ---- the cockpit view ----
+  { // The cabin's own hush is taken out, except where it is what is measured.
+    const inside = { setup: s => s.setInterior(true, true) }, cut = b => 100 - b.bands[0] - b.bands[1], c = r.cabin = {};
+    const quiet = drive => (s, t) => { if (!s.__quiet) { s.__quiet = true; s.cabinGain.disconnect(); } drive(s, t); };
+    const burst = (s, t) => { const on = t >= 0.2 && t < 1.8; s.update(0.7, 300, on, 0, false, FR, -1, on ? 1 : 0); };
+    const blast = (s, t) => { idle(s); if (Math.abs(t - 0.1) < FR / 2) s.explosion(new THREE.Vector3(0, 0, -300), 1); };
+    const lock = s => s.update(0.7, 300, false, 1, false, FR, 0.8, 0), eng = s => idle(s);
+    for (const [name, bus, secs, drive, t0, t1] of [['engine', 'engines', 3, eng, 1, 3], ['cannon', 'weapons', 2.4, burst, 0.6, 1.7], ['blast', 'world', 4, blast, 0.9, 2.5], ['headset', 'cockpit', 2, lock, 0.6, 2]]) {
+      const o = measure((await run(bus, secs, drive)).buf, t0, t1), i = measure((await run(bus, secs, quiet(drive), inside)).buf, t0, t1);
+      c[name] = { outside: o.dBA, inside: i.dBA, drop: +(o.dBA - i.dBA).toFixed(1), above1k: [cut(o), cut(i)].map(v => +v.toFixed(1)) }; }
+    // The hush alone, against the engine heard inside.
+    c.hush = +(measure((await run('none', 3, eng, inside)).buf, 1, 3).dBA - c.engine.inside).toFixed(1);
+    // V at 1 s: how much of the engine's drop is there 0.15-0.35 s after it, against the same
+    // render without V (the engine's own noise wobbles by 2 dB), and the largest step between
+    // neighbouring samples in the change against the largest before it.
+    const press = on => run('engines', 1.6, quiet((s, t) => { if (on && t >= 1 && !s.interior) s.setInterior(true); idle(s); })), { buf } = await press(true), without = (await press(false)).buf, d = buf.getChannelData(0);
+    const step = (a, b) => { let m = 0; for (let i = Math.floor(a * SR); i < b * SR; i++) m = Math.max(m, Math.abs(d[i] - d[i - 1])); return m; };
+    c.at200ms = +((measure(without, 1.15, 1.35).dBA - measure(buf, 1.15, 1.35).dBA) / c.engine.drop).toFixed(2); c.click = +(step(0.98, 1.3) / step(0.5, 0.98)).toFixed(2);
+    // The camera goes from 46 m behind the jet to its cockpit as the view changes, at 300 m/s.
+    const v = []; await run('world', 1, (s, t, cam) => { idle(s); cam.position.z -= 300 * FR; if (Math.abs(t - 0.5) < FR / 2) { cam.position.z -= 46; s.setInterior(true); } v.push(s.listenerVel.length()); }); c.listenerSpeed = +Math.max(...v).toFixed(0); }
 
   // ---- levels ----
   for (const thr of [0.3, 0.7, 1]) L[`engine ${thr * 100}%`] = measure((await run('engines', 4, s => s.update(thr, 150 + thr * 300, false, 0, false, FR))).buf, 1, 4);
@@ -487,6 +512,14 @@ check('20 stacked point-blank blasts do not clip (peak under -0.5 dBFS)', m.twen
 check('the limiter is transparent below threshold (within 0.5 dB)', Math.abs(m.limiterTransparency) < 0.5, m.limiterTransparency);
 check('half volume is about -12 dB (applied squared)', within(m.halfVolume, -13.5, -10.5), m.halfVolume);
 check('mute is silent', m.mutedPeak < -100, m.mutedPeak);
+console.log('\nthe cockpit view');
+const cab = m.cabin;
+check('inside, the engine is 6..12 dB quieter and has lost most of what it had above 1 kHz', within(cab.engine.drop, 6, 12) && cab.engine.above1k[1] < cab.engine.above1k[0] * 0.4, cab.engine);
+check('the cannon and a blast are muffled too, less than the engine, and the cannon stays over it', within(cab.cannon.drop, 2, cab.engine.drop) && within(cab.blast.drop, 1.5, cab.engine.drop) && cab.cannon.above1k[1] < cab.cannon.above1k[0] * 0.8 && cab.cannon.inside > cab.engine.inside + 4, { cannon: cab.cannon, blast: cab.blast });
+check('the headset is as loud as outside (within 0.5 dB)', Math.abs(cab.headset.drop) < 0.5, cab.headset);
+check('the cabin\'s own hush is 2..12 dB under the engine heard there', within(-cab.hush, 2, 12), cab.hush);
+check('most of the change is made 0.2 s after V, with no click in it', cab.at200ms > 0.7 && cab.click < 1.3, [cab.at200ms, cab.click]);
+check('the camera\'s jump into the cockpit is not heard as motion (the listener never passes its 300 m/s)', cab.listenerSpeed < 310, cab.listenerSpeed);
 console.log('\nregressions');
 check('gun: under 15% of its energy below 250 Hz (was 80% when it sounded like a fart)', m.levels['gun burst'].bands[0] < 15, m.levels['gun burst'].bands);
 check('gun: waveform not periodic at the round spacing (was 0.78)', Math.abs(m.gunWaveformPeriodicity) < 0.3, m.gunWaveformPeriodicity);

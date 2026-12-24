@@ -10,7 +10,8 @@
  *
  * Every tool takes `--page <file>` to test another copy of the game instead of
  * index.html, which is how a before/after comparison is done: check out the old file
- * somewhere and point a run at it.
+ * somewhere and point a run at it. Every tool also takes `--view cockpit`, to start in the
+ * cockpit view instead of behind the jet.
  */
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -129,6 +130,9 @@ export async function openGame({ transform = h => h, viewport = { width: 640, he
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
     '--ignore-gpu-blocklist', '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...args] });
   const context = await browser.newContext({ viewport });
+  // The view the game starts in, as it remembers the player's choice itself.
+  const view = arg('view', null);
+  if (view) await context.addInitScript(v => { try { localStorage.setItem('skystrike.view', v); } catch {} }, view);
   if (VENDOR) {
     if (!existsSync(VENDOR)) throw new Error(`SMOKE_VENDOR_DIR does not exist: ${VENDOR}`);
     await context.route('https://cdn.jsdelivr.net/npm/three@*/**', route => {

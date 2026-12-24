@@ -23,6 +23,7 @@ Open `index.html` in any WebGL2 browser. Click to start.
 | `A` / `D` | Yaw |
 | `Space` | Cannon |
 | `F` (hold) | Acquire lock; the missile launches on lock |
+| `V` | Cockpit view / chase view |
 | `−` / `+` | Volume |
 | `M` | Mute |
 | `Esc` | Pause |
@@ -102,6 +103,7 @@ as a single artefact.
 | Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
 | Aircraft | Two lofted airframes — player twin-fin chined fighter, hostile tailless canard delta |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
+| Cockpit | A second view, on `V`: clear canopy, flight symbols on the HUD's glass that stay on the world behind it, working displays, everything outside heard muffled |
 | Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water, explosions with terrain echo |
 
 The sound levels were set by offline measurement, not by ear; `TODO.md` has

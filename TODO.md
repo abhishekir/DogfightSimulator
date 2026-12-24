@@ -34,7 +34,7 @@ point there instead of repeating it.
   file's line count, something has rewritten the file in the other convention
   and the diff is no longer reviewable.
 - **Post chain** (`EffectComposer`): scene render, then the volumetric cloud
-  pass, then `EffectsPass`, then bloom, output, FXAA, and a grade pass that does
+  pass, then `EffectsPass`, then `CockpitPass` (only in the cockpit view), then bloom, output, FXAA, and a grade pass that does
   lens falloff, lateral chromatic aberration, an S-curve and grain. The cloud
   pass is inserted at index 1 so sunlit cloud edges bloom with everything else.
   `EffectsPass` draws the effects layer (everything transparent that writes no
@@ -179,7 +179,9 @@ Where the gameplay lives, for anyone changing how the game plays:
   it, so the guns never pointed at the middle of the screen: the old fixed
   reticle was 3–5° off the gun line, and a target held in it was missed beyond
   about 250 m. `GUN_MUZZLE_SPEED`, `GUN_ROUND_LIFE`, `GUN_HIT_RADIUS` and
-  `GUN_ORIGIN` are the ballistics the sight and the cannon share.
+  `GUN_ORIGIN` are the ballistics the sight and the cannon share. All of this is
+  the same from the cockpit (V), where part of it is drawn on the HUD's glass:
+  see "Reference: the cockpit view".
   Round assist: a round fired while the lead point is within `GUN_ASSIST` (1.5°)
   of the nose leaves aimed at the lead point. The cannon and the cue go by one
   rule, `gunAssisted(gunSolution(target))`, and the sight's ring is the larger
@@ -243,6 +245,9 @@ diff. What worked during the rendering overhaul:
 - For an enemy's model or its damage smoke, `.github/tools/damage.mjs`: how
   large a mark each damage stage makes on the screen at 1 km, and how much of
   the target its smoke hides in a tail chase.
+- For the cockpit view, `.github/tools/cockpit.mjs`: that the canopy is clear
+  and needs no sorting, and that the HUD's symbols stay on the world. Every other
+  tool takes `--view cockpit` to do its checks from inside.
 - For contrails, `.github/tools/contrails.mjs`: from how far a trail is seen
   against how far the aircraft is, and that it hides no target in a tail chase.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
@@ -962,27 +967,7 @@ false` is the fallback. This cannot be done in a headless container.
 one integrated and one discrete GPU, and a default for `USE_VOLUMETRIC_CLOUDS`
 is chosen from it.
 
-### 5. Cockpit view — P3
-
-There is one chase camera (`camOff`, `camLookOff`) and nothing else. A cockpit
-or virtual-cockpit view would change how the game reads more than any other
-single addition, and the canopy, coaming and instrument shroud geometry are
-already modelled. Before starting:
-
-- The canopy is deliberately opaque (`canopyMat`) so the chase camera never
-  sorts through it. A cockpit view needs it genuinely transparent, which means
-  dealing with the sort order that decision was avoiding.
-- The HUD is drawn to a 2D canvas overlay. A cockpit view wants it projected
-  onto a combining glass in world space instead, or it will look pasted on.
-- A view toggle needs the camera smoothing to stay frame-rate independent; use
-  `smoothT`, never `lerp(a, b, k * dt)`.
-- The listener follows the camera, so the player's own engine — dry, heard from
-  the chase position — wants a muffled, interior variant in the cockpit.
-
-**Done when:** a key toggles views, the canopy is transparent from inside
-without sorting artefacts, and the HUD sits on the combiner.
-
-### 6. The player's jet does not look like an F-22 — P3
+### 5. The player's jet does not look like an F-22 — P3
 
 The first playtest found the player's aircraft still does not look like an
 F-22, in its shape or in how its control surfaces move. What
@@ -1048,7 +1033,7 @@ What to do:
   (`scene.mjs` or a script like it).
 - The smoke test, the soak and the gunsight check pass.
 
-### 7. Battle damage on the airframe — P3
+### 6. Battle damage on the airframe — P3
 
 Enemies now go through four damage models and trails ("Reference: enemy
 damage"). What is left:
@@ -1070,7 +1055,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 8. Time of day — P3
+### 7. Time of day — P3
 
 The sun direction is a module-scope constant, and a good deal of tuning assumes
 it: `uCloudShadowOffset` is computed once from it at load, the terrain's
@@ -1095,7 +1080,7 @@ would be worth a lot and avoids most of the dynamic-shadowing problem.
 each, the sky, the water's specular, the cloud lighting and the terrain's
 shadowing all agree with where the sun is.
 
-### 9. Wingtip vortices and contrail polish — P3
+### 8. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** exists in `updatePlayer` under `// Wing vapor`: above 3 G it
 spawns pale smoke particles at both wingtips. It is a puff emitter, not a
@@ -1114,7 +1099,7 @@ contrails"). Remaining:
 **Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
 grows smoothly with G, and the wingtip positions come from the wing geometry.
 
-### 10. More aircraft: sixth-generation designs — P3
+### 9. More aircraft: sixth-generation designs — P3
 
 Do this last of the large features, once the gameplay and graphics tasks above
 are settled.
@@ -1168,7 +1153,7 @@ are assigned.
 its own silhouette and handling, and the soak, the UI test and the smoke test
 pass with each.
 
-### 11. The flight model allows 30+ G — P4 (decision)
+### 10. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1216,7 +1201,7 @@ setting ("Settings screen"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 12. Settings screen — P4
+### 11. Settings screen — P4
 
 There is none. Volume and mute are keys only (`-`/`+`, `M`). Graphics options
 (`USE_VOLUMETRIC_CLOUDS`, pixel ratio) are constants in the source. Settings
@@ -1243,7 +1228,7 @@ sets volume, mute, the graphics options and whichever of those other settings
 exist; they persist across a reload as volume does now, and `ui-test.mjs`
 covers them.
 
-### 13. Cloud and water quality — P4
+### 12. Cloud and water quality — P4
 
 - The cloud march is half resolution (`CLOUD_SCALE = 0.5`) and resolved with a
   four-tap rotated-grid blur. Temporal reprojection would do better if anyone
@@ -1252,7 +1237,7 @@ covers them.
   mirrored camera can see; everything off-screen falls back to the analytic sky
   plus the analytic cloud tint. Look for the seam at grazing angles.
 
-### 14. Small things to keep in mind — P4
+### 13. Small things to keep in mind — P4
 
 - **Below 20 fps, game time runs slow but audio does not.** `dt` is clamped to
   0.05 s, so the simulation slows while the audio clock keeps real time; the
@@ -1432,6 +1417,16 @@ ducked with them would duck itself), and held fire pulls the engine bus to
 0.75 (`fireDuck`). Volume is `-`/`+` (tenths, applied squared), mute is `M`,
 both persisted in `localStorage`. Hiding the tab pauses the game, which
 suspends the audio clock.
+
+**In the cockpit view** every bus but the headset's passes a low-pass and a level
+(`cabin()`, `setInterior`): the engine 400 Hz and 0.6, the cannon 1,200 Hz and
+0.7, the world 900 Hz and 0.7. Measured, the engine drops 8 dBA and loses all it
+had above 1 kHz, the cannon drops 5.6 and a blast 300 m off 2.8, so the cannon
+and the enemies stand further clear of the engine than outside. (At 700 Hz and
+0.8, the first guess, the engine dropped under 3 dB: most of its energy is below
+250 Hz, so a gentle low-pass does almost nothing.) `_setupCabin` adds a quiet hush
+3 dB under the engine, heard only inside. The change takes about 0.2 s; outside,
+the filters sit at the Nyquist rate and the mix is what it was.
 
 **Positional audio.** `snd.updateListener(camera, dt)` runs once per frame after
 the camera moves. A world-space sound is built in three steps:
@@ -1656,6 +1651,51 @@ by an enemy at 3,000 m, aircraft / trail, least and most over six views
 Two seconds after a real spawn, 1.6-2.3 km out: 0-4 / 36-180. "Changed" means by
 over 16 of 255 in some channel; nobody has judged by eye how early they notice
 one. The cost on a real GPU is unmeasured.
+
+## Reference: the cockpit view
+
+V changes between the chase view and the cockpit, except while paused; the choice
+is kept in `localStorage`. A crash is always seen from outside, and a restart goes
+back to the view the player chose. Nothing in the simulation depends on the view.
+
+- **The camera** is the pilot's eye (`COCKPIT_EYE`), fixed to the jet and rolling
+  with it. The load moves the head up to 1 cm sideways, 1.2 cm down and 2 cm
+  back, through `smoothT`; more than that took readouts off the glass.
+- **The cockpit is a scene of its own** (COCKPIT in the source), in metres from
+  the eye, drawn by `CockpitPass` over the finished world with a cleared depth
+  buffer. So nothing in it meets the world's near plane, the cloud march or the
+  smoke. It must come after the clouds and `EffectsPass`: before them, smoke is
+  drawn over the cockpit's frame.
+- **The canopy needs no sorting** because there is one layer of it.
+  `canopyInner` is a convex shell seen only from inside, so each pixel crosses it
+  once; then comes the combiner, always nearer. The jet's own canopy (`canopyMat`)
+  is still opaque, for the chase view, and is hidden from inside. The shell must
+  stay outside the windscreen bow, or it cuts through it.
+- **The HUD is still drawn by `drawHUD`** on its canvas, so the sight, the
+  indicators and the warnings are the same code in both views. `hudToGlass` then
+  takes the part that lies behind the glass off the canvas and gives it to the
+  combiner's shader, which reads it at the pixel's place on the *screen*. The
+  symbols therefore stay on the world, focused at infinity as a real HUD's are,
+  while the glass moves under them with the pilot's head and its edge cuts them
+  off. What lies outside the glass (a far target's box, the wave banner, the kill
+  notifications) stays an overlay, as a helmet sight would show it.
+- **Flight symbols** (`drawGlass`) replace the heading tape, the attitude indicator
+  and the corner panels: a pitch ladder on the real horizon, heading, speed,
+  altitude, throttle, missiles and flares. Each text is a keep-out for the
+  direction indicators. The radar, the stores and the fight's figures are on three
+  displays in the panel (`drawDisplays`, every third frame).
+- Text is sized for a 1366x625 window: at least 12 px on the glass and about 16 px
+  on the displays. The corner panels were found too small at 9-12 px.
+
+`.github/tools/cockpit.mjs` checks it: the canopy lets 98.7% of the light through
+and the HUD's glass 77%, every pixel crosses the canopy once wherever the head is,
+drawing its triangles in the opposite order changes nothing, and a head movement
+that moves the glass 31 px leaves the symbols where they were.
+
+Not settled: nobody has flown it yet; its cost on a real GPU is unmeasured; the
+pilot cannot look around, so an enemy behind is found by the indicators and the
+radar alone; and in a window as small as 640x360 the banner and kill notifications
+overlap.
 
 ## Reference: the particle pool
 

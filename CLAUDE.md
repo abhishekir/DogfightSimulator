@@ -37,6 +37,10 @@ detail behind everything below; read it before starting work.**
   `FX_LAYER` with `asEffect()` and dim its material by the cloud in front of it
   with `fxCloudFront()` (`fxCloudAware()` does that for built-in additive
   materials); `EffectsPass` then draws it after the clouds.
+- **The cockpit is drawn last, over the finished world.** `CockpitPass` must
+  stay after the clouds and `EffectsPass`, and its canopy must stay one convex
+  shell (`canopyInner`) outside everything else in the cockpit: that is what
+  makes it transparent without sorting. The jet's own `canopyMat` stays opaque.
 - **Use `smoothT(k, dt)` for smoothing, never `lerp(a, b, k * dt)`.** The latter
   is frame-rate dependent and diverges outright once `k * dt` exceeds 2, which a
   single long frame is enough to trigger.
@@ -58,10 +62,11 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Eleven more tools in `.github/tools/` go further. They run locally, not in CI,
+Twelve more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
-before/after comparison is done.
+before/after comparison is done, and `--view cockpit` to run from the cockpit
+view instead of the chase view.
 
 - `soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens]` — a
   bot flies the game at a fixed timestep (lead pursuit, guns, missiles, forced
@@ -85,7 +90,8 @@ before/after comparison is done.
 - `audio-check.mjs [--render]` — renders the SoundEngine offline and checks the
   mix against the engine, positional audio, Doppler, the enemy engines (heard
   over the player's, a head-on pass, which three are voiced, and their render
-  cost against the player's engine), rounds striking an enemy, the ground and
+  cost against the player's engine), how the cockpit view muffles all but the
+  headset, rounds striking an enemy, the ground and
   the sea, enemy gunfire, the limiter, volume, and regressions the
   audio has actually had. `--render` writes WAVs to listen to.
 - `gunsight.mjs [--dt 0.0333]` — holds the gun cross on the HUD's lead marker
@@ -136,6 +142,14 @@ before/after comparison is done.
   one's stays, that no trail still showing is overwritten, and that a restart
   clears them. Run it, and look at its frames, after touching the contrails,
   the sky or where enemies spawn.
+- `cockpit.mjs [--tag name]` — checks the cockpit view (V): the toggle, through
+  pause, death and restart; that the canopy is clear, crossed once by every pixel
+  and drawn the same in any order; that smoke never covers the cockpit's frame;
+  that everything behind the HUD's glass is on it and nowhere else, that its
+  symbols stay on the world when the pilot's head moves, and the ladder on the
+  horizon; that the head moves the same at any frame rate; and how large the text
+  is at 1366×625. Run it, and look at its frames, after touching the cockpit, the
+  HUD or the order of the post passes.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags
@@ -170,7 +184,8 @@ before/after comparison is done.
   reads each layout once, on the page as the cases before it left it: a
   reading over the limit is a real allocation, however intermittent (the
   12.5 B a call some runs once read was a double boxed on return from a
-  function V8 sometimes did not inline; TODO.md).
+  function V8 sometimes did not inline; TODO.md). With `--view cockpit` it checks
+  the same against the text on the HUD's glass; run both.
 
 Everything below is still on you.
 

@@ -16,7 +16,7 @@ import { openGame, exposeSound, splice, outDir } from './lib.mjs';
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
   'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score});' +
-  'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
+  'window.__view=()=>({inside:cockpitPass.enabled,m:camera.position.distanceTo(playerJet.position),canopy:playerJet.userData.canopy[0].visible,ear:snd.interior});window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
 const p = game.page, out = await outDir();
@@ -40,6 +40,9 @@ check('start screen explains the missile rack', /12 in the rack/.test(title) && 
 
 // Both screens list the flares key.
 check('start and pause screens list C for flares', screens.every(t => /C\s*— Flares/.test(t)));
+
+// And the view key.
+check('start and pause screens list V for the cockpit view', screens.every(t => /V\s*— Cockpit view/.test(t)));
 
 // Volume keys on the title screen, before the audio context exists.
 for (let i = 0; i < 3; i++) await p.keyboard.press('Minus');
@@ -126,6 +129,22 @@ await clearOfGround();
 check('the player is alive and clear of the ground for the flares and missile checks',
       await ev(() => !window.__st().gameOver && window.__pl.hp > 0 && window.__pj.position.y > 1000));
 
+// V: into the cockpit, not while paused, and back.
+const inside = () => { const v = window.__view(); return v.inside && !v.canopy && v.ear && v.m < 20; }, outside = () => { const v = window.__view(); return !v.inside && v.canopy && !v.ear && v.m > 25; };
+check('the game starts behind the jet', await until(outside, 15000), await ev(() => window.__view()));
+await p.keyboard.press('KeyV');
+check('V goes into the cockpit', await until(inside, 15000), await ev(() => window.__view()));
+await p.waitForTimeout(1500);
+await p.screenshot({ path: join(out, 'ui-cockpit.png') });
+await p.keyboard.press('Escape'); await until(() => window.__st().paused, 5000);
+await p.keyboard.press('KeyV');
+check('V does nothing while paused', await ev(inside));
+await clickCentre(); await until(() => !window.__st().paused, 5000);
+await p.keyboard.press('KeyV');
+check('V again goes back behind the jet', await until(outside, 15000), await ev(() => window.__view()));
+await p.keyboard.press('KeyV'); await until(inside, 15000);
+await clearOfGround();
+
 // Flares: one press of C drops one salvo, with its sound. Hold it until the salvo has gone,
 // let go, and wait past the 0.6 s cooldown in game time: exactly one salvo spent.
 const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__pl.flares; });
@@ -165,6 +184,7 @@ await p.keyboard.down('Space');
 // under the ground until the game ends. (This once passed with a single push only because
 // the jet was already dying on a ridge by the spawn.)
 check('ground crash ends the game', await until(() => { if (!window.__st().gameOver) window.__pj.position.y = -50; return window.__st().gameOver; }, 120000));
+check('from the cockpit, the crash is seen from outside', await until(() => { const v = window.__view(); return !v.inside && v.canopy && !v.ear; }, 15000), await ev(() => window.__view()));
 await p.screenshot({ path: join(out, 'ui-crash.png') });
 check('gun audio stopped at game over', await until(() => !window.__snd._gun, 5000));
 check('missile warning tone stopped at game over', await until(() => window.__snd.mslGain.gain.value === 0, 5000), await ev(() => window.__snd.mslGain.gain.value));
@@ -176,16 +196,19 @@ await until(() => !window.__st().gameOver, 10000);
 const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release && !v.enemy).length }));
 check('restart from the game-over screen', !st.gameOver && st.hp === 100 && st.score === 0 && !(await shown('game-over')), st);
 check('audio running after restart', st.ctx === 'running');
+check('and the new game starts in the cockpit', await until(inside, 15000), await ev(() => window.__view()));
 await p.keyboard.down('Space');
 check('gun works after restart', await until(() => !!window.__snd._gun, 10000));
 await p.keyboard.up('Space');
 
-// Reload: volume persists.
+// Reload: volume and the view persist.
 await p.reload();
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 check('volume persists across reload', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
 for (let i = 0; i < 3; i++) await p.keyboard.press('Equal');
 check('+ raises the volume', await ev(() => window.__snd.volume) === 1);
+await clickCentre();
+check('the view persists across reload', await until(() => window.__st().gameStarted, 10000) && await until(inside, 15000), await ev(() => window.__view()));
 
 await game.close();
 const failed = results.filter(ok => !ok).length, errors = [...game.errors.entries()];

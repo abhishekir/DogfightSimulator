@@ -1026,6 +1026,10 @@ frames a second (`watchFrameRate`). FAST's figures are guesses too.
 In software (SwiftShader, 1280×720, one process) a frame of the start screen takes 1.3–2.0 s
 where it took 1.0–1.5 before the world was rebuilt, and the first one 7.2 s
 where it took 5.8. That says nothing about a GPU.
+The new aircraft (18,000 triangles in 54 meshes for the F-22, where the old jet was
+9,500 in 84) add 0.2 s to the load, 1.56 to 1.76 s, and perhaps a tenth to a
+960×540 frame in flight (1.48 to 1.63 s, three runs each, ranges that overlap);
+the jet also fills more of the screen now that the camera stays close.
 
 **Done when:** frame time, and the share of it per pass, is recorded on at least
 one integrated and one discrete GPU, on HIGH and on FAST, and both rows of

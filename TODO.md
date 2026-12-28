@@ -1064,7 +1064,9 @@ aircraft draws one contrail, from its centreline. Remaining:
   visibly twists the pair. The ribbons already share one mesh with room for 16
   (`MAX_CONTRAILS`); two for each of nine aircraft needs 18.
 - Make the vapour read as a vortex — a ribbon or tapered core with a lifetime —
-  rather than drawn-out puffs. Enemies have none.
+  rather than drawn-out puffs. The gaps between the puffs show more now that the
+  chase camera stays close, and drawing each out further (tried, 3.4 steps
+  instead of 2) does not close them. Enemies have none.
 The player's wingtips are a column of `AIRCRAFT` (`tip`), which `airframe.mjs`
 checks against the wing; an enemy's would have to be added to `ENEMY_TYPES`.
 
@@ -1304,7 +1306,7 @@ in a flight it waits for the next one. All three are built once, at load
 | | roll, pitch, yaw (°/s) | top speed | missiles, flares | share of a hit |
 |---|---|---|---|---|
 | F-22 | 210, 60, 33 | 450 m/s | 12, 8 | 1 |
-| J-36 | 150, 50, 26 | 500 m/s | 18, 10 | 0.75 |
+| J-36 | 150, 50, 26 | 500 m/s | 16, 10 | 0.9 |
 | F-47 | 240, 66, 36 | 470 m/s | 8, 8 | 1.25 |
 
 The F-22 is the aircraft every measurement made before there was a choice
@@ -1422,6 +1424,24 @@ The new land and clouds left survival alone. PILOT, keys, eight 15-minute runs a
 side: 2.27 ± 0.08 kills per minute before (8141d73) and 2.23 ± 0.14
 after, gun kills 0.18 ± 0.04 and 0.20 ± 0.06, a death every 10.8 minutes and
 every 9.9 (11 and 12 deaths), and none into the ground in either.
+
+The aircraft, the same way (PILOT, keys, eight 15-minute runs each, about 119
+minutes alive a group):
+
+| | kills per minute | gun kills per minute | deaths |
+|---|---|---|---|
+| the old jet (41d1009) | 1.81 ± 0.19 | 0.11 ± 0.03 | 5 |
+| F-22 | 2.08 ± 0.17 | 0.18 ± 0.05 | 11 |
+| J-36 | 1.76 ± 0.16 | 0.14 ± 0.04 | 4 |
+| F-47 | 1.72 ± 0.20 | 0.19 ± 0.04 | 11 |
+
+The new shape and the closer camera made no difference that eight runs can show:
+the old jet flew 12 deaths and 2.23 ± 0.14 in the runs above, so 5 and 1.81 here
+are the same game again, and say how far two groups of one game can differ. The
+J-36 first took 0.75 of a hit's damage and carried 18 missiles, and died once in
+two hours (1.48 ± 0.05 kills a minute); it takes 0.9 and carries 16 now. What the
+F-47 has over the F-22 is its turn, and this pilot, which steers with a delay and
+rarely kills with the gun, makes little of it: a person may do better.
 
 Missions, at PILOT, won of flown:
 

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { openGame, exposeSound, splice, outDir, arg } from './lib.mjs';
 
 // The aircraft to fly, and the two to choose instead of it.
-const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 18, f47: 8 }, FLARES = { f22: 8, j36: 10, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
+const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 16, f47: 8 }, FLARES = { f22: 8, j36: 10, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
   'window.__pj=playerJet;window.__pl=player;window.__st=()=>({plane:plane.name,aircraft:settings.aircraft,rack:player.missileAmmo,gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +

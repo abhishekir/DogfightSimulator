@@ -95,7 +95,7 @@ const R = await p.evaluate(() => {
   const press = b2 => { pads = [pad()]; frame(1 / 60); pads = [pad(undefined, [b2])]; frame(1 / 60); };
   const thr = b2 => { reset('keys'); const t0 = G.player.throttle; for (let i = 0; i < 30; i++) { pads = [pad(undefined, [b2])]; frame(1 / 60); } return +(G.player.throttle - t0).toFixed(3); };
   const B = out.buttons = { RT: thr(7), LT: thr(6) };
-  reset('keys'); press(0); B.gun = C.fire; reset('keys'); press(2); B.lock = C.lock; reset('keys'); press(1); B.flares = 8 - G.player.flares;
+  reset('keys'); press(0); B.gun = C.fire; reset('keys'); press(2); B.lock = C.lock; reset('keys'); press(1); B.flares = (G.plane ? G.plane.flares : 8) - G.player.flares;
   reset('keys'); X.spawnEnemy({}); X.spawnEnemy({}); press(3); B.target = X.targetCam; press(3); B.targetOff = X.targetCam; press(15); const c1 = X.chosen; press(15); B.next = !!c1 && !!X.chosen && X.chosen !== c1;
   const c0 = G.settings.cockpit; press(11); B.cockpit = G.settings.cockpit !== c0; press(11); B.held = (() => { pads = [pad(undefined, [11])]; const c = G.settings.cockpit; for (let i = 0; i < 30; i++) frame(1 / 60); return G.settings.cockpit === c; })();
   press(9); B.pause = G.paused; press(9); B.resume = !G.paused;

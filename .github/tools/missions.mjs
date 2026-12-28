@@ -66,7 +66,7 @@ console.log(bad ? `\n${bad} failed` : '\nall passed'); process.exit(bad ? 1 : 0)
 async function rules(p, mine) {
   const step = (s, god = true) => p.evaluate(([s, god]) => { const G = window.__g; for (let t = 0; t < s && !(G.gameOver && G.deathCamTimer <= 0); t += 1 / 30) { if (god && !G.gameOver) G.player.hp = Math.max(G.player.hp, 60); G.frame(1 / 30, false); } }, [s, god]);
   const state = () => p.evaluate(() => { const G = window.__g, m = G.mission, vis = id => getComputedStyle(document.getElementById(id)).display !== 'none';
-    return { over: G.gameOver, end: G.endKind, state: m && m.state, phase: m && m.phase, queue: m && m.queue.length, foes: G.enemies.map(e => e.type.name.toLowerCase()).sort().join(' '), hp: G.player.hp, ammo: G.player.missileAmmo, flares: G.player.flares,
+    return { over: G.gameOver, end: G.endKind, state: m && m.state, phase: m && m.phase, queue: m && m.queue.length, foes: G.enemies.map(e => e.type.name.toLowerCase()).sort().join(' '), hp: G.player.hp, rack: G.plane ? [G.plane.missiles, G.plane.flares] : [12, 8], ammo: G.player.missileAmmo, flares: G.player.flares,
       wet: G.enemies.filter(e => e.type.ship).every(e => { const q = e.mesh.position, f = new G.THREE.Vector3(0, 0, -1).applyQuaternion(e.mesh.quaternion); return [-90, -45, 0, 45, 90].every(d => G.ground(q.x + f.x * d, q.z + f.z * d) <= 0); }),
       ship: m && m.ally ? m.ally.hp : null, screen: vis('game-over'), title: document.getElementById('end-title').textContent, menu: vis('blocker'),
       medals: JSON.parse(localStorage.getItem('skystrike.progress') || '{"medals":{}}').medals, name: m && m.def.id }; });
@@ -85,7 +85,7 @@ async function rules(p, mine) {
       await p.evaluate(() => { window.__g.player.missileAmmo = 2; window.__g.player.flares = 1; });
       await wipe(); await step(.2); s = await state();
       const last = k === d.phases.length - 1;
-      if (s.state !== (last ? 'won' : 'rest') || !last && (s.ammo < 12 || s.flares < 8)) { fine = false; why += ` after phase ${k + 1}: ${s.state}, ${s.ammo} missiles, ${s.flares} flares;`; }
+      if (s.state !== (last ? 'won' : 'rest') || !last && (s.ammo < s.rack[0] || s.flares < s.rack[1])) { fine = false; why += ` after phase ${k + 1}: ${s.state}, ${s.ammo} missiles, ${s.flares} flares;`; }
       if (!last) await step(4);
     }
     await step(7); let s = await state();

@@ -120,7 +120,7 @@ as a single artefact.
 | Atmosphere | One scattering model for the sky, the haze and the light, at six hours from dawn to moonlit night |
 | Terrain | Procedural archipelago with eroded gullies and ridges, drawn to 40 km, hill shadows, per-pixel grass, rock, scree, snow and sand, woods of lit trees |
 | Clouds | Raymarched cumulus from 1,500 to at most 3,000 m built up over several frames, high cirrus, one field driving clouds, ground shadows and sea reflections |
-| Aircraft and ships | Lofted airframes — player twin-fin chined fighter, hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds |
+| Aircraft and ships | Three to fly — an F-22 built to its published dimensions, and the J-36 and F-47 as far as they are known — each with control surfaces that move and its own handling; against them a hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds |
 | Views | Chase, a camera that holds a target, and a cockpit with a combining glass whose symbols lie on the world |
 | Missions | Six, in phases, with medals, beside the endless waves; three difficulties |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, five kinds of enemy, 8 at once, radar, threat warning |

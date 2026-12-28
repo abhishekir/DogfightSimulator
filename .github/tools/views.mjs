@@ -41,7 +41,7 @@ await p.evaluate(() => { const G = window.__g, X = window.__x, T = G.THREE; G.sn
 const glass = await p.evaluate(() => { const G = window.__g, X = window.__x, T = G.THREE; let worst = 0, seen = 0; const keys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'];
   G.settings.cockpit = true; window.__foe();
   // From a pixel of the glass to the world, through the glass's own transform.
-  const back = () => { const q = new T.Vector3((X.P.x / X.W - .5) * X.GLASS_W, (.5 - X.P.y / X.H) * X.GLASS_H, 0).applyAxisAngle(new T.Vector3(1, 0, 0), X.GLASS_TILT).add(X.GLASS_AT);
+  const back = () => { const q = new T.Vector3((X.P.x / X.W - .5) * X.GLASS_W, (.5 - X.P.y / X.H) * X.GLASS_H, 0).applyAxisAngle(new T.Vector3(1, 0, 0), X.GLASS_TILT).add(X.GLASS_AT).add(G.plane ? G.plane.seat : new T.Vector3());
     return q.multiplyScalar(X.JET_SCALE).applyQuaternion(G.jet.quaternion).add(G.jet.position); };
   for (let n = 0; n < 30; n++) { window.__at(); for (const k of keys) G.keys[k] = Math.random() < .4; X.shake = n % 3 ? 0 : 1;
     for (let k = 0; k < 40; k++) G.frame(1 / 60, false); G.frame(0, true);

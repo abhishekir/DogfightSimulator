@@ -12,10 +12,13 @@
  * .github/tools/out/. Exits 1 if any check fails or the page reports an error.
  */
 import { join } from 'node:path';
-import { openGame, exposeSound, splice, outDir } from './lib.mjs';
+import { openGame, exposeSound, splice, outDir, arg } from './lib.mjs';
+
+// The aircraft to fly, and the two to choose instead of it.
+const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 18, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
-  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
+  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({plane:plane.name,aircraft:settings.aircraft,rack:player.missileAmmo,gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
   'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
@@ -36,7 +39,7 @@ const both = async (name, test) => { const r = [await row('blocker', name), awai
 check('start and pause screens say ↑ / ↓ is nose down / up', ...await both('Nose down / up', c => c[1] === '↑ / ↓'));
 check('start and pause screens list C for flares', ...await both('Flares', c => c[1] === 'C' && c[3] === 'B'));
 const title = await ev(() => document.getElementById('blocker').innerText);
-check('start screen explains the missile rack', /12 missiles in the rack, \+2 per kill/.test(title) && /when a wave or a phase is cleared/.test(title));
+check('start screen explains the missile rack', /A kill puts 2 missiles back in the rack/.test(title) && /when a wave or a phase is cleared/.test(title));
 
 // The options: a click on one sets it, is shown on both screens, and does not launch the game.
 const option = (key, to) => p.click(`#blocker [data-set="${key}"][data-to='${JSON.stringify(to)}']`);
@@ -45,7 +48,14 @@ check('options set difficulty, view and mouse speed without launching', await ev
 check('and both screens show them', await ev(() => [...document.querySelectorAll('.options')].every(o => o.querySelector('[data-to=\'"cadet"\']').className === 'on' && /1\.1/.test(o.innerText)) || [...document.querySelectorAll('.options')].map(o => o.innerHTML.length)));
 await option('time', 'night'); await option('graphics', 'fast');
 check('the time of day and the graphics change behind the menu', await ev(() => { const s = window.__st(); return s.hour === 'night' && s.fast; }), await ev(() => window.__st()));
+// The aircraft: a card each with its picture, the one chosen lit on both screens and flying behind them.
+const chosen = () => ev(() => [...document.querySelectorAll('.planes')].map(o => [...o.querySelectorAll('.next h3')].map(h => h.textContent).join()));
+check('each aircraft has a card with its picture', await ev(() => { const c = [...document.querySelectorAll('#blocker .plane')]; return c.length === 3 && c.every(b => b.querySelector('img').naturalWidth === 300) && new Set(c.map(b => b.querySelector('img').src)).size === 3; }));
+await option('aircraft', other);
+check('choosing one changes the jet behind the menu without launching', await ev(() => window.__st().plane) === NAMES[other] && !(await ev(() => window.__st().gameStarted)) && (await chosen()).every(n => n === NAMES[other]), await chosen());
 await p.reload(); await p.waitForFunction(() => window.__snd && document.querySelector('#missions .card'), null, { timeout: 90000 });
+check('and it survives a reload', await ev(() => window.__st().plane) === NAMES[other] && (await chosen()).every(n => n === NAMES[other]), await chosen());
+await option('aircraft', flown);
 check('and they survive a reload', await ev(() => { const s = window.__st(); return s.level === 'cadet' && s.cockpit && s.sens === 1.1 && s.time === 'night' && s.hour === 'night' && s.graphics === 'fast' && s.fast; }), await ev(() => window.__st()));
 await option('time', 'auto'); await option('graphics', 'high');
 check('AUTO is the hour of the mission offered, and HIGH puts the picture back', await ev(() => { const s = window.__st(); return s.hour === 'morning' && !s.fast; }), await ev(() => window.__st()));
@@ -141,6 +151,8 @@ await p.click('#pause [data-set="invert"][data-to="false"]');
 await p.click('#pause [data-set="time"][data-to=\'"dusk"\']'); await p.waitForTimeout(600);
 check('the time of day changes while paused, and the game stays paused', await ev(() => { const s = window.__st(); return s.hour === 'dusk' && s.paused; }));
 await p.click('#pause [data-set="time"][data-to=\'"auto"\']');
+await p.click(`#pause [data-set="aircraft"][data-to='"${later}"']`);
+check('an aircraft chosen while paused waits for the next flight, and says so', await ev(() => window.__st().plane) === NAMES[flown] && await ev(() => window.__st().aircraft) === later && (await ev(() => document.getElementById('pause').innerText)).includes('FROM YOUR NEXT FLIGHT'), await ev(() => window.__st().plane));
 check('an option on the pause screen does not resume', await ev(() => window.__st().paused));
 await p.click('#pause h1');
 check('clicking the overlay resumes', await until(() => !window.__st().paused, 5000) && !(await shown('pause')));
@@ -228,6 +240,8 @@ await p.click('#pause [data-go="menu"]');
 check('ALL MISSIONS goes back to the start screen', await until(() => !window.__st().gameStarted && !window.__st().paused, 5000) && await shown('blocker') && !(await shown('pause')));
 await p.waitForTimeout(500); await p.keyboard.press('Enter');
 check('Enter launches the next mission', await until(() => window.__st().gameStarted && window.__st().mission === 'contact', 10000) && !(await shown('blocker')), await ev(() => window.__st().mission));
+
+check('in the aircraft chosen while paused, with its own rack', await ev(() => window.__st().plane) === NAMES[later] && await ev(() => window.__st().rack) === RACKS[later], await ev(() => window.__st().plane));
 
 // Reload: volume persists.
 await p.reload();

@@ -124,7 +124,7 @@ await p.evaluate(() => {
     (S.wasAt ||= new T.Vector3()).copy(jet.position);
     if (!fin(jet.position) || !fin(pl.velocity) || !Number.isFinite(jet.quaternion.w)) A('player non-finite', jet.position.toArray());
     if (pl.hp > G.MAX_PLAYER_HP + 1e-6) A('player hp over max', pl.hp);
-    if (pl.missileAmmo < 0 || pl.missileAmmo > G.MAX_MISSILE_AMMO) A('missile ammo out of range', pl.missileAmmo);
+    if (pl.missileAmmo < 0 || pl.missileAmmo > G.fullRack) A('missile ammo out of range', pl.missileAmmo);
     if (!(pl.gunSpin >= 0 && pl.gunSpin <= 1)) A('gunSpin out of range', pl.gunSpin);
     if (!(G.lockProgress >= 0 && G.lockProgress <= 1)) A('lockProgress out of range', G.lockProgress);
     if (!fin(G.camera.position)) A('camera non-finite');

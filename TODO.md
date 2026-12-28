@@ -53,6 +53,10 @@ point there instead of repeating it.
   small table of the sky's colour by height and by angle from the sun (`skyLut`)
   is read by the dome, by `hazeColor` and so by everything that fades into
   haze, and the dome fades into that same haze at the horizon (`SKY_HAZE_BAND`).
+- **An aircraft the player can fly is one row of `AIRCRAFT`** (`plane` is the one
+  in use): how it is built, where its nozzles, wingtips, missile rail and
+  cockpit are, its camera, its rates, speed and stores. Do not write any of
+  those as a number elsewhere. "Reference: the aircraft" has the rest.
 - **The hour is one row of `TIMES`**, applied by `setTime`. Sun, sky, haze,
   lamps, environment map, cloud shadows and the land's own shadows follow from
   it. Do not write a light's colour anywhere else: multiply by `uSunLight` or
@@ -151,18 +155,20 @@ Where the gameplay lives, for anyone changing how the game plays:
   which kills outright through wave 3. An aircraft trails smoke in proportion to
   the damage it has taken, readable from about 1 km (`emitWound`).
 - **Scoring and resupply** (`killEnemy`). A gun kill scores 100 and a missile
-  kill 200, times the type's and the difficulty's `worth`. Every kill adds 2 missiles, up to 12.
+  kill 200, times the type's and the difficulty's `worth`. Every kill adds 2 missiles, up to the
+  aircraft's own rack (12 for the F-22).
 - **Flight and weapons** (`updatePlayer`). Roll, pitch and yaw are rates driven
   by `ctl`, which the keys, the mouse and the gamepad all fill ("Reference:
   controls and views"), and `.github/tools/handling.mjs` measures them in the
   game loop. Each approaches its rate exponentially, integrated exactly over
-  each step (`axisStep`), so they are the same at any frame rate: roll
-  `ROLL_RATE` (210°/s) at `ROLL_RESPONSE` (15/s), 90° from wings level in 0.5 s;
-  pitch `PITCH_RATE` (60°/s) and yaw `YAW_RATE` (33°/s) at `STICK_RESPONSE`
-  (5/s), the rates and lag the old per-frame update had at 60 fps. ↓ pulls the
+  each step (`axisStep`), so they are the same at any frame rate. The rates and
+  the top speed are the aircraft's (`AIRCRAFT`); for the F-22, roll 210°/s at
+  `ROLL_RESPONSE` (15/s), 90° from wings level in 0.5 s; pitch 60°/s and yaw
+  33°/s at `STICK_RESPONSE` (5/s), the rates and lag the old per-frame update
+  had at 60 fps. ↓ pulls the
   nose up and ↑ pushes it down, as in a flight sim, and the start and pause
   screens say so. Throttle sets the target
-  speed directly, 40–450 m/s. A missile locks after F is held for 1.5 s with a
+  speed directly, from 40 m/s to the aircraft's top speed (450 for the F-22). A missile locks after F is held for 1.5 s with a
   target within about 32° of the nose and 1,500 m (`LOCK_CONE`, `lockRange`;
   2,200 m for a bomber, 3,000 m for a ship: inside 1,500 m a run on a ship had
   time for one missile),
@@ -272,6 +278,10 @@ diff. What worked during the rendering overhaul:
   `.github/tools/world.mjs`: the GPU's land against `terrainRaw`, the hill
   shadows against a ray through it, the sun, its glint and the brightness at
   every hour, the graphics setting. It writes a frame of each hour; look at them.
+- For the player's aircraft, `.github/tools/airframe.mjs`: the F-22 against its
+  published figures, every moving surface of every type, which way the skins face,
+  and the rates, speed and stores each row promises. Every other tool takes
+  `--aircraft f22|j36|f47` to fly another of them.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
@@ -1022,75 +1032,7 @@ one integrated and one discrete GPU, on HIGH and on FAST, and both rows of
 `GRAPHICS`, the 42 and the default for `USE_VOLUMETRIC_CLOUDS` are chosen from
 it.
 
-### 5. The player's jet does not look like an F-22 — P3
-
-The first playtest found the player's aircraft still does not look like an
-F-22, in its shape or in how its control surfaces move. What
-`createPlayerJet` builds now:
-
-- a lofted fuselage, round and pointed at the nose, with a radome band and a
-  pitot boom;
-- swept, tapered wings with washout, and all-moving tailerons;
-- canted twin fins with root fillets;
-- round intakes (a lip ring and a dark duct);
-- four pylons with external stores;
-- two round exhaust cans in shrouds, `ENGINE_X` either side of the centre line,
-  each with a glowing liner and turbine face down the pipe and an afterburner
-  plume behind it.
-
-The only part that moves is the pair of nozzles, which tilt with pitch rate
-(`tvAngle` in `updatePlayer`). The wings, tailerons and fins never move.
-
-What the F-22 has that this does not. This list is written from memory; the
-angles especially are approximate. Check each item against published reference
-drawings before modelling:
-
-- **Wing.** A clipped diamond: leading edge swept about 42°, trailing edge
-  swept forward about 17°. The stabilators' edges run parallel to the wing's.
-- **Forebody.** Faceted, with sharp chines from the nose back into the wing
-  leading edge. No round nose section and no pitot boom.
-- **Intakes.** Caret intakes beside the cockpit: raked, trapezoidal openings.
-- **Tails.** Vertical tails canted outward about 28°, with rudders.
-- **Nozzles.** Two-dimensional: flat and rectangular, vectoring in pitch only.
-- **Weapons.** Carried in internal bays, so the clean aircraft has no pylons.
-- **Canopy and edges.** A one-piece frameless canopy, and serrated edges on
-  doors and panels.
-- **Moving surfaces.** Stabilators (pitch, and differential for roll),
-  flaperons and ailerons, leading-edge flaps, rudders, and the vectoring
-  nozzles.
-
-What to do:
-
-- Rework the shape against references, keeping the proportions the chase
-  camera was tuned for (`camOff`). The fins were kept low so the camera does not
-  look straight into one, and an F-22's are large, so expect to retune the
-  camera.
-- Split each control surface into its own mesh, pivoting on its hinge line, and
-  drive it from the controls:
-  - stabilators from pitch, plus differential deflection for roll;
-  - flaperons and ailerons from roll;
-  - rudders from yaw;
-  - leading-edge flaps from g or angle of attack;
-  - nozzles as now.
-- Smooth the deflections with `smoothT`, and keep them large enough to read
-  from the chase camera.
-- Keep it procedural, with no texture assets, and keep its silhouette distinct
-  from the enemy's tailless canard delta.
-- Do this on the aircraft definition from "More aircraft: sixth-generation
-  designs". The exhaust points, wingtips, muzzles, missile rails and camera
-  offset are all numbers for the current airframe, and a new shape moves them,
-  so build the definition first, then the F-22, then the new types.
-  `.github/tools/gunsight.mjs` checks that the muzzles and the gun cross still
-  agree.
-
-**Done when:**
-
-- Plan, side and front views match reference drawings side by side.
-- Each control surface visibly moves with its input in a seeded render
-  (`scene.mjs` or a script like it).
-- The smoke test, the soak and the gunsight check pass.
-
-### 6. Battle damage on the airframe — P3
+### 5. Battle damage on the airframe — P3
 
 Damage shows as smoke, and near the end flame, from the tail ("Reference:
 explosions, smoke and contrails"), and a kill leaves the aircraft's own nose,
@@ -1112,7 +1054,7 @@ particle pool").
 heavy hits knock pieces off, a killed engine trails flame, no texture assets
 are added, and the soak still drops nothing outside the trails.
 
-### 7. Wingtip vortices and contrail polish — P3
+### 6. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** (`updatePlayer`, `// Wing vapor`) streams from both of the
 player's wingtips above 3 G, thicker, larger and longer-lived up to 7 G. Every
@@ -1123,70 +1065,13 @@ aircraft draws one contrail, from its centreline. Remaining:
   (`MAX_CONTRAILS`); two for each of nine aircraft needs 18.
 - Make the vapour read as a vortex — a ribbon or tapered core with a lifetime —
   rather than drawn-out puffs. Enemies have none.
-- The wingtip positions are hardcoded as `±12 * 1.8` (semi-span times model
-  scale). Derive them from the wing stations so they survive the next airframe
-  change. That is part of the aircraft definition in "More aircraft:
-  sixth-generation designs", so whichever task comes first does it.
+The player's wingtips are a column of `AIRCRAFT` (`tip`), which `airframe.mjs`
+checks against the wing; an enemy's would have to be added to `ENEMY_TYPES`.
 
-**Done when:** a roll visibly twists the pair of wingtip contrails, the vapour
-still grows with G, and the wingtip positions come from the wing geometry.
+**Done when:** a roll visibly twists the pair of wingtip contrails, and the vapour
+still grows with G.
 
-### 8. More aircraft: sixth-generation designs — P3
-
-Do this last of the large features, once the gameplay and graphics tasks above
-are settled.
-
-There are two airframes, both built in code by lofting cross-sections and wing
-stations (`loftFuselage`, `createPlayerJet`, `createEnemyJet`): the player's
-twin-engine, twin-fin jet, and the enemy's single-engine tailless delta with
-canards, which is deliberately a different shape so the two read apart as
-silhouettes. Nothing about an aircraft is a parameter. The handling constants
-live in `updatePlayer` and the `player` object, and the airframe's geometry is
-repeated as numbers through the code:
-
-- nozzles, shrouds and plumes at `±ENGINE_X` in `createPlayerJet`, and at fixed
-  distances aft
-- wingtips at `±12*1.8` (also in "Wingtip vortices and contrail polish")
-- muzzles at `(±2.5, -.6, -14)`
-- missile rails at `(±5, -1.7, -1)`
-- two nozzles and two afterburner plumes, reached through `userData`
-- a camera offset (`camOff`) tuned for this airframe's 47 m length
-
-So start with an aircraft definition holding the geometry builder, the hard
-points (nozzles, muzzles, rails, wingtips), the handling and the engine count.
-Move the current player jet onto it with no visible change, proved by a
-pixel-identical render (`.github/tools/scene.mjs`), before adding anything.
-"The player's jet does not look like an F-22" needs this definition too, so the
-definition step comes before either: definition, then the F-22, then the new
-types.
-Then add the new types, and an aircraft choice (see "More settings").
-
-The two designs wanted are sixth-generation, and both are largely unknown in
-public, so treat the shapes as interpretations, not replicas:
-
-- **Chengdu J-36** (an unofficial name). A large tailless aircraft with a
-  diamond or double-delta planform and three engines: two in the fuselage and,
-  by most accounts, a third fed by a dorsal intake. It first flew in public in
-  December 2024
-  ([MiGFlug](https://migflug.com/jetflights/chengdu-j-36-tailless-stealth-fighter-three-engines/)).
-  Three nozzles means three afterburner plumes.
-- **Boeing F-47.** The US Air Force's NGAD winner, announced in March 2025, with
-  a first flight targeted for 2028
-  ([Wikipedia](https://en.wikipedia.org/wiki/Boeing_F-47),
-  [TWZ](https://www.twz.com/air/first-f-47-6th-generation-fighter-now-being-built)).
-  Only official concept art has been shown. It has canards, and commentators
-  doubt it shows the real aircraft
-  ([TWZ](https://www.twz.com/air/what-the-f-47s-canards-say-about-the-rest-of-its-design)).
-
-The enemy is already a tailless canard delta, close to the F-47 art, so keep
-the player's and the enemies' silhouettes distinct whichever way the new types
-are assigned.
-
-**Done when:** the player can choose between at least three aircraft, each with
-its own silhouette and handling, and the soak, the UI test and the smoke test
-pass with each.
-
-### 9. The flight model allows 30+ G — P4 (decision)
+### 7. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1194,7 +1079,7 @@ which at 300 m/s is about 32 G. That is the arcade
 handling working as built, not a bug, but it sits oddly next to realistic
 airspeed, cannon and missile cues. Decide whether to cap turn rate by speed (a
 real fighter manages about 9 G) or to leave it and stop showing the number.
-The knob is `PITCH_RATE`. Also open with it: whether roll should slow with
+The knob is `pitch` in `AIRCRAFT`. Also open with it: whether roll should slow with
 airspeed.
 
 **The roll rate itself is not settled.** 210°/s meets "90° in half a second",
@@ -1226,14 +1111,14 @@ but two things suggest it is too quick:
   key is down and 10° after it is let go). Whether that is why the pilot does
   worse has not been isolated.
 
-So choose `ROLL_RATE` and `ROLL_RESPONSE` by play, with a roll sensitivity
+So choose the F-22's `roll` (in `AIRCRAFT`) and `ROLL_RESPONSE` by play, with a roll sensitivity
 setting ("More settings"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 10. More settings — P4
+### 8. More settings — P4
 
-The start and pause screens set the difficulty, the view, mouse flight, its
+The start and pause screens set the aircraft, the difficulty, the view, mouse flight, its
 speed and which way is up, the time of day and the graphics (`settings`,
 `drawOptions`), kept across a reload. Volume and mute are keys only (`-`/`+`,
 `M`). Still wanted:
@@ -1246,19 +1131,18 @@ speed and which way is up, the time of day and the graphics (`settings`,
   screens say ("↑ pushes the nose down"); it will need to follow the option.
 - **Roll sensitivity**, a slider, reachable from the pause menu. The first
   playtest found the 210°/s roll a bit too twitchy, and the person-like pilot's
-  results point the same way ("The flight model allows 30+ G"). The slider scales `ROLL_RATE`; its
+  results point the same way ("The flight model allows 30+ G"). The slider scales `plane.roll`; its
   default should come from playtesting it.
 - **Aim assist strength.** The first playtest wanted a strong assist. Offer
   levels from off, through the round assist (`GUN_ASSIST`), to the stronger
   options in "Aim assist for the gun": a hit radius that grows with range, and
   a steering pull toward the lead marker.
-- The aircraft ("More aircraft: sixth-generation designs").
 
 **Done when:** the two screens set volume, mute and
 whichever of those other settings exist; they persist across a reload, and
 `ui-test.mjs` covers them.
 
-### 11. Cloud and water quality — P4
+### 9. Cloud and water quality — P4
 
 - Clouds are one deck of cumulus and a painted sheet of cirrus above it. There is
   no overcast, no rain and no other kind of cloud, and the deck repeats every
@@ -1271,7 +1155,7 @@ whichever of those other settings exist; they persist across a reload, and
   mirrored camera can see, a little more than the screen (`REFLECT_ZOOM`). The
   volumetric clouds are not in it; the water puts them back from the field.
 
-### 12. Small things to keep in mind — P4
+### 10. Small things to keep in mind — P4
 
 - **Not tried by hand:** a real gamepad (the checks feed the game a made-up one),
   its rumble, the mouse in Firefox and Safari, and what the new sounds are like
@@ -1407,6 +1291,81 @@ looks round. `.github/tools/views.mjs` checks all of it.
 - **Sound in the cockpit** (`setCabin`): what is outside comes through the
   canopy with its top taken off, 8.3 dB down for the engine, 10.8 for the gun
   and 4.5 for an explosion; the headset tones do not change.
+
+---
+
+## Reference: the aircraft
+
+Three, chosen on the start or the pause screen (`settings.aircraft`, a card each
+with a picture drawn at load). On the start screen the choice applies at once;
+in a flight it waits for the next one. All three are built once, at load
+(20–40 ms each in software), and kept in `hangar`; `takeAircraft` swaps them.
+
+| | roll, pitch, yaw (°/s) | top speed | missiles, flares | share of a hit |
+|---|---|---|---|---|
+| F-22 | 210, 60, 33 | 450 m/s | 12, 8 | 1 |
+| J-36 | 150, 50, 26 | 500 m/s | 18, 10 | 0.75 |
+| F-47 | 240, 66, 36 | 470 m/s | 8, 8 | 1.25 |
+
+The F-22 is the aircraft every measurement made before there was a choice
+belongs to. The guns, their muzzles, the hit sphere and the missile lock are the
+same for all three, because the gunsight's numbers rest on them.
+
+**How one is built** (`buildF22` and the two after it). In metres of the real
+aircraft, x aft of the nose, y to the right, z up; `airframe` turns that into
+model units (`AIR_M` to the metre) and the jet is drawn at `JET_SCALE`, so
+everything in the game is 2.6 times life size, as the old jet was.
+
+- `hull` skins a body between sections, each a few corners from the top round to
+  the bottom. A corner stays sharp unless it is given a radius, which is how a
+  chine and a flat underside are had.
+- `wing` is a planform (leading and trailing edge as lines), a thickness and a
+  dihedral; `panelOf` cuts a piece of it between two spans and two shares of the
+  chord. The fixed wing is made of such pieces (`rigid`) and so is every control
+  surface (`flap`), so they fit. Neighbours overlap by a centimetre and by
+  `HINGE_LAP`, or daylight shows along the hinges.
+- `paintAirframe` is one picture per aircraft, drawn in metres over its plan and
+  laid on from above: camouflage, doors, panel lines, and the fins' markings
+  along its foot. It is on the second set of texture coordinates (`uv1`); the
+  panel relief stays on the first.
+
+**The moving surfaces** (`poseSurfaces`) each have a row of shares: of pitch,
+roll and yaw on the stick, of how hard the jet is pulling, and of slowing down.
+They follow `ctl` with `smoothT(14, dt)`, ahead of the jet, as real ones are.
+The F-22 has stabilators, flaperons, ailerons, leading-edge flaps and rudders,
+and as it has no airbrake, it slows by spreading all of them. The two without
+fins yaw with split surfaces at the wingtips, which open on the side the nose is
+to go to. Angles are the largest that look right from the chase camera and are
+not from any source.
+
+**What the shapes rest on.**
+
+- **F-22**: published figures. 18.9 m long, 13.56 m span, 8.84 m over the
+  stabilators (Lockheed Martin's and the USAF's fact sheets); a wing of 78 m²
+  swept 42° in front and 17° forward behind (Virginia Tech's
+  [2011](https://archive.aoe.vt.edu/mason/Mason_f/F22Spr11.pdf) and
+  [2005](https://archive.aoe.vt.edu/mason/Mason_f/F22S05.pdf) design notes); fins
+  canted 28°. `airframe.mjs` measures all of them from the triangles drawn. The
+  sections of the body, and where the hinges lie, are by eye: no three-view
+  drawing could be opened while it was made, so it has not been laid over one.
+- **J-36**: estimates made from photographs, which put it at around 22 m long
+  and 20 m across and disagree by several metres; a tailless double delta with
+  three engines, one of its three intakes on the back
+  ([ASPI](https://www.aspistrategist.org.au/chinas-big-new-combat-aircraft-a-technical-assessment/),
+  [TWZ](https://www.twz.com/air/what-chinas-next-generation-stealth-jet-reveal-really-means)).
+  An interpretation, drawn 21.65 m long and 20 m across.
+- **F-47**: the US Air Force's concept art, which shows a nose, foreplanes and
+  upswept wings and may not show the real aircraft
+  ([TWZ](https://www.twz.com/air/what-the-f-47s-canards-say-about-the-rest-of-its-design)).
+  Mostly invention. Its foreplanes make it the nearest of the three to the enemy
+  delta; its two engines, blunt nose and pale paint keep them apart.
+
+**The chase camera** keeps up with `CHASE_HOLD` (80%) of the jet's speed and
+smooths the rest. It used to smooth all of it, and so hung back in proportion to
+speed: 46 m at rest, 122 m at Mach 1.07, where the jet was a speck.
+
+**To add one**, write a builder and a row, then run `airframe.mjs` (which takes
+every row), the UI test, and the soak and the gunsight with `--aircraft`.
 
 ---
 

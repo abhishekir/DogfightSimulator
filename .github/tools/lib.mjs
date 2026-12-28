@@ -11,6 +11,8 @@
  * Every tool takes `--page <file>` to test another copy of the game instead of
  * index.html, which is how a before/after comparison is done: check out the old file
  * somewhere and point a run at it.
+ *
+ * Every tool also takes `--aircraft f22|j36|f47` to fly another of the player's types.
  */
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -92,7 +94,10 @@ window.__g = {
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
   start(){document.getElementById('blocker').style.display='none';gameStarted=true;if(typeof selected!=='undefined')selected=-1;startGame()},   // the endless waves, not a mission
   restart(){startGame()},
-  MAX_BULLETS, MAX_PLAYER_HP, MAX_MISSILE_AMMO, MAX_PARTICLES,
+  MAX_BULLETS, MAX_PLAYER_HP, MAX_PARTICLES,
+  // The player's aircraft: its row, the table (null on a copy of the game from before it), and a full rack.
+  get plane(){return typeof plane==='object'?plane:null}, AIRCRAFT: typeof AIRCRAFT==='object'?AIRCRAFT:null,
+  get fullRack(){return typeof plane==='object'?plane.missiles:MAX_MISSILE_AMMO},
   // The controls, the views and the settings (absent on a copy of the game from before them).
   ctl: typeof ctl === 'object' ? ctl : null, mouse: typeof mouse === 'object' ? mouse : null,
   settings: typeof settings === 'object' ? settings : null, pollPad: typeof pollPad === 'function' ? pollPad : null,
@@ -130,7 +135,10 @@ export const straightTargets = html => splice(html,
  */
 export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, scale = 1, args = [] } = {}) {
   const page = arg('page', join(ROOT, 'index.html'));
-  const html = transform(await readFile(page, 'utf8'));
+  let source = await readFile(page, 'utf8');
+  const aircraft = arg('aircraft', '');
+  if (aircraft) source = splice(source, "aircraft: 'f22' };", `aircraft: '${aircraft}' };`);
+  const html = transform(source);
   const { chromium } = await import(process.env.SMOKE_PLAYWRIGHT || 'playwright');
   const server = createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(html); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));

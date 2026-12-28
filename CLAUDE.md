@@ -64,6 +64,11 @@ detail behind everything below; read it before starting work.**
   from that and nothing else. Read a new control there, never `keys` further
   down, and give it a row in `CONTROLS`, which draws the table on the start and
   pause screens.
+- **The player's aircraft is one row of `AIRCRAFT`** (`plane` is the one flying):
+  its builder, its hard points, camera, rates, speed and stores. Never write a
+  wingtip, a rate or a missile count as a number elsewhere. Shapes are built in
+  metres of the real aircraft, and the F-22's are published figures:
+  `airframe.mjs` measures them, so correct the shape and not the figure.
 - **An enemy's numbers come from `ENEMY_TYPES`**, scaled by `DIFF()`. Do not
   test for a type by name in the combat code: add a column. A ship or a bomber
   is long, so hits go through `touches`, and the seeker's reach through
@@ -89,10 +94,11 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Fourteen more tools in `.github/tools/` go further. They run locally, not in CI,
+Fifteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
-before/after comparison is done.
+before/after comparison is done, and `--aircraft f22|j36|f47` to fly another of
+the player's aircraft (the F-22 is the default).
 
 - `soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens]` — a
   bot flies the game at a fixed timestep (lead pursuit, guns, missiles, forced
@@ -148,6 +154,13 @@ before/after comparison is done.
   [--mouse]` the person-like pilot flies them instead, and it reports how often
   they are won, how long they take and what is left. Run the first after
   touching missions, and the second after changing an enemy.
+- `airframe.mjs [--no-render]` — measures the player's aircraft from the triangles
+  drawn: the F-22 against its published length, spans, sweeps, wing area and fin
+  cant; and for every type, that each moving surface goes the right way and
+  stays inside its stop, that skins face outward (neighbouring triangles wound
+  the same way, a positive volume), that lamps, plumes and the missile rail are
+  where the shape is, and that it reaches the rates, speed and stores of its row.
+  Run it after touching a shape or `AIRCRAFT`, and look at its frames.
 - `handling.mjs` — holds each control key from rest in the game loop at 60 and
   30 fps and reports the steady rate, the time to 63% of it and to 90°, and the
   overrun after release; fails if the roll is not 90° in about 0.5 s at both.

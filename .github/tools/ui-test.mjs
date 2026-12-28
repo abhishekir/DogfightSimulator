@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { openGame, exposeSound, splice, outDir, arg } from './lib.mjs';
 
 // The aircraft to fly, and the two to choose instead of it.
-const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 18, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
+const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 18, f47: 8 }, FLARES = { f22: 8, j36: 10, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
   'window.__pj=playerJet;window.__pl=player;window.__st=()=>({plane:plane.name,aircraft:settings.aircraft,rack:player.missileAmmo,gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
@@ -95,10 +95,11 @@ check('moving the mouse takes the stick', await until(() => window.__st().by ===
 await p.keyboard.down('ArrowLeft');
 check('an arrow key takes it back', await until(() => window.__st().by === 'keys', 10000)); await p.keyboard.up('ArrowLeft');
 
-// The views: V puts the camera in the cockpit and back, T on the target.
+// The views: V puts the camera in the cockpit (up to 22 m ahead of the jet's middle, in the J-36) and
+// back, T on the target.
 await clearOfGround();
 await p.keyboard.press('KeyV');
-check('V goes to the cockpit', await until(() => window.__st().cockpit && window.__cam() < 15, 15000), await ev(() => Math.round(window.__cam())));
+check('V goes to the cockpit', await until(() => window.__st().cockpit && window.__cam() < 24, 15000), await ev(() => Math.round(window.__cam())));
 await p.keyboard.press('KeyV');
 check('and back out', await until(() => !window.__st().cockpit && window.__cam() > 25, 15000), await ev(() => Math.round(window.__cam())));
 await until(() => window.__st().foes > 0, 60000); await p.keyboard.press('Tab');
@@ -182,12 +183,12 @@ check('the player is alive and clear of the ground for the flares and missile ch
 
 // Flares: one press of C drops one salvo, with its sound. Hold it until the salvo has gone,
 // let go, and wait past the 0.6 s cooldown in game time: exactly one salvo spent.
-const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__pl.flares; });
+const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__fl0 = window.__pl.flares; });
 await p.keyboard.down('KeyC');
-await until(() => window.__pl.flares < 8, 10000);
+await until(() => window.__pl.flares < window.__fl0, 10000);
 await p.keyboard.up('KeyC');
 await until(() => window.__gt() > window.__gt0 + 1.5, 30000);
-check('one press of C drops one salvo', flares0 === 8 && await ev(() => window.__pl.flares) === 7, [flares0, await ev(() => window.__pl.flares)]);
+check('one press of C drops one salvo', flares0 === FLARES[flown] && await ev(() => window.__pl.flares) === flares0 - 1, [flares0, await ev(() => window.__pl.flares)]);
 check('the flares sound', await ev(() => window.__snd._lastFlares > 0), await ev(() => window.__snd._lastFlares));
 
 // A missile tracking the player raises the warning, and its tone beeps: sampled once a game

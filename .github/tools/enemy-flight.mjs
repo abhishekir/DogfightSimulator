@@ -38,7 +38,8 @@
  * change at most 2 g, nothing lifted, and at most 5 snaps and 18 rocks per enemy-minute (see
  * LIMITS). Snaps are counted between frames, so they come easier at 30 fps; run both, and
  * with --low, which is where the terrain code runs. Without it the tool only measures. Exits 1 on a
- * failed check or a page error.
+ * failed check or a page error. Rocks in a low fight vary from run to run, 9 to 21 with
+ * nothing changed, so repeat a run that fails on them alone.
  */
 import { openGame, stepper, arg, flag } from './lib.mjs';
 import { installPerson, PERSON } from './person.mjs';

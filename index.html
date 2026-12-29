@@ -4948,9 +4948,9 @@ function emitHit(pos,from,carry){let p;
 // fast the aircraft. `a.woundT` is the aircraft's own clock for it. They leave from where it is hurt
 // (Hurt.source), or, if nothing has marked it, `aft` metres behind its middle, and `drift` carries
 // them out past the broken wing: so a dying enemy's smoke stands beside it in a tail chase and not in
-// front. An enemy's are big enough to tell the stages apart at 1 km. The chase camera flies through the
-// player's, 46 m behind the tail, so those are smaller, closer together, and gone soon after they
-// pass it.
+// front. An enemy's are big enough to tell the stages apart at 1 km, and `swell` makes the last of
+// them bigger still. The chase camera flies through the player's, 46 m behind the tail, so those
+// are smaller, closer together, and gone soon after they pass it.
 const WOUND_ENEMY={rate:15,size:2.4,life:1,aft:18,drift:46,alpha:.4,swell:4},WOUND_BIG={rate:15,size:3.4,life:1.3,aft:24,drift:60,alpha:.4,swell:4},WOUND_SHIP={...WOUND_BIG,drift:0,spread:true},
   WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21,drift:0,alpha:.28,swell:0,engine:true},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
 function emitWound(a,h,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
@@ -5931,7 +5931,10 @@ function updateEnemies(dt){
     }else if(e.state==='extend'){
       // Hold a straight escape vector until there is enough room for a genuinely separate pass.
       _eTarget.copy(e.mesh.position).addScaledVector(e.extendDir,1000);
-      e.speedCmd=Math.min(Math.max(e.baseSpeed*(1.35+e.aggression*.1),player.velocity.length()+140),650);turnRate=.35;
+      // Gently, but when the fight is high it brings a nose that points above its way out down to it
+      // sooner: at .35 it climbed for most of the way out, the player after it (to 11 km in one run).
+      const high=THREE.MathUtils.clamp((fightAgl()-FIGHT_AGL)/1500,0,1),above=THREE.MathUtils.clamp((_eFwd.y-e.extendDir.y)*2,0,1);
+      e.speedCmd=Math.min(Math.max(e.baseSpeed*(1.35+e.aggression*.1),player.velocity.length()+140),650);turnRate=.35+1.2*high*above;
       if(e.stateTimer>e.stateDuration&&dist>ENEMY_REENGAGE_DISTANCE)beginEnemyReposition(e);
     }else if(e.state==='reposition'){
       // Stay inside the forward view corridor while setting up the next pass.

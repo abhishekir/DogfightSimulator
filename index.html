@@ -103,12 +103,16 @@ function createSunGlowTexture(){const s=256,c=document.createElement('canvas');c
 /* ═══════════════════ SOUND ENGINE ═══════════════════ */
 // World units are metres, so distances and speeds here are in metres and metres per second.
 const SPEED_OF_SOUND = 343;
-// The least time between two impact sounds on one target, or on one kind of ground, in seconds.
-const IMPACT_GAP = 0.07;
 const AUDIO_SETTINGS_KEY = 'skystrike.audio';
 // What the canopy takes off sounds from outside it (setCabin): for the engines, the weapons and
 // the world in turn, a shelf in dB above CABIN_HZ, and a level.
-const CABIN_HZ = 500, CABIN = [[-14, 0.8], [-10, 0.85], [-12, 0.75]];
+const CABIN_HZ = 500, CABIN = [[-14, 0.8], [-7, 0.9], [-12, 0.75]];
+// Rounds striking things (SoundEngine.roundHit). `ref` is the panner's reference distance, so
+// the loudness knob; past `range` a strike is lost under the engine and gets no voice. At 100
+// rounds a second strikes come faster than they can be told apart, so each thing struck plays
+// one every STRIKE_GAP seconds (plus up to half as much again, so they do not fall into step).
+const STRIKES = { metal: { ref: 100, range: 1500 }, dirt: { ref: 150, range: 1200 }, water: { ref: 150, range: 1200 } };
+const STRIKE_GAP = 0.07, ENEMY_GUN_REF = 150;
 // Enemy engines (SoundEngine.enemyEngines): an enemy closer than ENEMY_ENGINE_RANGE can have
 // a voice, and loses it past that plus ENEMY_ENGINE_HYST, so one flying along the edge does
 // not start and stop a voice every frame. At most ENEMY_ENGINE_VOICES have one, the loudest
@@ -126,7 +130,7 @@ class SoundEngine {
     this.ctx = null; this.noiseBuffer = null;
     this.voices = []; this._engines = []; this._engineCands = [];
     this.listenerPos = new THREE.Vector3(); this.listenerVel = new THREE.Vector3(); this._listenerPlaced = false;
-    this._fireDuck = 1; this._gun = null; this._strikeAt = {}; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
+    this._fireDuck = 1; this._gun = null; this._strikes = new WeakMap(); this._lastAirframeHit = -1; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
     this.volume = 1; this.muted = false; this.inCabin = false;
     try {
       const s = JSON.parse(localStorage.getItem(AUDIO_SETTINGS_KEY));
@@ -164,7 +168,6 @@ class SoundEngine {
         engines: this._bus(this.cabin[0].f, 0.7), weapons: this._bus(this.cabin[1].f, 1),
         world: this._bus(this.cabin[2].f, 1), cockpit: this._bus(this.master, 1)
       };
-      this._applyCabin(0);
       // The world bus's continuous sounds, the enemy engines, come in through here so a
       // nearby blast can duck them as it does the player's engine. The blasts themselves go
       // straight onto the bus: ducked with the rest, a blast would duck itself.
@@ -178,9 +181,9 @@ class SoundEngine {
       this.softClip = new Float32Array(1024).map((_, i) => Math.tanh(2.5 * (i / 511.5 - 1)) / Math.tanh(2.5));
       // One terrain echo shared by every explosion, fed by a send from each.
       this.echo = ctx.createConvolver(); this.echo.buffer = this._echoImpulse(); this.echo.connect(this.buses.world);
-      this._bakeGun(); this._bakeImpacts();
+      this._bakeGun(); this._bakeStrikes(); this._bakeEnemyGun();
       this._setupEngine(); this._setupWind();
-      this._setupLock(); this._setupWarn();
+      this._setupLock(); this._setupWarn(); this._setupHush(); this._applyCabin(0);
     } catch (error) {
       this.ctx = null;
       ctx.close().catch(() => {});
@@ -188,10 +191,19 @@ class SoundEngine {
     }
   }
   // Inside the cockpit or out of it. Kept, so it holds across init and can be set before it.
-  setCabin(on) { this.inCabin = on; if (this.ctx) this._applyCabin(0.05); }
+  // The camera jumps between the two, which is not motion for the Doppler shift to hear.
+  setCabin(on) { this.inCabin = on; this._listenerPlaced = false; if (this.ctx) this._applyCabin(0.05); }
   _applyCabin(tau) {
     this.cabin.forEach(({ f, g }, i) => { const [shelf, level] = this.inCabin ? CABIN[i] : [0, 1], now = this.ctx.currentTime;
       if (tau) { f.gain.setTargetAtTime(shelf, now, tau); g.gain.setTargetAtTime(level, now, tau); } else { f.gain.value = shelf; g.gain.value = level; } });
+    if (!this.inCabin) this.hush.gain.setTargetAtTime(0, this.ctx.currentTime, tau || 0.001);
+  }
+  // The air conditioning and the air over the canopy: a steady hush heard only inside, its level
+  // set by update().
+  _setupHush() {
+    const f = this.ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 520; f.Q.value = 0.35;
+    this.hush = this.ctx.createGain(); this.hush.gain.value = 0;
+    this._loop(this.pinkBuffer).connect(f); f.connect(this.hush); this.hush.connect(this.blastDuck);
   }
   _bus(dest, level) { const g = this.ctx.createGain(); g.gain.value = level; g.connect(dest); return g; }
   // Looping noise. White is flat; pink falls 3 dB an octave and brown 6, which is where a
@@ -345,31 +357,59 @@ class SoundEngine {
     SoundEngine._addWhine(l, sr, () => 1150, 0.06, 0);
     this.gunStartBuf = toBuf(s); this.gunLoopBuf = toBuf(l);
   }
-  // What rounds do to what they hit, baked for the same reason as the cannon: hits come at up
-  // to 100 a second. Each kind is an array of variants, picked at random per hit.
-  //  metal  a hard bright tick, a knock from the skin and a short ring of partials that are
-  //         not multiples of one another, as a struck plate's are not
-  //  dirt   a dull thud and the patter of what it threw up
-  //  water  a slap, then the hiss of the spray falling back
-  //  enemyGun  four rounds of a slower, heavier cannon than the player's, one per round the
-  //         game fires, so that a volley runs together into a burst
-  _bakeImpacts() {
-    const sr = this.ctx.sampleRate, B = (type, f, q) => SoundEngine._biquad(type, f, q, sr), rnd = () => Math.random() * 2 - 1;
-    const bake = (len, fn) => { const d = new Float32Array(Math.floor(len * sr)); let pk = 0;
-      for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] = fn(t) * Math.min(1, t / 0.0003) * Math.min(1, (len - t) / 0.02); pk = Math.max(pk, Math.abs(d[i])); }
-      const b = this.ctx.createBuffer(1, d.length, sr); for (let i = 0; i < d.length; i++) d[i] /= pk; b.copyToChannel(d, 0); return b; };
-    const metal = () => { const tick = B('highpass', 3500, 0.7), knock = B('bandpass', 750 + Math.random() * 500, 1.6), f0 = 1500 + Math.random() * 900;
-      const ring = [1, 1.52, 2.17, 2.83, 3.79].map((m, k) => [2 * Math.PI * f0 * m * (0.97 + Math.random() * 0.06), 0.34 / (1 + 0.6 * k), 0.055 / (1 + 0.5 * k), Math.random() * 6]);
-      return bake(0.3, t => { const w = rnd(); let y = tick(w) * 1.5 * Math.exp(-t / 0.0025) + knock(w) * 2.4 * Math.exp(-t / 0.014);
-        for (const [w0, a, tau, ph] of ring) y += a * Math.sin(w0 * t + ph) * Math.exp(-t / tau); return y; }); };
-    const dirt = () => { const thud = B('lowpass', 260, 0.8), body = B('bandpass', 700, 0.7), grit = B('bandpass', 2600, 1.2);
-      const bits = Array.from({ length: 16 }, () => [0.04 + Math.random() ** 1.5 * 0.3, 0.2 + Math.random() * 0.8]);
-      return bake(0.42, t => { const w = rnd(); let k = 0; for (const [at, a] of bits) if (t > at) k += a * Math.exp(-(t - at) / 0.004);
-        return thud(w) * 4 * Math.exp(-t / 0.045) + body(w) * 0.9 * Math.exp(-t / 0.02) + grit(w) * k * 0.35 * Math.exp(-t / 0.15); }); };
-    const water = () => { const slap = B('bandpass', 1300 + Math.random() * 500, 0.5), low = B('lowpass', 420, 0.7), spray = B('highpass', 2800, 0.7), sprayLP = B('lowpass', 8000, 0.7);
-      return bake(0.5, t => { const w = rnd(); return slap(w) * 1.5 * Math.exp(-t / 0.016) + low(w) * 1.6 * Math.exp(-t / 0.03) + sprayLP(spray(w)) * 0.5 * Math.min(1, t / 0.05) * Math.exp(-t / 0.12); }); };
-    this.impactBufs = { metal: [metal(), metal(), metal(), metal()], dirt: [dirt(), dirt(), dirt()], water: [water(), water(), water()] };
-    const g = this._bakeRounds(0.2, [0, 0.04, 0.08, 0.12], false), b = this.ctx.createBuffer(1, g.length, sr); b.copyToChannel(g, 0); this.enemyGunBuf = b;
+  // A buffer of `len` seconds filled by `fill(add, mix)`: add(at, dur, fn) adds fn(t), a sound
+  // starting `at` seconds in, and mix(bufs, at, k) one of the buffers `bufs`, picked at random,
+  // k times as loud. For baking the short sounds that come too thick and fast to build from
+  // nodes each time.
+  _bake(len, fill) {
+    const sr = this.ctx.sampleRate, n = Math.floor(len * sr), d = new Float32Array(n);
+    fill((at, dur, fn) => { const s = Math.floor(at * sr), m = Math.min(Math.floor(dur * sr), n - s); for (let i = 0; i < m; i++) d[s + i] += fn(i / sr); },
+      (bufs, at, k) => { const src = bufs[Math.floor(Math.random() * bufs.length)].getChannelData(0), s = Math.floor(at * sr); for (let i = 0; i < src.length && s + i < n; i++) d[s + i] += k * src[i]; });
+    for (let i = 0, f = Math.floor(0.01 * sr); i < f; i++) d[n - 1 - i] *= i / f;   // no click at the end
+    const b = this.ctx.createBuffer(1, n, sr); b.copyToChannel(d, 0); return b;
+  }
+  // What a round sounds like striking an airframe, the ground and the sea, several of each so
+  // a burst does not repeat itself. `single` is one round; `many` is a handful scattered over
+  // about a tenth of a second, for when they arrive faster than strikes are played.
+  //
+  // Metal is a crack a millisecond long, a crunch of torn skin, and a short ring. The ring is
+  // seven inharmonic modes, each at its own pitch and dying at its own rate, in tens of
+  // milliseconds: a panel riveted to a structure clanks, and longer or fewer modes make it a
+  // bell. Dirt is a thud with grit pattering down after it. Water is a slap, then spray.
+  _bakeStrikes() {
+    const sr = this.ctx.sampleRate, R = (a, b) => a + Math.random() * (b - a), W = () => Math.random() * 2 - 1;
+    const B = (type, f, q = 0.7) => SoundEngine._biquad(type, f, q, sr), exp = Math.exp, atk = t => Math.min(1, t / 0.0002);
+    const ring = (f0, ratios, lo, hi) => { const m = ratios.map((k, i) => [2 * Math.PI * f0 * k * R(0.97, 1.03), R(0.5, 1) / (1 + 0.3 * i), R(lo, hi) / (1 + 0.15 * i), R(0, 6.28)]);
+      return t => { let y = 0; for (const [w, a, tau, ph] of m) y += a * exp(-t / tau) * Math.sin(w * t + ph); return y; }; };
+    const metal = (add, at, k) => { const crack = B('highpass', 2500), crunch = B('bandpass', R(900, 1500), 0.8), panel = ring(R(1100, 1900), [1, 1.34, 1.71, 2.18, 2.64, 3.27, 3.9], 0.018, 0.05);
+      add(at, 0.25, t => { const w = W(); return k * atk(t) * (0.9 * crack(w) * exp(-t / 0.0015) + 1.6 * crunch(w) * exp(-t / 0.008) + 0.16 * panel(t)); }); };
+    const dirt = (add, at, k) => { const thud = B('lowpass', R(280, 420)), grit = B('bandpass', R(1200, 2200), 0.8);
+      add(at, 0.2, t => { const w = W(); return k * atk(t) * (3 * thud(w) * exp(-t / 0.03) + 1.5 * grit(w) * exp(-t / 0.012)); });
+      for (let i = 0; i < 7; i++) { const patter = B('bandpass', R(1000, 2600), 1.2), a = k * R(0.2, 0.5); add(at + 0.04 + 0.22 * Math.random() ** 1.5, 0.02, t => a * patter(W()) * exp(-t / 0.003)); } };
+    const water = (add, at, k) => { const slap = B('bandpass', R(650, 1000)), spray = B('bandpass', R(2600, 3600), 0.4), f = R(240, 300);
+      add(at, 0.35, t => { const w = W(); return k * atk(t) * (1.4 * slap(w) * exp(-t / 0.012) + 0.6 * spray(w) * (1 - exp(-t / 0.02)) * exp(-t / 0.08) + 0.1 * Math.sin(2 * Math.PI * f * t * (1 - 1.5 * t)) * exp(-t / 0.035)); }); };
+    // The player's own airframe, heard through the structure: a heavy knock with the frame ringing low.
+    const own = (add, at, k) => { const crack = B('bandpass', 2200, 0.6), knock = B('lowpass', 520), frame = ring(R(170, 260), [1, 1.6, 2.3, 3.1, 4.4, 6.2], 0.04, 0.1);
+      add(at, 0.35, t => { const w = W(); return k * atk(t) * (1.1 * crack(w) * exp(-t / 0.004) + 2.4 * knock(w) * exp(-t / 0.022) + 0.22 * frame(t)); }); };
+    // A cluster is mixed from the single strikes: made afresh, starting a game took some 100 ms longer.
+    const set = (one, len) => { const single = Array.from({ length: 5 }, () => this._bake(len, add => one(add, 0, 1)));
+      return { single, many: Array.from({ length: 5 }, () => this._bake(len + 0.1, (add, mix) => { for (let i = 0; i < 4; i++) mix(single, i ? R(0.01, 0.1) : 0, R(0.45, 1)); })) }; };
+    this.strikeBufs = { metal: set(metal, 0.25), dirt: set(dirt, 0.3), water: set(water, 0.35) };
+    this.airframeHitBufs = Array.from({ length: 4 }, () => this._bake(0.35, add => own(add, 0, R(0.85, 1.1))));
+  }
+  // An enemy's cannon: heavier and slower than the player's, so the two are never confused. An
+  // enemy looses a round every 0.12-0.2 s, and each plays four reports at 27 a second, about
+  // as long as the gap, so a volley runs together into one burst. Noise, like the player's
+  // cannon and for the same reason (_bakeRounds).
+  _bakeEnemyGun() {
+    const sr = this.ctx.sampleRate, R = (a, b) => a + Math.random() * (b - a), exp = Math.exp;
+    const B = (type, f, q = 0.7) => SoundEngine._biquad(type, f, q, sr);
+    const reports = Array.from({ length: 6 }, () => this._bake(0.28, add => {
+      const crack = B('bandpass', R(1100, 1700)), crackLP = B('lowpass', 5000), blast = B('bandpass', R(380, 560)), tail = B('bandpass', 700, 0.5);
+      add(0, 0.28, t => { const w = Math.random() * 2 - 1;
+        return Math.min(1, t / 0.0003) * (1.1 * crackLP(crack(w)) * exp(-t / 0.004) + 2.4 * blast(w) * exp(-t / 0.011) + 0.22 * tail(w) * exp(-t / 0.06)); }); }));
+    this.enemyGunBufs = Array.from({ length: 5 }, () => this._bake(0.4, (add, mix) => {
+      for (let i = 0; i < 4; i++) mix(reports, (i + (i ? R(-0.08, 0.08) : 0)) / 27, R(0.85, 1.1)); }));
   }
   // Trigger down: play from wherever the barrels are in their spin-up (`spin` 0-1, since a
   // gun still winding down restarts faster), then the loop at full rate.
@@ -523,6 +563,7 @@ class SoundEngine {
     // Wind
     const sn = Math.min(speed / 400, 1);
     this.windFilter.frequency.value = 250 + sn * 1200; this.windGain.gain.value = sn * 0.07;
+    if (this.inCabin) this.hush.gain.setTargetAtTime(0.013 + 0.022 * sn, this.ctx.currentTime, 0.05);
     // Engines sit back a few dB under sustained fire: fast in, slower out.
     this._fireDuck += ((firing ? 0.75 : 1) - this._fireDuck) * smoothT(firing ? 30 : 6, dt);
     this.fireDuck.gain.value = this._fireDuck;
@@ -589,11 +630,19 @@ class SoundEngine {
         if (v.follow.userData.active) { v.pos.copy(v.follow.position); v.vel.copy(v.follow.userData.vel); }
         else { v.follow = null; v.vel.set(0, 0, 0); if (v.release) v.release(); }
       }
+      if (v.shots) {
+        // Put the voice where the latest to arrive came from, 60 ms ahead of it: Chromium takes
+        // 45 ms to fade an HRTF panner from one direction to another.
+        for (const o of v.shots) if (!o.placed && o.at <= now + dt + 0.06) {
+          o.placed = true; v.pos.copy(o.pos); if (o.vel) v.vel.copy(o.vel); else v.vel.set(0, 0, 0); v.detune.push(o.detune);
+        }
+        while (v.shots.length && v.shots[0].end < now) v.detune.splice(v.detune.indexOf(v.shots.shift().detune), 1);
+      }
       this._place(v);
     }
   }
   // A sound in the world. Sources connect to the returned voice's `input`, start at
-  // `currentTime + delay` (the sound's travel time from `pos`), list their detune params in
+  // `currentTime + delay` (the sound's travel time from `pos`: _travel), list their detune params in
   // `detune`, then hand the voice to `_track`. It is panned and attenuated from its
   // position, loses its top end with distance, and is Doppler-shifted from closing speed.
   // `ref` is the distance inside which it plays at full level, so it is also the knob for
@@ -609,9 +658,20 @@ class SoundEngine {
     pan.connect(typeof bus === 'string' ? this.buses[bus] : bus);
     const dist = this.listenerPos.distanceTo(pos);
     const v = { input: air || pan, air, pan, pos: pos.clone(), vel: new THREE.Vector3(), follow, detune: [], end: 0,
-                dist, delay: dist / SPEED_OF_SOUND };
+                dist, delay: this._travel(pos) };
     if (follow) v.vel.copy(follow.userData.vel);
     return v;
+  }
+  // How long a sound made now at `pos` takes to reach the listener: d / 343 standing still, and
+  // less when flying toward it, as the listener meets it on the way: |D - V t| = c t for the
+  // source at D from a listener moving at V. At the speeds flown here that halves it: a
+  // head-on enemy that opens fire at 500 m is past in 0.9 s, and its guns would otherwise be
+  // heard at 1.5 s. Flying away it is held at d / 343: outrunning sound, the jet would never
+  // hear what is behind it.
+  _travel(pos) {
+    const d = _sndToL.subVectors(pos, this.listenerPos).length(), still = d / SPEED_OF_SOUND, V = this.listenerVel;
+    const b = 2 * _sndToL.dot(V), disc = b * b + 4 * (SPEED_OF_SOUND * SPEED_OF_SOUND - V.lengthSq()) * d * d;
+    return b > 0 && disc >= 0 ? Math.min(still, 2 * d * d / (b + Math.sqrt(disc))) : still;
   }
   _track(v, duration) {
     v.end = this.ctx.currentTime + v.delay + duration;
@@ -637,7 +697,7 @@ class SoundEngine {
   silence() {
     if (!this.ctx) return;
     for (const g of [this.roarGain, this.rumbleGain, this.whineGain, this.abGain, this.crackleGain,
-                     this.windGain, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
+                     this.windGain, this.hush, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
     this._seek.level = 0; this._seek.hiss = 0; this._mslPhase = 0; this._warnPhase = 0;
     if (this._gun) this._gunStop(0);
     // The enemies freeze where they are when the game ends: their engines fade out now.
@@ -739,7 +799,7 @@ class SoundEngine {
     // scheduled to start `v.delay` after launch, so a release timed from now alone would
     // tear the voice down before any of it had played.
     v.release = () => {
-      const n = ctx.currentTime, heard = Math.max(n + this.listenerPos.distanceTo(v.pos) / SPEED_OF_SOUND, t + 0.15);
+      const n = ctx.currentTime, heard = Math.max(n + this._travel(v.pos), t + 0.15);
       motor.gain.cancelScheduledValues(heard); motor.gain.setTargetAtTime(0, heard, 0.04);
       for (const s of [roar, hiss, wob.src]) s.stop(heard + 0.3);
       v.end = Math.max(heard + 0.3, t + 0.6);
@@ -824,7 +884,7 @@ class SoundEngine {
       if (v.released) return;
       v.released = true; v.follow = null;
       if (!now) v.vel.copy(e.velocity);
-      const at = ctx.currentTime + (now ? 0 : this.listenerPos.distanceTo(v.pos) / SPEED_OF_SOUND);
+      const at = ctx.currentTime + (now ? 0 : this._travel(v.pos));
       for (const g of [roar.gain, whine.gain]) { g.cancelScheduledValues(at); g.setTargetAtTime(0, at, now ? 0.08 : 0.02); }
       src.stop(at + 0.6); osc.stop(at + 0.6); v.end = at + 0.6;
     };
@@ -863,45 +923,62 @@ class SoundEngine {
     g.gain.setValueAtTime(0.1, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
     o.connect(g); g.connect(this.buses.cockpit); o.start(now); o.stop(now + 0.07);
   }
-  // One baked sound at a place in the world. `target` (an enemy, or the player) or the kind of
-  // ground is what the rate is limited by: closer together than IMPACT_GAP they cannot be
-  // told apart, and each is a voice with its own HRTF panner. The low-pass is on top of the
-  // air's and closes much faster with distance than air does: these are short sounds with
-  // little above 4 kHz to lose, and with the air's alone a hit at 800 m was a quieter copy of
-  // one at 100 m. With it the ring goes first and a far hit is a knock.
-  _impact(kind, pos, vel, ref, level) {
-    const v = this._voice(pos, 'world', ref), bufs = this.impactBufs[kind], s = this.ctx.createBufferSource(), g = this.ctx.createGain();
-    if (vel) v.vel.copy(vel);
-    s.buffer = bufs[Math.floor(Math.random() * bufs.length)]; s.playbackRate.value = 0.9 + Math.random() * 0.2;
-    if (s.detune) v.detune.push(s.detune);
-    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0; lp.frequency.value = 14000 / (1 + v.dist / 150);
-    g.gain.value = level * (0.8 + Math.random() * 0.4); s.connect(lp); lp.connect(g); g.connect(v.input); s.start(this.ctx.currentTime + v.delay);
-    this._track(v, s.buffer.duration * 1.15 + 0.02);
+  // A baked sound at a point in the world, a little different in pitch each time. `vel` is the
+  // velocity of what made it, for its Doppler shift. Sounds from one `source` that are on their
+  // way together share a voice, whose place changes to each one's own as it arrives
+  // (updateListener): a voice for each cost four times as much to render, nearly all of
+  // it in making panners. `dull` closes a low-pass with distance, on top of the air's and much
+  // faster than air does: a strike has little above 4 kHz to lose, and with the air's alone one at
+  // 800 m was a quieter copy of one at 100 m. With it the ring goes first, and a far hit is a knock.
+  _shot(source, bufs, pos, ref, vel, dull = false) {
+    const ctx = this.ctx, now = ctx.currentTime, delay = this._travel(pos), at = now + delay;
+    let v = this.voices.find(o => o.source === source && o.end > now);
+    if (!v) { v = this._voice(pos, 'world', ref); v.source = source; v.shots = []; this._track(v, 0); if (vel) v.vel.copy(vel); }
+    const s = ctx.createBufferSource(); s.buffer = bufs[Math.floor(Math.random() * bufs.length)]; s.playbackRate.value = 0.92 + Math.random() * 0.16;
+    // Doppler can play it an octave down, so for twice as long.
+    const end = at + 2 * s.buffer.duration / s.playbackRate.value;
+    let into = v.input;
+    if (dull) { into = ctx.createBiquadFilter(); into.type = 'lowpass'; into.Q.value = 0; into.frequency.value = 14000 / (1 + this.listenerPos.distanceTo(pos) / 150); into.connect(v.input); }
+    s.connect(into); s.start(at); v.end = Math.max(v.end, end);
+    let i = v.shots.length; while (i > 0 && v.shots[i - 1].at > at) i--;
+    v.shots.splice(i, 0, { at, end, pos: pos.clone(), vel: vel ? vel.clone() : null, detune: s.detune, placed: false });
   }
-  // A round striking `target`'s airframe: heard as metal, on top of hitMarker's cockpit tone,
-  // from where the target is and when the sound gets here.
-  metalHit(target, pos, vel) {
+  // A round striking an enemy (`kind` 'metal', with the enemy as `target` and its velocity), the
+  // ground ('dirt') or the sea ('water'). hitMarker is the headset's confirmation, at once;
+  // this is the blow itself, heard from where it landed when its sound gets here. Each enemy,
+  // the ground and the sea are limited separately, and strikes left out are heard as a
+  // cluster in the next one played.
+  roundHit(kind, pos, vel = null, target = STRIKES[kind]) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime; if (now - (target.metalAt ?? -1) < IMPACT_GAP) return;
-    target.metalAt = now; this._impact('metal', pos, vel, 90, 0.9);
+    const now = this.ctx.currentTime, S = STRIKES[kind];
+    if (this.listenerPos.distanceTo(pos) > S.range) return;
+    let st = this._strikes.get(target); if (!st) this._strikes.set(target, st = { next: 0, missed: 0 });
+    if (now < st.next) { st.missed++; return; }
+    const many = st.missed > 1 && now < st.next + 0.2;
+    st.next = now + STRIKE_GAP * (1 + 0.5 * Math.random()); st.missed = 0;
+    this._shot(st, this.strikeBufs[kind][many ? 'many' : 'single'], pos, S.ref, vel, true);
   }
-  // A round striking the ground or the sea.
-  strike(pos, water) {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime, k = water ? 'water' : 'dirt'; if (now - (this._strikeAt[k] ?? -1) < IMPACT_GAP) return;
-    this._strikeAt[k] = now; this._impact(k, pos, null, 90, water ? 0.55 : 0.8);
-  }
-  // An enemy's cannon, one call per round. A volley is one voice: its first round makes it and
-  // the rest play through it from wherever the enemy has got to.
-  enemyGun(e) {
+  // An enemy firing: called for every round `enemy` looses, from its muzzle.
+  enemyGun(enemy, pos, vel) { if (this.ctx) this._shot(enemy, this.enemyGunBufs, pos, ENEMY_GUN_REF, vel); }
+  // A round striking the player's own jet: heard through the airframe, so dry like the engine.
+  airframeHit() {
     if (!this.ctx) return;
     const ctx = this.ctx, now = ctx.currentTime;
-    let v = e.gunVoice;
-    if (!v || now > v.end || !this.voices.includes(v)) { v = e.gunVoice = this._voice(e.mesh.position, 'world', 110); v.level = this._bus(v.input, 0.9); this._track(v, 0.3); }
-    v.pos.copy(e.mesh.position); v.vel.copy(e.velocity);
-    const s = ctx.createBufferSource(); s.buffer = this.enemyGunBuf; s.playbackRate.value = 0.72; s.connect(v.level);
-    if (s.detune) v.detune.push(s.detune);
-    const at = now + this.listenerPos.distanceTo(v.pos) / SPEED_OF_SOUND; s.start(at); v.end = at + 0.35;
+    if (now - this._lastAirframeHit < 0.04) return;
+    this._lastAirframeHit = now;
+    const s = ctx.createBufferSource(); s.buffer = this.airframeHitBufs[Math.floor(Math.random() * this.airframeHitBufs.length)];
+    s.playbackRate.value = 0.94 + Math.random() * 0.12; s.connect(this.buses.world); s.start(now);
+  }
+  hitMarker() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    // At 100 rounds a second hits arrive faster than a tone can be told apart; one per 80 ms.
+    if (now - this._lastHitMarker < 0.08) return;
+    this._lastHitMarker = now;
+    const o = this.ctx.createOscillator(); o.type = 'sine'; o.frequency.value = 1200;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.1, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    o.connect(g); g.connect(this.buses.cockpit); o.start(now); o.stop(now + 0.07);
   }
   // Flares leaving the dispenser: a dull thump and a short hiss, over the headset.
   flares() {
@@ -4761,7 +4838,7 @@ function updatePlayer(dt){
     missileThreat>0?1-missileThreat/MISSILE_WARN_RANGE:0);
 }
 
-const _eFwd=new THREE.Vector3(),_eTarget=new THREE.Vector3(),_eTargetOffset=new THREE.Vector3(),_eLook=new THREE.Matrix4();
+const _eFwd=new THREE.Vector3(),_eMuzzle=new THREE.Vector3(),_eTarget=new THREE.Vector3(),_eTargetOffset=new THREE.Vector3(),_eLook=new THREE.Matrix4();
 const ENEMY_BREAK_DISTANCE=400,ENEMY_GUN_RANGE=600,ENEMY_LEAD=.4,ENEMY_REENGAGE_DISTANCE=700;
 const ENEMY_INBOUND_TARGET_DISTANCE=600,ENEMY_REPOSITION_TARGET_DISTANCE=800;
 // Where the fight is held. Every height the AI picks is relative to the player, and climbing
@@ -5076,7 +5153,7 @@ function updateEnemies(dt){
         e.fireCooldown=.12+.08*(1-e.skill);e.burstCount++;
         const bs=350+e.skill*100,shootDir=new THREE.Vector3();
         aimAtPlayer(shootDir,e.mesh.position,bs,Math.min((ENEMY_LEAD+(1-ENEMY_LEAD)*e.skill)*DIFF().aim,1),.01+.03*(1-e.skill));
-        spawnBullet(e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12)),shootDir,bs,true);snd.enemyGun(e);
+        _eMuzzle.copy(e.mesh.position).addScaledVector(_eFwd,12);spawnBullet(_eMuzzle,shootDir,bs,true);snd.enemyGun(e,_eMuzzle,e.velocity);
         if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=(1.5+Math.random()*2*(1-e.aggression))*DIFF().pace;e.burstCount=0}
       }
       const ms=type.msl;
@@ -5163,7 +5240,7 @@ function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
   if(!can||dist>range||e.fireCooldown>0)return;
   e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
   _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
-  aimAtPlayer(_bmD,_bmT,420,1,spread);spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e);
+  aimAtPlayer(_bmD,_bmT,420,1,spread);spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
 }
 // The direction from `from` that meets the player with a round at `speed`, `lead` of the way (1 is
 // all of it: a player who flies straight is hit), and up to `off` radians out either way.
@@ -5208,19 +5285,19 @@ const _rndA=new THREE.Vector3(),_rndB=new THREE.Vector3();
 function landRound(b,dt){if(b.position.distanceToSquared(camera.position)>2000*2000)return;
   _rndB.copy(b.position);_rndA.copy(b.position).addScaledVector(b.userData.vel,-dt);
   for(let i=0;i<5;i++){_tmpV1.lerpVectors(_rndA,_rndB,.5);if(_tmpV1.y<getGroundHeight(_tmpV1.x,_tmpV1.z))_rndB.copy(_tmpV1);else _rndA.copy(_tmpV1)}
-  const water=isWater(_rndB.x,_rndB.z);emitStrike(_rndB,water);snd.strike(_rndB,water)}
+  const water=isWater(_rndB.x,_rndB.z);emitStrike(_rndB,water);snd.roundHit(water?'water':'dirt',_rndB)}
 function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)continue;b.userData.life-=dt;
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
   if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){player.hp-=5*DIFF().dmg*plane.harm;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
-    emitHit(_rndA.lerpVectors(playerJet.position,b.position,.5),b.userData.vel,player.velocity);snd.metalHit(player,playerJet.position,player.velocity);
+    emitHit(_rndA.lerpVectors(playerJet.position,b.position,.5),b.userData.vel,player.velocity);snd.airframeHit();
     screenShake=.5;hitFlash=.15}}
   else{for(const e of enemies){if(!e.alive)continue;if(touches(e,b.position)){
     e.hp-=GUN_DAMAGE;e.wasHit=true;
     // Rounds count as hits anywhere within GUN_HIT_RADIUS; the sparks go halfway in, on the airframe.
     if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA.lerpVectors(e.mesh.position,b.position,.5),b.userData.vel,e.velocity);
-    b.userData.active=false;b.visible=false;snd.hitMarker();snd.metalHit(e,e.mesh.position,e.velocity);
+    b.userData.active=false;b.visible=false;snd.hitMarker();snd.roundHit('metal',b.position,e.velocity,e);
     if(e.hp<=0)killEnemy(e,100);break}}}
   if(b.userData.active&&b.position.y<getGroundHeight(b.position.x,b.position.z)){if(b.visible)landRound(b,dt);b.userData.active=false;b.visible=false}}}
 

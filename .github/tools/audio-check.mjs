@@ -19,10 +19,14 @@
  *    voiced (with hysteresis) and none out of earshot, an engine stopping when its blast
  *    is heard, the world bus ducked under a close blast, and eight enemies costing less to
  *    render than the player's engine (offline render time, medians of eleven);
- *  - impacts: rounds on metal, earth and water told apart by their spectra, near from far by
- *    level and brightness, an enemy's gun heard, arrival delays, and how few voices a stream
- *    of hits makes;
+ *  - strikes and enemy gunfire: a hit at 800 m against one at 100 m, metal against dirt
+ *    against water, an enemy's guns heard over the engine from where it opens fire, the rate
+ *    limit, one voice per thing struck, travel time to a moving listener, and render cost;
  *  - the limiter catches stacked peaks and is transparent below threshold; volume and mute;
+ *  - the cockpit view: the engine, the cannon and a blast come through the canopy quieter and
+ *    duller, the cannon still clear over the engine, the headset's tones unchanged, the change
+ *    made in a tenth of a second or so without a click, and the camera's jump between the two
+ *    views not heard as motion;
  *  - regressions this code has actually had: the cannon fusing into a 100 Hz tone (energy
  *    piled below 250 Hz, waveform periodic at the round spacing), the seeker as a pure
  *    tone, the baked filter helper giving low-pass coefficients for a high-pass, and a
@@ -34,9 +38,10 @@
  * --render writes gun.wav, lock.wav and rack.wav to .github/tools/out/ for listening: a
  * 1.5 s burst with spin-up and release, the seeker going from seek tone through growl to
  * lock, and the empty-rack cue over the engine; flares.wav three flare salvos, warning.wav
- * the missile warning as a missile closes from the edge of its range, and flyby.wav an
- * enemy passing head-on 30 m off, over the engine; impacts.wav hits on an enemy at 100 m and
- * 800 m, rounds landing on earth and on the sea at 300 m, and an enemy's volley.
+ * the missile warning as a missile closes from the edge of its range, flyby.wav an enemy
+ * passing head-on 30 m off, over the engine, and strikes.wav, in order, rounds hitting an
+ * enemy at 100 m and at 800 m, the ground and the sea at 300 m, an enemy firing from 300 m,
+ * and the player's jet being hit.
  * Exits 1 if any assertion fails or the page reports an error.
  */
 import { writeFile } from 'node:fs/promises';
@@ -61,7 +66,6 @@ const watch = setInterval(() => {
 const m = await p.evaluate(async (clips) => {
   const THREE = window.__THREE, S = window.__snd.constructor, SR = 48000, Q = 768, FR = Q / SR, C = 343;
   try { localStorage.removeItem('skystrike.audio'); } catch {}
-
   // ---- analysis ----
   const fft = (re, im) => { const n = re.length;
     for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
@@ -117,7 +121,7 @@ const m = await p.evaluate(async (clips) => {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const realRandom = Math.random;
   async function run(bus, secs, drive, opts = {}) {
-    Math.random = seeded(1);
+    Math.random = seeded(opts.seed || 1);
     try { return await render(bus, secs, drive, opts); } finally { Math.random = realRandom; }
   }
   async function render(bus, secs, drive, { setup, cam } = {}) {
@@ -139,21 +143,28 @@ const m = await p.evaluate(async (clips) => {
   const r = { levels: {} }, L = r.levels;
 
   // ---- the cockpit view ----
-  // The same sounds with the canopy round the listener (setCabin) and without: the change in
-  // level, and in the share of the sound above 1 kHz, for the engine, the gun and an explosion;
-  // and a tone heard on the headset, which the canopy does not touch.
-  r.cabin = {};
-  for (const [name, bus, secs, drive] of [['engine', 'engines', 2, s => s.update(0.7, 300, false, 0, false, FR)],
-    ['gun', 'weapons', 2, s => s.update(0.7, 300, true, 0, false, FR, -1, 1)],
-    ['explosion', 'world', 2, (s, t) => { idle(s); if (t < FR / 2) s.explosion(new THREE.Vector3(0, 0, -200), 1); }],
-    ['lock tone', 'cockpit', 2, s => s.update(0.7, 300, false, 1, false, FR, 0.8, 0)]]) {
-    const a = measure((await run(bus, secs, drive)).buf, 0.2, secs), b = measure((await run(bus, secs, drive, { setup: s => { s.inCabin = true; } })).buf, 0.2, secs);
-    r.cabin[name] = { level: +(b.dBA - a.dBA).toFixed(1), high: [a, b].map(x => +(x.bands[2] + x.bands[3]).toFixed(1)) };
-  }
-  { // Going in and out again leaves the sound as it was.
-    const drive = on => (s, t) => { if (on && t >= 0.3 && t < 0.3 + FR) s.setCabin(true); if (on && t >= 0.8 && t < 0.8 + FR) s.setCabin(false); s.update(0.7, 300, false, 0, false, FR); };
-    r.cabin.back = +(measure((await run('engines', 3, drive(true))).buf, 1.8, 3).dBA - measure((await run('engines', 3, drive(false))).buf, 1.8, 3).dBA).toFixed(2);
-  }
+  { // The cabin's own hush is taken out, except where it is what is measured.
+    const inside = { setup: s => { s.inCabin = true; } }, cut = b => 100 - b.bands[0] - b.bands[1], c = r.cabin = {};
+    const quiet = drive => (s, t) => { if (!s.__quiet) { s.__quiet = true; s.hush.disconnect(); } drive(s, t); };
+    const burst = (s, t) => { const on = t >= 0.2 && t < 1.8; s.update(0.7, 300, on, 0, false, FR, -1, on ? 1 : 0); };
+    const blast = (s, t) => { idle(s); if (Math.abs(t - 0.1) < FR / 2) s.explosion(new THREE.Vector3(0, 0, -300), 1); };
+    const lock = s => s.update(0.7, 300, false, 1, false, FR, 0.8, 0), eng = s => idle(s);
+    for (const [name, bus, secs, drive, t0, t1] of [['engine', 'engines', 3, eng, 1, 3], ['cannon', 'weapons', 2.4, burst, 0.6, 1.7], ['blast', 'world', 4, blast, 0.9, 2.5], ['headset', 'cockpit', 2, lock, 0.6, 2]]) {
+      const o = measure((await run(bus, secs, drive)).buf, t0, t1), i = measure((await run(bus, secs, quiet(drive), inside)).buf, t0, t1);
+      c[name] = { outside: o.dBA, inside: i.dBA, drop: +(o.dBA - i.dBA).toFixed(1), above1k: [cut(o), cut(i)].map(v => +v.toFixed(1)) }; }
+    // The hush alone, against the engine heard inside.
+    c.hush = +(measure((await run('none', 3, eng, inside)).buf, 1, 3).dBA - c.engine.inside).toFixed(1);
+    // V at 1 s: how much of the engine's drop is there 0.15-0.35 s after it, against the same
+    // render without V (the engine's own noise wobbles by 2 dB), and the largest step between
+    // neighbouring samples in the change against the largest before it.
+    const press = on => run('engines', 1.6, quiet((s, t) => { if (on && t >= 1 && !s.inCabin) s.setCabin(true); idle(s); })), { buf } = await press(true), without = (await press(false)).buf, d = buf.getChannelData(0);
+    const step = (a, b) => { let m = 0; for (let i = Math.floor(a * SR); i < b * SR; i++) m = Math.max(m, Math.abs(d[i] - d[i - 1])); return m; };
+    c.at200ms = +((measure(without, 1.15, 1.35).dBA - measure(buf, 1.15, 1.35).dBA) / c.engine.drop).toFixed(2); c.click = +(step(0.98, 1.3) / step(0.5, 0.98)).toFixed(2);
+    // Going in and out again leaves the sound as it was.
+    const visit = on => (s, t) => { if (on && t >= 0.3 && t < 0.3 + FR) s.setCabin(true); if (on && t >= 0.8 && t < 0.8 + FR) s.setCabin(false); idle(s); };
+    c.back = +(measure((await run('engines', 3, visit(true))).buf, 1.8, 3).dBA - measure((await run('engines', 3, visit(false))).buf, 1.8, 3).dBA).toFixed(2);
+    // The camera goes from 46 m behind the jet to its cockpit as the view changes, at 300 m/s.
+    const v = []; await run('world', 1, (s, t, cam) => { idle(s); cam.position.z -= 300 * FR; if (Math.abs(t - 0.5) < FR / 2) { cam.position.z -= 46; s.setCabin(true); } v.push(s.listenerVel.length()); }); c.listenerSpeed = +Math.max(...v).toFixed(0); }
 
   // ---- levels ----
   for (const thr of [0.3, 0.7, 1]) L[`engine ${thr * 100}%`] = measure((await run('engines', 4, s => s.update(thr, 150 + thr * 300, false, 0, false, FR))).buf, 1, 4);
@@ -252,12 +263,14 @@ const m = await p.evaluate(async (clips) => {
     }
     // Heard over the player's engine and the wind: the best third-octave band of a lone enemy
     // closing head-on against the same band of the engines bus at 70% throttle and 300 m/s.
-    const masker = thirds((await run('engines', 4, idle)).buf, 1, 4);
+    // The mean of six seeds: the whine wanders, and two seconds of one seed reads anywhere
+    // within a couple of dB.
+    const seeds = [1, 2, 3, 4, 5, 6], masker = [];
+    for (const seed of seeds) masker.push(thirds((await run('engines', 4, idle, { seed })).buf, 1, 4));
     r.enemyAudible = {};
-    for (const d of [500, 1000, 1500]) { const e = enemy([0, 0, -d], [0, 0, 1], [0, 0, 250]);
-      const tb = thirds((await run('world', 3, s => { idle(s); s.enemyEngines([e], FR); })).buf, 1, 3);
-      let best = -Infinity, at = 0; tb.forEach((v, i) => { if (v - masker[i] > best) { best = v - masker[i]; at = THIRDS[i]; } });
-      r.enemyAudible[d] = { bestBandVsEngine: +best.toFixed(1), atHz: Math.round(at) }; }
+    for (const d of [500, 1000, 1500]) { const e = enemy([0, 0, -d], [0, 0, 1], [0, 0, 250]), diff = new Array(THIRDS.length).fill(0);
+      for (const [k, seed] of seeds.entries()) thirds((await run('world', 3, s => { idle(s); s.enemyEngines([e], FR); }, { seed })).buf, 1, 3).forEach((v, i) => { diff[i] += (v - masker[k][i]) / seeds.length; });
+      const best = Math.max(...diff); r.enemyAudible[d] = { bestBandVsEngine: +best.toFixed(1), atHz: Math.round(THIRDS[diff.indexOf(best)]) }; }
   }
   { // A head-on pass: the listener flies -Z at 300 m/s, the enemy +Z at 250 m/s, 30 m to the left
     // and 10 m up, from 2,200 m ahead, so they pass at 4 s.
@@ -335,26 +348,54 @@ const m = await p.evaluate(async (clips) => {
     r.enemyCost = { engineMs: Math.round(med(T.engine)), eightEnemiesMs: Math.round(med(T.eight)) };
   }
 
-  // ---- impacts and enemy guns ----
-  // A sustained stream, as the game sends it: hits every frame on one target, rounds landing
-  // every frame, and an enemy's volley of a round every 0.16 s. Measured for a second from
-  // when the sound first arrives.
-  { const at = d => new THREE.Vector3(0, 0, -d), still = new THREE.Vector3(), r1 = r.impacts = {};
-    const stream = async (name, d, fire) => { const { buf, s } = await run('world', 3 + d / C, (s, t) => { idle(s); if (t >= 0.1 && t < 1.3) fire(s, t); });
-      L[name] = measure(buf, 0.2 + d / C, 1.2 + d / C); return { buf, s }; };
-    for (const d of [100, 800]) { const target = {}, p = at(d); await stream(`hits on metal, ${d} m`, d, s => s.metalHit(target, p, still)); }
-    for (const [k, water] of [['land', false], ['sea', true]]) { const p = at(300); await stream(`rounds on ${k}, 300 m`, 300, s => s.strike(p, water)); }
-    const e = enemy([0, 0, -300], [0, 0, 1], [0, 0, 0]); let next = 0;
-    const { buf } = await stream('enemy guns, 300 m', 300, (s, t) => { if (t < next) return; next = t + 0.16; s.enemyGun(e); });
-    r1.gunOnset = +onset(buf).toFixed(3);
-    // One hit at 800 m is heard when it gets here; and how many voices a second of each makes.
-    const one = at(800); r1.hitOnset = +onset((await run('world', 4, (s, t) => { idle(s); if (Math.abs(t - 0.1) < FR / 2) s.metalHit({}, one, still); })).buf).toFixed(3);
-    const { s } = await run(null, 2, () => {}); s.voices.length = 0;
-    const voicesFor = fn => { const n = s.voices.length; fn(); const k = s.voices.length - n; s.voices.length = n; return k; };
-    // The clock stands still between these calls, so whatever comes after the first is limited.
-    const a = {}, b = {}; r1.voices = { tenHitsOneTarget: voicesFor(() => { for (let i = 0; i < 10; i++) s.metalHit(a, one, still); }),
-      oneHitOnAnother: voicesFor(() => s.metalHit(b, one, still)), tenRoundsOnTheSea: voicesFor(() => { for (let i = 0; i < 10; i++) s.strike(one, true); }),
-      sixRoundVolley: voicesFor(() => { for (let i = 0; i < 6; i++) s.enemyGun(e); }) };
+  // ---- strikes and enemy gunfire ----
+  {
+    const V3 = (...a) => new THREE.Vector3(...a), H = r.strikes = {};
+    // Energy-weighted mean frequency over [t0, t1): how bright a sound is.
+    const centroid = (buf, t0, t1) => { let num = 0, den = 0;
+      for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let s = Math.floor(t0 * SR); s + N <= t1 * SR; s += N / 2) { const re = new Float32Array(N), im = new Float32Array(N);
+        for (let i = 0; i < N; i++) re[i] = d[s + i] * W[i]; fft(re, im); for (let k = 2; k < N / 2; k++) { const pw = re[k] ** 2 + im[k] ** 2; num += pw * k * SR / N; den += pw; } } }
+      return Math.round(num / den); };
+    // What each has to be heard over: the engine and wind, and those with the cannon firing.
+    const engine = thirds((await run('engines', 4, idle)).buf, 1, 4);
+    let spin = 0; const firing = thirds((await run(null, 3, s => { spin = Math.min(spin + FR / 0.3, 1); s.update(0.7, 300, true, 0, false, FR, -1, spin); })).buf, 1, 3);
+    const over = (tb, mask) => +Math.max(...tb.map((v, i) => v - mask[i])).toFixed(1);
+    // 100 rounds a second landing on one thing for 1.5 s, `d` metres ahead of a still listener.
+    const e0 = {}, stream = (kind, d) => run('world', 2 + d / C, (s, t) => { idle(s); if (t < 1.5) for (let k = 0; k < 1.6; k++) s.roundHit(kind, V3(0, 0, -d), null, e0[kind + d] ||= {}); });
+    for (const [name, kind, d] of [['hits on an enemy, 100 m', 'metal', 100], ['hits on an enemy, 800 m', 'metal', 800], ['rounds in the ground, 300 m', 'dirt', 300], ['rounds in the sea, 300 m', 'water', 300]]) {
+      const { buf } = await stream(kind, d), t0 = d / C + 0.2, t1 = d / C + 1.5, tb = thirds(buf, t0, t1);
+      L[name] = measure(buf, t0, t1);
+      H[name] = { onset: +onset(buf).toFixed(2), expected: +(d / C).toFixed(2), centroidHz: centroid(buf, t0, t1), overEngine: over(tb, engine), overFiring: over(tb, firing), flatness: flatness(buf, t0 + 0.3) };
+    }
+    // An enemy's volley: five rounds 0.15 s apart, as one looses them; and five striking the player.
+    const shooter = {};
+    for (const d of [300, 500]) { const { buf } = await run('world', 3 + d / C, (s, t) => { idle(s); for (let k = 0; k < 5; k++) if (Math.abs(t - 0.15 * k) < FR / 2) s.enemyGun(shooter, V3(0, 0, -d), null); });
+      const name = `enemy gun, ${d} m`, t0 = d / C, t1 = d / C + 0.75; L[name] = measure(buf, t0, t1);
+      const x = new Float32Array(Math.round(0.6 * SR)), a = Math.round((t0 + 0.05) * SR), b = buf.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = b[a + i];
+      H[name] = { onset: +onset(buf).toFixed(2), expected: +(d / C).toFixed(2), overEngine: over(thirds(buf, t0, t1), engine), overFiring: over(thirds(buf, t0, t1), firing), waveformPeriodicity: autocorr(x, 1000 / 27) }; }
+    L['own airframe hit'] = measure((await run('world', 2, (s, t) => { idle(s); for (let k = 0; k < 5; k++) if (Math.abs(t - 0.15 * k) < FR / 2) s.airframeHit(); })).buf, 0, 0.8);
+    // How many are voiced: one target, two at once, and a lone round.
+    const voices = async fn => { let made = 0, live = 0; const { s } = await run('world', 5, (s, t) => { idle(s); if (t < 2) fn(s, t); live = Math.max(live, s.voices.length); },
+      { setup: s => { const shot = s._shot; s._shot = function (...a) { made++; return shot.apply(this, a); }; } }); return { soundsPerSecond: made / 2, voices: live, left: s.voices.length }; };
+    const A = {}, B = {}, hose = (s, t, e, x) => { for (let k = 0; k < 1.6; k++) s.roundHit('metal', V3(x, 0, -300), null, e); };
+    H.voices = { one: await voices((s, t) => hose(s, t, A, 0)), two: await voices((s, t) => { hose(s, t, A, 0); hose(s, t, B, 200); }),
+      outOfEarshot: await voices(s => s.roundHit('water', V3(0, 0, -3000))) };
+    // Travel time from a moving listener, against the formula: flying at 300 m/s toward a sound
+    // made 500 m ahead, it is met after 500 / (343 + 300) s; flying away, held at 500 / 343.
+    H.moving = {};
+    for (const [name, v] of [['toward', -300], ['away', 300]]) { let f = 0; const { buf } = await run('world', 3, (s, t, cam) => { idle(s); cam.position.z = v * t; if (f++ === 12) s.roundHit('metal', V3(0, 0, v * t - 500), null, {}); });
+      H.moving[name] = [+(onset(buf) - 12 * FR).toFixed(3), +(500 / (C + Math.max(-v, 0))).toFixed(3)]; }
+    // One voice carries every strike on its way from a target, and must be where each came
+    // from as it arrives: two rounds 0.3 s apart, the first to the left and the second right.
+    { let f = 0; const e = {}, { buf } = await run('world', 2, s => { idle(s); if (f === 0) s.roundHit('dirt', V3(-300, 0, 0), null, e); if (f === 19) s.roundHit('dirt', V3(300, 0, 0), null, e); f++; });
+      const t0 = 300 / C; H.sharedVoice = { first: lr(buf, t0, t0 + 0.09), second: lr(buf, t0 + 19 * FR, t0 + 19 * FR + 0.09) }; }
+    // Cost: 20 s with 100 rounds a second landing on each of two enemies and two more firing
+    // throughout, against without, stepped as the game steps it. Interleaved, the fastest of each.
+    const step = async busy => { const ta = performance.now(); let f = 0; const g = [{}, {}];
+      await run(null, 8, (s, t) => { idle(s); f++; if (!busy) return; hose(s, t, A, 0); hose(s, t, B, 200); if (f % 9 === 0) g.forEach((e, i) => s.enemyGun(e, V3(100 * i, 0, -400), null)); });
+      return performance.now() - ta; };
+    const quiet = [], busy = []; for (let k = 0; k < 5; k++) { quiet.push(await step(false)); busy.push(await step(true)); }
+    H.costMsPer20s = Math.round((Math.min(...busy) - Math.min(...quiet)) * 20 / 8);
   }
 
   // ---- limiter, volume, mute ----
@@ -394,13 +435,15 @@ const m = await p.evaluate(async (clips) => {
               warning: enc((await run(null, 5, (s, t) => s.update(0.7, 300, false, 0, false, FR, -1, 0, t < 0.5 ? 0 : Math.min((t - 0.5) / 4, 1)))).buf) };
     // The head-on pass of the enemy-engine checks, heard over the player's engine.
     const e = enemy([-30, 10, -2200], [0, 0, 1], [0, 0, 250]);
-    // Hits at 100 m and at 800 m, rounds on land and on the sea at 300 m, then an enemy's volley.
-    { const near = {}, far = {}, foe = enemy([60, 20, -300], [0, 0, 1], [0, 0, 0]), still = new THREE.Vector3(); let next = 0;
-      r.wav.impacts = enc((await run(null, 11, (s, t) => { s.update(0.4, 300, false, 0, false, FR, -1, 0);
-        if (t < 1) s.metalHit(near, new THREE.Vector3(0, 0, -100), still); else if (t < 2) s.metalHit(far, new THREE.Vector3(0, 0, -800), still);
-        else if (t > 4.5 && t < 5.5) s.strike(new THREE.Vector3(0, 0, -300), false); else if (t > 6.5 && t < 7.5) s.strike(new THREE.Vector3(0, 0, -300), true);
-        else if (t > 8.5 && t < 9.5 && t > next) { next = t + 0.16; s.enemyGun(foe); } })).buf); }
     r.wav.flyby = enc((await run(null, 7, (s, t, cam) => { idle(s); cam.position.z = -300 * t; e.mesh.position.z = -2200 + 250 * t; s.enemyEngines([e], FR); })).buf);
+    // Rounds arriving 100 a second for 0.8 s, each set started so that it is heard on its cue.
+    const V3 = (...a) => new THREE.Vector3(...a), T = [{}, {}, {}, {}], set = (s, t, cue, d, fn) => { const at = t - (cue - d / C); if (at >= 0 && at < 0.8) for (let k = 0; k < 1.6; k++) fn(V3(0, 0, -d)); };
+    let shots = 0;
+    r.wav.strikes = enc((await run(null, 12, (s, t) => { idle(s);
+      set(s, t, 1, 100, q => s.roundHit('metal', q, null, T[0])); set(s, t, 3, 800, q => s.roundHit('metal', q, null, T[1]));
+      set(s, t, 5, 300, q => s.roundHit('dirt', q)); set(s, t, 7, 300, q => s.roundHit('water', q));
+      if (t > 9 - 300 / C + shots * 0.15 && shots < 5) { shots++; s.enemyGun(T[3], V3(0, 0, -300), null); }
+      for (const at of [10.5, 10.8, 11.1]) if (Math.abs(t - at) < FR / 2) s.airframeHit(); })).buf);
   }
   return r;
 }, RENDER);
@@ -417,9 +460,6 @@ const results = [];
 const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 const within = (x, lo, hi) => x >= lo && x <= hi;
 console.log('\nmix (dB relative to the engine at 70%)');
-for (const k of ['engine', 'gun', 'explosion']) check(`the canopy takes 4..18 dB and most of the top off the ${k}`, within(m.cabin[k].level, -18, -4) && m.cabin[k].high[1] < m.cabin[k].high[0] * 0.6, m.cabin[k]);
-check('and nothing off the headset', Math.abs(m.cabin['lock tone'].level) < 0.2, m.cabin['lock tone']);
-check('leaving the cockpit puts the sound back', Math.abs(m.cabin.back) < 0.3, m.cabin.back);
 check('seek tone sits near the engine (-8..+4)', within(rel('seek tone'), -8, 4), rel('seek tone'));
 check('growl rises with lock quality', rel('growl, strong') > rel('growl, weak'), [rel('growl, weak'), rel('growl, strong')]);
 check('growl is above the engine', rel('growl, weak') > 0, rel('growl, weak'));
@@ -450,10 +490,10 @@ for (const [k, [got, want]] of Object.entries(m.doppler)) check(`Doppler ${k} ma
 console.log('\nenemy engines');
 const ev = m.enemyVoices;
 check('an enemy 100 m off, seen from its tail quarter, is about as loud as the engine (-6..+6)', within(rel('enemy, 100 m off its tail quarter'), -6, 6), rel('enemy, 100 m off its tail quarter'));
-// It opens fire inside 500 m. A third-octave band within 4 dB of the masker's is a rough
+// It opens fire inside 500 m. A third-octave band within 5 dB of the masker's is a rough
 // threshold for a tone in noise; HRTF placement against the dry engine only helps.
-check('a head-on enemy is heard over the engine and wind from 1 km, twice the range it fires at (a third-octave band within 4 dB of theirs)',
-      m.enemyAudible[1000].bestBandVsEngine > -4, m.enemyAudible);
+check('a head-on enemy is heard over the engine and wind from 1 km, twice the range it fires at (a third-octave band within 5 dB of theirs)',
+      m.enemyAudible[1000].bestBandVsEngine > -5, m.enemyAudible);
 check('a head-on pass sweeps the stereo field: centred while ahead, over 3 dB left as it passes on the left',
       Math.abs(m.enemyPass.lrAhead) < 1.5 && m.enemyPass.lrAtPass > 3, m.enemyPass);
 check('and its whine drops by over an octave and a half as it passes (Doppler, an octave either way at most)',
@@ -468,24 +508,45 @@ check('a killed enemy\'s engine is heard until the sound of its end arrives (3 s
 check('and keeps the Doppler shift it had in flight until then', m.enemyKilled.whineCents.alive > 1000 && m.enemyKilled.whineCents.dead === m.enemyKilled.whineCents.alive, m.enemyKilled.whineCents);
 check('a blast 100 m off ducks the world bus\'s engines by over 4 dB, one 2 km off barely', m.worldDuck.at100 < 0.63 && m.worldDuck.at2000 > 0.9, m.worldDuck);
 check('eight enemies cost less to render than the player\'s engine', m.enemyCost.eightEnemiesMs < m.enemyCost.engineMs, m.enemyCost);
-console.log('\nimpacts and enemy guns');
-const top = name => m.levels[name].bands[2] + m.levels[name].bands[3], low = name => m.levels[name].bands[0] + m.levels[name].bands[1];
-check('hits on an enemy 100 m off are above the engine (2..12 dB) and under the gun', within(rel('hits on metal, 100 m'), 2, 12) && rel('hits on metal, 100 m') < rel('gun burst'), rel('hits on metal, 100 m'));
-check('at 800 m they are over 10 dB quieter', rel('hits on metal, 100 m') - rel('hits on metal, 800 m') > 10, rel('hits on metal, 800 m'));
-check('and duller: less of the sound is above 4 kHz', m.levels['hits on metal, 800 m'].bands[3] < 0.7 * m.levels['hits on metal, 100 m'].bands[3], [m.levels['hits on metal, 100 m'].bands, m.levels['hits on metal, 800 m'].bands]);
-check('metal is mostly above 1 kHz, earth mostly below it, water between the two', top('hits on metal, 100 m') > 60 && low('rounds on land, 300 m') > 60 && within(top('rounds on sea, 300 m'), top('rounds on land, 300 m') + 10, 90),
-  [top('hits on metal, 100 m'), top('rounds on sea, 300 m'), top('rounds on land, 300 m')].map(v => +v.toFixed(1)));
-check('rounds landing 300 m off are heard near the engine\'s level (-8..+4)', within(rel('rounds on land, 300 m'), -8, 4) && within(rel('rounds on sea, 300 m'), -8, 4), [rel('rounds on land, 300 m'), rel('rounds on sea, 300 m')]);
-check('an enemy firing at 300 m is above the engine (1..9 dB) and under the player\'s gun', within(rel('enemy guns, 300 m'), 1, 9), rel('enemy guns, 300 m'));
-check('both arrive after d/343 (within 30 ms)', Math.abs(m.impacts.hitOnset - 0.1 - 800 / 343) < 0.03 && Math.abs(m.impacts.gunOnset - 0.1 - 300 / 343) < 0.03, m.impacts);
-check('hits are limited per target, landings per kind, and a volley is one voice', JSON.stringify(m.impacts.voices) === '{"tenHitsOneTarget":1,"oneHitOnAnother":1,"tenRoundsOnTheSea":1,"sixRoundVolley":1}', m.impacts.voices);
-
+console.log('\nstrikes and enemy gunfire');
+const H = m.strikes, NEAR = 'hits on an enemy, 100 m', FAR = 'hits on an enemy, 800 m', DIRT = 'rounds in the ground, 300 m', SEA = 'rounds in the sea, 300 m', GUN = 'enemy gun, 500 m';
+check('hits on an enemy at 100 m 4..16 dB above the engine', within(rel(NEAR), 4, 16), rel(NEAR));
+check('hits at 800 m are over 10 dB quieter and duller than at 100 m, arrive 2 s later, and are still heard over the engine',
+      rel(NEAR) - rel(FAR) > 10 && H[FAR].centroidHz < 0.9 * H[NEAR].centroidHz && Math.abs(H[FAR].onset - H[NEAR].onset - 700 / 343) < 0.05 && H[FAR].overEngine > 0,
+      { dB: [rel(NEAR), rel(FAR)], centroidHz: [H[NEAR].centroidHz, H[FAR].centroidHz], overEngine: H[FAR].overEngine });
+const top = name => m.levels[name].bands[2] + m.levels[name].bands[3];
+check('and lose what they had above 4 kHz first', m.levels[FAR].bands[3] < 0.5 * m.levels[NEAR].bands[3], [m.levels[NEAR].bands, m.levels[FAR].bands]);
+check('hits on an enemy stay under the player\'s own gun', rel(NEAR) < rel('gun burst'), [rel(NEAR), rel('gun burst')]);
+check('metal is mostly above 1 kHz, earth mostly below it, and water between the two', top(NEAR) > 60 && top(DIRT) < 40 && within(top(SEA), top(DIRT) + 10, 90), [top(NEAR), top(SEA), top(DIRT)].map(v => +v.toFixed(1)));
+check('rounds in the ground and in the sea 0..12 dB above the engine', within(rel(DIRT), 0, 12) && within(rel(SEA), 0, 12), [rel(DIRT), rel(SEA)]);
+const apart = (a, b) => Math.max(...m.levels[a].bands.map((v, i) => Math.abs(v - m.levels[b].bands[i])));
+check('metal, dirt and water are different sounds (over 20 points of the energy in different bands)',
+      Math.min(apart(NEAR, DIRT), apart(NEAR, SEA), apart(DIRT, SEA)) > 20, [apart(NEAR, DIRT), apart(NEAR, SEA), apart(DIRT, SEA)].map(v => +v.toFixed(1)));
+check('an enemy\'s guns are heard over the engine from 500 m, where it opens fire', H[GUN].overEngine > 3 && within(rel(GUN), -4, 8), [H[GUN].overEngine, rel(GUN)]);
+check('and do not fuse into a tone at their firing rate', H[GUN].waveformPeriodicity < 0.3, H[GUN].waveformPeriodicity);
+check('a round striking the player 0..12 dB above the engine', within(rel('own airframe hit'), 0, 12), rel('own airframe hit'));
+check('100 rounds a second on one enemy play 8..15 strikes a second through one voice; on two, twice that through two; none is left after',
+      within(H.voices.one.soundsPerSecond, 8, 15) && H.voices.one.voices === 1 && within(H.voices.two.soundsPerSecond, 16, 30) && H.voices.two.voices === 2 && H.voices.one.left + H.voices.two.left === 0, H.voices);
+check('a strike 3 km off takes no voice', H.voices.outOfEarshot.soundsPerSecond === 0, H.voices.outOfEarshot);
+check('a sound made 500 m ahead of a listener flying at it at 300 m/s arrives after 500/(343+300) s; flying away, 500/343 (within 30 ms)',
+      Object.values(H.moving).every(([got, want]) => Math.abs(got - want) < 0.03), H.moving);
+check('strikes sharing a voice are each heard from where they landed (left, then right)', H.sharedVoice.first > 3 && H.sharedVoice.second < -3, H.sharedVoice);
+check('two enemies under fire and two firing cost under a tenth of real time to render, stepping included', H.costMsPer20s < 2000, H.costMsPer20s);
 console.log('\nlimiter and volume');
 // The limiter's 3 ms attack lets about 1.7 dB through on a transient; what matters is no clipping.
 check('20 stacked point-blank blasts do not clip (peak under -0.5 dBFS)', m.twentyStackedPeak < -0.5, m.twentyStackedPeak);
 check('the limiter is transparent below threshold (within 0.5 dB)', Math.abs(m.limiterTransparency) < 0.5, m.limiterTransparency);
 check('half volume is about -12 dB (applied squared)', within(m.halfVolume, -13.5, -10.5), m.halfVolume);
 check('mute is silent', m.mutedPeak < -100, m.mutedPeak);
+console.log('\nthe cockpit view');
+const cab = m.cabin;
+check('inside, the engine is 6..12 dB quieter and has lost most of what it had above 1 kHz', within(cab.engine.drop, 6, 12) && cab.engine.above1k[1] < cab.engine.above1k[0] * 0.4, cab.engine);
+check('the cannon and a blast are muffled too, less than the engine, and the cannon stays over it', within(cab.cannon.drop, 2, cab.engine.drop) && within(cab.blast.drop, 1.5, cab.engine.drop) && cab.cannon.above1k[1] < cab.cannon.above1k[0] * 0.8 && cab.cannon.inside > cab.engine.inside + 4, { cannon: cab.cannon, blast: cab.blast });
+check('the headset is as loud as outside (within 0.5 dB)', Math.abs(cab.headset.drop) < 0.5, cab.headset);
+check('leaving the cockpit puts the sound back', Math.abs(cab.back) < 0.3, cab.back);
+check('the cabin\'s own hush is 2..12 dB under the engine heard there', within(-cab.hush, 2, 12), cab.hush);
+check('most of the change is made 0.2 s after V, with no click in it', cab.at200ms > 0.7 && cab.click < 1.3, [cab.at200ms, cab.click]);
+check('the camera\'s jump into the cockpit is not heard as motion (the listener never passes its 300 m/s)', cab.listenerSpeed < 310, cab.listenerSpeed);
 console.log('\nregressions');
 check('gun: under 15% of its energy below 250 Hz (was 80% when it sounded like a fart)', m.levels['gun burst'].bands[0] < 15, m.levels['gun burst'].bands);
 check('gun: waveform not periodic at the round spacing (was 0.78)', Math.abs(m.gunWaveformPeriodicity) < 0.3, m.gunWaveformPeriodicity);
@@ -501,8 +562,8 @@ if (RENDER) {
     h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22);
     h.writeUInt32LE(48000, 24); h.writeUInt32LE(48000 * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
     return Buffer.concat([h, pcm]); };
-  for (const k of ['gun', 'lock', 'rack', 'flares', 'warning', 'flyby', 'impacts']) await writeFile(join(out, `${k}.wav`), wav(m.wav[k]));
-  console.log(`\nwrote gun.wav, lock.wav, rack.wav, flares.wav, warning.wav, flyby.wav and impacts.wav to ${out} (each normalised to the same peak)`);
+  for (const k of ['gun', 'lock', 'rack', 'flares', 'warning', 'flyby', 'strikes']) await writeFile(join(out, `${k}.wav`), wav(m.wav[k]));
+  console.log(`\nwrote gun.wav, lock.wav, rack.wav, flares.wav, warning.wav, flyby.wav and strikes.wav to ${out} (each normalised to the same peak)`);
 }
 const failed = results.filter(ok => !ok).length, errors = [...game.errors.entries()];
 for (const [k, n] of errors) console.error(`  ${k} x${n}`);

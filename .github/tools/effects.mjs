@@ -91,7 +91,7 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
 { const r = await p.evaluate(() => { const G = window.__g, X = window.__x, T = G.THREE, out = {};
     const find = ok => { for (let x = -6000; x < 6000; x += 100) for (let z = -6000; z < 6000; z += 100) if (ok(x, z)) return [x, z]; };
     const flat = (f) => (x, z) => [-300, 0, 300].every(a => [-300, 0, 300].every(b => f(G.ground(x + a, z + b))));
-    const calls = [], strike = G.snd.strike; G.snd.strike = (pos, water) => calls.push([pos.clone(), water]);
+    const calls = [], roundHit = G.snd.roundHit; G.snd.roundHit = (kind, pos) => calls.push([pos.clone(), kind === 'water']);
     for (const [kind, at] of [['land', find(flat(h => h > 20 && h < 300))], ['sea', find(flat(h => h <= 0))]]) {
       const [x, z] = at, g = G.ground(x, z), E = X.emitters.strike; X.run(120); X.place(x, g + 400, z + 600, 0); calls.length = 0;   // the last kind's puffs gone first
       const asked = E.requested;
@@ -100,7 +100,7 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
       const puffs = G.particles.filter(q => q.emitter === E);
       out[kind] = { rounds: calls.length, water: calls.every(c => c[1]) ? 'all' : calls.some(c => c[1]) ? 'some' : 'none', worstMiss: +Math.max(...calls.map(([v]) => Math.abs(v.y - G.ground(v.x, v.z)))).toFixed(2),
         particles: E.requested - asked, palest: +Math.min(...puffs.map(q => q.color.b)).toFixed(2) }; }
-    G.snd.strike = strike; return out; });
+    G.snd.roundHit = roundHit; return out; });
   check('every round that lands leaves a mark and a sound of its own kind', r.land.rounds === 10 && r.sea.rounds === 10 && r.land.particles === 20 && r.sea.particles === 20 && r.land.water === 'none' && r.sea.water === 'all', r);
   check('where it crossed the surface, to within 1.5 m', r.land.worstMiss < 1.5 && r.sea.worstMiss < 1.5, [r.land.worstMiss, r.sea.worstMiss]);
   check('spray is white and earth is not', r.sea.palest > .8 && r.land.palest < .5, [r.sea.palest, r.land.palest]); }

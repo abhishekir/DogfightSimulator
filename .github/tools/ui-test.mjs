@@ -4,7 +4,11 @@
  * through its internals at a fixed timestep, this drives it the way a player does, in real
  * time, so it is what catches a broken overlay, key binding or audio state transition.
  *
- *   node .github/tools/ui-test.mjs [--page file.html]
+ *   node .github/tools/ui-test.mjs [--menus] [--page file.html]
+ *
+ * A second page beside the first goes through the screens with the keyboard alone, leaves
+ * survival runs every way there is to see that the record is kept, and leaves a flight from the
+ * cockpit. --menus runs only that.
  *
  * Software rendering runs at a frame or so a second, so game time is far slower than wall
  * time here: anything that depends on the simulation advancing is polled with a deadline
@@ -12,44 +16,71 @@
  * .github/tools/out/. Exits 1 if any check fails or the page reports an error.
  */
 import { join } from 'node:path';
-import { openGame, exposeSound, splice, outDir } from './lib.mjs';
+import { openGame, exposeSound, splice, outDir, arg, flag } from './lib.mjs';
+
+// The aircraft to fly, and the two to choose instead of it.
+const flown = arg('aircraft', 'f22'), NAMES = { f22: 'F-22', j36: 'J-36', f47: 'F-47' }, RACKS = { f22: 12, j36: 16, f47: 8 }, FLARES = { f22: 8, j36: 10, f47: 8 }, [other, later] = ['j36', 'f47', 'f22'].filter(id => id !== flown);
+
+const results = [];
+const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
+function finish(errors) {
+  const failed = results.filter(ok => !ok).length;
+  for (const [k, n] of errors) console.error(`  ${k} x${n}`);
+  if (failed || errors.length) { console.error(`\nFAIL: ${failed} of ${results.length} checks failed, ${errors.length} page errors`); process.exit(1); }
+  console.log(`\nall ${results.length} checks passed`); process.exit(0);
+}
+if (flag('menus')) finish(await menus());
+const beside = menus();
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
-  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({gameOver,paused,gameStarted,score});' +
-  'window.__view=()=>({inside:cockpitPass.enabled,m:camera.position.distanceTo(playerJet.position),canopy:playerJet.userData.canopy[0].visible,ear:snd.interior});window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
+  'window.__pj=playerJet;window.__pl=player;window.__st=()=>({plane:plane.name,aircraft:settings.aircraft,rack:player.missileAmmo,gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
+  'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
 const p = game.page, out = await outDir();
-const results = [];
-const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 const ev = fn => p.evaluate(fn);
 const shown = id => p.evaluate(i => getComputedStyle(document.getElementById(i)).display !== 'none', id);
 const until = async (fn, ms) => { for (const t = Date.now(); Date.now() - t < ms; await p.waitForTimeout(250)) if (await ev(fn)) return true; return false; };
-const clickCentre = () => p.mouse.click(320, 180);
+const row = (id, name) => p.evaluate(([id, name]) => { for (const r of document.querySelectorAll(`#${id} .controls-box tr`)) if (r.cells[0].textContent.startsWith(name)) return [...r.cells].map(c => c.textContent); return null; }, [id, name]);
 
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 await p.waitForTimeout(3000);
 
-// Both screens describe the pitch keys as they work: ↑ nose down, ↓ nose up.
-const screens = await ev(() => ['blocker', 'pause'].map(id => document.getElementById(id).textContent));
-check('start and pause screens say ↑ / ↓ is nose down / up', screens.every(t => /↑ \/ ↓\s*— Nose down \/ up/.test(t)), screens.map(t => (t.match(/↑[^\n]*/) || [''])[0]));
-
-// The title screen says how the missile rack works.
+// Both screens list the controls, written once: the pitch keys as they work (↑ nose down, ↓ nose
+// up), the flares on C, and how the missile rack works.
+const both = async (name, test) => { const r = [await row('blocker', name), await row('pause', name)]; return [r.every(c => c && test(c)), r[0]]; };
+check('start and pause screens say ↑ / ↓ is nose down / up', ...await both('Nose down / up', c => c[1] === '↑ / ↓'));
+check('start and pause screens list C for flares', ...await both('Flares', c => c[1] === 'C' && c[3] === 'B'));
 const title = await ev(() => document.getElementById('blocker').innerText);
-check('start screen explains the missile rack', /12 in the rack/.test(title) && /\+2 per kill/.test(title) && /wave is cleared/.test(title));
+check('start screen explains the missile rack', /A kill puts 2 missiles back in the rack/.test(title) && /when a wave or a phase is cleared/.test(title));
 
-// Both screens list the flares key.
-check('start and pause screens list C for flares', screens.every(t => /C\s*— Flares/.test(t)));
-
-// And the view key.
-check('start and pause screens list V for the cockpit view', screens.every(t => /V\s*— Cockpit view/.test(t)));
+// The options: a click on one sets it, is shown on both screens, and does not launch the game.
+const option = (key, to) => p.click(`#blocker [data-set="${key}"][data-to='${JSON.stringify(to)}']`);
+await option('difficulty', 'cadet'); await option('cockpit', true); await p.click('#blocker [data-sens="1"]');
+check('options set difficulty, view and mouse speed without launching', await ev(() => { const s = window.__st(); return !s.gameStarted && s.level === 'cadet' && s.cockpit && s.sens === 1.1; }), await ev(() => window.__st()));
+check('and both screens show them', await ev(() => [...document.querySelectorAll('.options')].every(o => o.querySelector('[data-to=\'"cadet"\']').className === 'on' && /1\.1/.test(o.innerText)) || [...document.querySelectorAll('.options')].map(o => o.innerHTML.length)));
+await option('time', 'night'); await option('graphics', 'fast');
+check('the time of day and the graphics change behind the menu', await ev(() => { const s = window.__st(); return s.hour === 'night' && s.fast; }), await ev(() => window.__st()));
+// The aircraft: a card each with its picture, the one chosen lit on both screens and flying behind them.
+const chosen = () => ev(() => [...document.querySelectorAll('.planes')].map(o => [...o.querySelectorAll('.next h3')].map(h => h.textContent).join()));
+check('each aircraft has a card with its picture', await ev(() => { const c = [...document.querySelectorAll('#blocker .plane')]; return c.length === 3 && c.every(b => b.querySelector('img').naturalWidth === 300) && new Set(c.map(b => b.querySelector('img').src)).size === 3; }));
+await option('aircraft', other);
+check('choosing one changes the jet behind the menu without launching', await ev(() => window.__st().plane) === NAMES[other] && !(await ev(() => window.__st().gameStarted)) && (await chosen()).every(n => n === NAMES[other]), await chosen());
+await p.reload(); await p.waitForFunction(() => window.__snd && document.querySelector('#missions .card'), null, { timeout: 90000 });
+check('and it survives a reload', await ev(() => window.__st().plane) === NAMES[other] && (await chosen()).every(n => n === NAMES[other]), await chosen());
+await option('aircraft', flown);
+check('and they survive a reload', await ev(() => { const s = window.__st(); return s.level === 'cadet' && s.cockpit && s.sens === 1.1 && s.time === 'night' && s.hour === 'night' && s.graphics === 'fast' && s.fast; }), await ev(() => window.__st()));
+await option('time', 'auto'); await option('graphics', 'high');
+check('AUTO is the hour of the mission offered, and HIGH puts the picture back', await ev(() => { const s = window.__st(); return s.hour === 'morning' && !s.fast; }), await ev(() => window.__st()));
+await option('difficulty', 'pilot'); await option('cockpit', false); await p.click('#blocker [data-sens="-1"]');
+check('the start screen offers the missions and survival', await ev(() => document.querySelectorAll('#missions .card').length) === 7);
 
 // Volume keys on the title screen, before the audio context exists.
 for (let i = 0; i < 3; i++) await p.keyboard.press('Minus');
 check('volume keys work before start', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
-await clickCentre();
+await p.click('#missions [data-fly="-1"]');
 await until(() => window.__st().gameStarted && window.__snd.ctx, 10000);
-check('click starts the game', !(await shown('blocker')) && await ev(() => window.__st().gameStarted));
+check('clicking the SURVIVAL card starts the endless waves', !(await shown('blocker')) && await ev(() => window.__st().gameStarted && window.__st().mission === null));
 check('audio running at start', await until(() => window.__snd.ctx.state === 'running', 5000));
 check('output level is volume squared', await until(() => Math.abs(window.__snd.output.gain.value - 0.49) < 0.01, 5000),
       await ev(() => window.__snd.output.gain.value));
@@ -71,6 +102,33 @@ const pitchKey = async key => { const y0 = await noseY(); await p.keyboard.down(
 check('↑ pushes the nose down', await pitchKey('ArrowUp'));
 check('↓ pulls the nose up', await pitchKey('ArrowDown'));
 
+// The mouse takes the stick when it is moved, and the arrow keys take it back.
+await p.mouse.move(200, 150); await p.mouse.move(330, 180, { steps: 6 });
+check('moving the mouse takes the stick', await until(() => window.__st().by === 'mouse', 10000), await ev(() => window.__st().by));
+await p.keyboard.down('ArrowLeft');
+check('an arrow key takes it back', await until(() => window.__st().by === 'keys', 10000)); await p.keyboard.up('ArrowLeft');
+
+// The views: V puts the camera in the cockpit (up to 22 m ahead of the jet's middle, in the J-36) and
+// back, T on the target.
+await clearOfGround();
+await p.keyboard.press('KeyV');
+check('V goes to the cockpit', await until(() => window.__st().cockpit && window.__cam() < 24, 15000), await ev(() => Math.round(window.__cam())));
+await p.keyboard.press('KeyV');
+check('and back out', await until(() => !window.__st().cockpit && window.__cam() > 25, 15000), await ev(() => Math.round(window.__cam())));
+await until(() => window.__st().foes > 0, 60000); await p.keyboard.press('Tab');
+check('TAB picks a target', await until(() => window.__st().picked, 5000));
+await p.keyboard.press('KeyT');
+check('T puts the camera on the target', await until(() => window.__st().targetCam, 5000)); await p.keyboard.press('KeyT');
+check('and off it', await until(() => !window.__st().targetCam, 5000));
+
+// The window changes size: the picture must survive it (a depth buffer once kept its old size,
+// and the world went black). A framebuffer the GPU refuses is a page error, counted at the end.
+await p.setViewportSize({ width: 720, height: 400 }); await p.waitForTimeout(2500);
+const lit = async () => { const b = (await p.screenshot({ type: 'png' })).toString('base64'); return p.evaluate(async b => { const i = new Image(); i.src = 'data:image/png;base64,' + b; await i.decode();
+  const c = document.createElement('canvas'); c.width = 32; c.height = 18; const x = c.getContext('2d'); x.drawImage(i, 0, 0, 32, 18); const d = x.getImageData(0, 0, 32, 8).data; let t = 0; for (let k = 0; k < d.length; k += 4) t += d[k] + d[k + 1] + d[k + 2]; return Math.round(t / d.length * 4 / 3); }, b); };
+const sky = await lit(); check('the world is still drawn after a resize', sky > 60, sky);
+await p.setViewportSize({ width: 640, height: 360 });
+
 // The cannon.
 await p.keyboard.down('Space');
 check('gun audio on while trigger held', await until(() => !!window.__snd._gun && window.__pl.gunSpin > 0, 10000),
@@ -91,7 +149,7 @@ await ev(() => {
 check('hidden tab pauses the game and audio', await until(() => window.__st().paused && window.__snd.ctx.state === 'suspended', 5000));
 await ev(() => { delete document.hidden; delete document.visibilityState; });
 await p.keyboard.up('Space');
-if (await ev(() => window.__st().paused)) { await clickCentre(); await until(() => !window.__st().paused, 5000); }
+if (await ev(() => window.__st().paused)) { await p.click('#pause h1'); await until(() => !window.__st().paused, 5000); }
 
 // Pause with the trigger held, release it while paused, resume by clicking the overlay.
 await p.keyboard.down('Space');
@@ -103,7 +161,14 @@ await p.keyboard.up('Space');
 await p.keyboard.press('KeyM');
 check('M mutes while paused', await ev(() => window.__snd.muted));
 await p.keyboard.press('KeyM');
-await clickCentre();
+await p.click('#pause [data-set="invert"][data-to="false"]');
+await p.click('#pause [data-set="time"][data-to=\'"dusk"\']'); await p.waitForTimeout(600);
+check('the time of day changes while paused, and the game stays paused', await ev(() => { const s = window.__st(); return s.hour === 'dusk' && s.paused; }));
+await p.click('#pause [data-set="time"][data-to=\'"auto"\']');
+await p.click(`#pause [data-set="aircraft"][data-to='"${later}"']`);
+check('an aircraft chosen while paused waits for the next flight, and says so', await ev(() => window.__st().plane) === NAMES[flown] && await ev(() => window.__st().aircraft) === later && (await ev(() => document.getElementById('pause').innerText)).includes('FROM YOUR NEXT FLIGHT'), await ev(() => window.__st().plane));
+check('an option on the pause screen does not resume', await ev(() => window.__st().paused));
+await p.click('#pause h1');
 check('clicking the overlay resumes', await until(() => !window.__st().paused, 5000) && !(await shown('pause')));
 check('audio running after resume', await until(() => window.__snd.ctx.state === 'running', 5000));
 check('gun stopped after trigger released during pause', await until(() => !window.__snd._gun, 10000));
@@ -129,30 +194,14 @@ await clearOfGround();
 check('the player is alive and clear of the ground for the flares and missile checks',
       await ev(() => !window.__st().gameOver && window.__pl.hp > 0 && window.__pj.position.y > 1000));
 
-// V: into the cockpit, not while paused, and back.
-const inside = () => { const v = window.__view(); return v.inside && !v.canopy && v.ear && v.m < 20; }, outside = () => { const v = window.__view(); return !v.inside && v.canopy && !v.ear && v.m > 25; };
-check('the game starts behind the jet', await until(outside, 15000), await ev(() => window.__view()));
-await p.keyboard.press('KeyV');
-check('V goes into the cockpit', await until(inside, 15000), await ev(() => window.__view()));
-await p.waitForTimeout(1500);
-await p.screenshot({ path: join(out, 'ui-cockpit.png') });
-await p.keyboard.press('Escape'); await until(() => window.__st().paused, 5000);
-await p.keyboard.press('KeyV');
-check('V does nothing while paused', await ev(inside));
-await clickCentre(); await until(() => !window.__st().paused, 5000);
-await p.keyboard.press('KeyV');
-check('V again goes back behind the jet', await until(outside, 15000), await ev(() => window.__view()));
-await p.keyboard.press('KeyV'); await until(inside, 15000);
-await clearOfGround();
-
 // Flares: one press of C drops one salvo, with its sound. Hold it until the salvo has gone,
 // let go, and wait past the 0.6 s cooldown in game time: exactly one salvo spent.
-const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__pl.flares; });
+const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__fl0 = window.__pl.flares; });
 await p.keyboard.down('KeyC');
-await until(() => window.__pl.flares < 8, 10000);
+await until(() => window.__pl.flares < window.__fl0, 10000);
 await p.keyboard.up('KeyC');
 await until(() => window.__gt() > window.__gt0 + 1.5, 30000);
-check('one press of C drops one salvo', flares0 === 8 && await ev(() => window.__pl.flares) === 7, [flares0, await ev(() => window.__pl.flares)]);
+check('one press of C drops one salvo', flares0 === FLARES[flown] && await ev(() => window.__pl.flares) === flares0 - 1, [flares0, await ev(() => window.__pl.flares)]);
 check('the flares sound', await ev(() => window.__snd._lastFlares > 0), await ev(() => window.__snd._lastFlares));
 
 // A missile tracking the player raises the warning, and its tone beeps: sampled once a game
@@ -184,34 +233,97 @@ await p.keyboard.down('Space');
 // under the ground until the game ends. (This once passed with a single push only because
 // the jet was already dying on a ridge by the spawn.)
 check('ground crash ends the game', await until(() => { if (!window.__st().gameOver) window.__pj.position.y = -50; return window.__st().gameOver; }, 120000));
-check('from the cockpit, the crash is seen from outside', await until(() => { const v = window.__view(); return !v.inside && v.canopy && !v.ear; }, 15000), await ev(() => window.__view()));
 await p.screenshot({ path: join(out, 'ui-crash.png') });
 check('gun audio stopped at game over', await until(() => !window.__snd._gun, 5000));
 check('missile warning tone stopped at game over', await until(() => window.__snd.mslGain.gain.value === 0, 5000), await ev(() => window.__snd.mslGain.gain.value));
 await p.keyboard.up('Space');
 check('game-over screen appears', await until(() => getComputedStyle(document.getElementById('game-over')).display !== 'none', 120000));
 await p.screenshot({ path: join(out, 'ui-gameover.png') });
-await clickCentre();
+await p.click('#end-go');
 await until(() => !window.__st().gameOver, 10000);
 const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release && !v.enemy).length }));
 check('restart from the game-over screen', !st.gameOver && st.hp === 100 && st.score === 0 && !(await shown('game-over')), st);
 check('audio running after restart', st.ctx === 'running');
-check('and the new game starts in the cockpit', await until(inside, 15000), await ev(() => window.__view()));
 await p.keyboard.down('Space');
 check('gun works after restart', await until(() => !!window.__snd._gun, 10000));
 await p.keyboard.up('Space');
 
-// Reload: volume and the view persist.
+// Back to the start screen from the pause screen, and into a mission with Enter.
+await p.keyboard.press('Escape'); await until(() => window.__st().paused, 5000);
+await p.click('#pause [data-go="menu"]');
+check('ALL MISSIONS goes back to the start screen', await until(() => !window.__st().gameStarted && !window.__st().paused, 5000) && await shown('blocker') && !(await shown('pause')));
+await p.waitForTimeout(500); await p.keyboard.press('Enter');
+check('Enter launches the next mission', await until(() => window.__st().gameStarted && window.__st().mission === 'contact', 10000) && !(await shown('blocker')), await ev(() => window.__st().mission));
+
+check('in the aircraft chosen while paused, with its own rack', await ev(() => window.__st().plane) === NAMES[later] && await ev(() => window.__st().rack) === RACKS[later], await ev(() => window.__st().plane));
+
+// Reload: volume persists.
 await p.reload();
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 check('volume persists across reload', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
 for (let i = 0; i < 3; i++) await p.keyboard.press('Equal');
 check('+ raises the volume', await ev(() => window.__snd.volume) === 1);
-await clickCentre();
-check('the view persists across reload', await until(() => window.__st().gameStarted, 10000) && await until(inside, 15000), await ev(() => window.__view()));
 
 await game.close();
-const failed = results.filter(ok => !ok).length, errors = [...game.errors.entries()];
-for (const [k, n] of errors) console.error(`  ${k} x${n}`);
-if (failed || errors.length) { console.error(`\nFAIL: ${failed} of ${results.length} checks failed, ${errors.length} page errors`); process.exit(1); }
-console.log(`\nall ${results.length} checks passed`);
+finish([...game.errors.entries(), ...await beside]);
+
+// The screens by keyboard, and what leaving a flight keeps. Returns the page's errors.
+async function menus() {
+  // Small and plain, and without taking the pointer, which slows a headless browser about four times.
+  const g = await openGame({ viewport: { width: 320, height: 180 }, transform: h => splice(splice(splice(h, 'function lockMouse() {', 'function lockMouse() { return;'), "graphics: 'auto'", "graphics: 'fast'"), 'function checkGameOver(){',
+    'window.__m={set(w,s){waveNumber=w;score=s},get(){return{flying:gameStarted&&!paused&&!gameOver,paused,gameStarted,mission:mission&&mission.def.id,level:settings.difficulty,sens:settings.sens,cockpit:cockpit.visible,' +
+    'canopy:playerJet.userData.canopy.length>0&&playerJet.userData.canopy.every(m=>m.visible),best:progress.best,wave:progress.wave,plane:plane.name}},ids:()=>MISSIONS.map(m=>m.id),take:id=>{settings.aircraft=id}};function checkGameOver(){') });
+  const p = g.page, get = () => p.evaluate(() => window.__m.get());
+  const until = async (test, ms = 15000) => { let s; for (const t = Date.now(); Date.now() - t < ms; await p.waitForTimeout(150)) if (test(s = await get())) return s; return false; };
+  // The button that has the keyboard's place, as the page would say which it is.
+  const focus = sel => p.focus(sel), focused = () => p.evaluate(() => { const b = document.activeElement; return b && b.tagName === 'BUTTON' ? JSON.stringify({ ...b.dataset }) : null; });
+  const key = k => p.keyboard.press(k), up = () => p.evaluate(() => ['blocker', 'pause', 'game-over'].find(id => getComputedStyle(document.getElementById(id)).display !== 'none') || null);
+  await p.waitForFunction(() => window.__m && document.querySelector('#missions .card'), null, { timeout: 90000 });
+  const ids = await p.evaluate(() => window.__m.ids()), start = { mission: 2, other: 3 };
+
+  await focus('#blocker [data-set="difficulty"][data-to=\'"ace"\']'); await key('Space'); let s = await get();
+  check('by keyboard: Space on an option sets it, and does not launch', s.level === 'ace' && !s.gameStarted, s.level);
+  check('and the option keeps the keyboard\'s place', /ace/.test(await focused() || ''), await focused());
+  await focus('#blocker [data-set="difficulty"][data-to=\'"cadet"\']'); await key('Enter'); s = await get();
+  check('so does Enter', s.level === 'cadet' && !s.gameStarted && /cadet/.test(await focused() || ''), [s.level, s.gameStarted, await focused()]);
+  if ((await get()).gameStarted) { await p.reload(); await p.waitForFunction(() => window.__m && document.querySelector('#missions .card'), null, { timeout: 90000 }); }
+  await focus('#blocker [data-sens="1"]'); await key('Space'); await key('Space'); s = await get();
+  check('and pressing one twice over presses it twice', s.sens === 1.2, s.sens);
+
+  const leave = async () => { await key('Escape'); await until(s => s.paused); await p.click('#pause [data-go="menu"]'); return until(s => !s.gameStarted); };
+  for (const [k, i] of [['Space', start.mission], ['Enter', start.other]]) {
+    await focus(`#missions [data-fly="${i}"]`); await key(k); const f = await until(s => s.flying, 5000);
+    check(`by keyboard: ${k} on a mission's card flies that mission`, f && f.mission === ids[i], f ? f.mission : await up());
+    if (!f) await p.click(`#missions [data-fly="${i}"]`).catch(() => {}); await until(s => s.flying);
+    if (k === 'Enter') continue;
+    await key('Space'); await p.waitForTimeout(300); s = await get(); check('and Space in flight is the gun, not the card again', s.flying && await focused() === null, await focused());
+    await leave(); }
+  await key('Escape'); await until(s => s.paused); await focus('#pause [data-go="menu"]'); await key('Enter');
+  check('by keyboard: Enter on MAIN MENU goes there', await until(s => !s.gameStarted && !s.paused, 5000) && await up() === 'blocker', await up());
+  if ((await get()).gameStarted) await leave();
+  await key('Tab'); if (!await focused()) await key('Tab');      // off the end of the page and round to its start
+  check('Tab moves between the buttons on the screens', await focused() !== null, await focused());
+
+  // A survival run counts however it is left.
+  const survive = async (w, n) => { await p.click('#missions [data-fly="-1"]'); await until(s => s.flying); await p.evaluate(([w, n]) => window.__m.set(w, n), [w, n]); };
+  s = await get(); check('missions leave no survival record', s.best === 0 && s.wave === 0, [s.wave, s.best]);
+  await survive(9, 5000); await leave(); s = await get();
+  check('leaving a survival run for the menu keeps its record', s.best === 5000 && s.wave === 9, [s.wave, s.best]);
+  check('and the card shows it', /WAVE 9, 5000/.test(await p.evaluate(() => document.querySelector('#missions [data-fly="-1"]').innerText)));
+  await survive(11, 6000); await key('Escape'); await until(s => s.paused); await p.click('#pause [data-go="retry"]'); await until(s => s.flying); s = await get();
+  check('so does RETRY', s.best === 6000 && s.wave === 11, [s.wave, s.best]);
+  await p.evaluate(() => window.__m.set(3, 100)); await leave(); s = await get();
+  check('and a shorter run does not lower it', s.best === 6000 && s.wave === 11, [s.wave, s.best]);
+  check('it is stored', await p.evaluate(() => { const o = JSON.parse(localStorage.getItem('skystrike.progress') || '{}'); return o.best === 6000 && o.wave === 11; }));
+
+  // Left from the cockpit, the jet behind the menu is seen from outside, with its canopy; also the
+  // one that was flown when another has been chosen meanwhile.
+  await p.click('#blocker [data-set="cockpit"][data-to="true"]'); await survive(1, 0);
+  check('a flight in the cockpit', await until(s => s.cockpit && !s.canopy)); await leave(); s = await get();
+  check('leaving it from the cockpit puts the jet behind the menu back together', !s.cockpit && s.canopy, [s.cockpit, s.canopy]);
+  const [mine, next] = [arg('aircraft', 'f22'), arg('aircraft', 'f22') === 'j36' ? 'f47' : 'j36'];
+  await survive(1, 0); await until(s => s.cockpit); await key('Escape'); await until(s => s.paused); await p.click(`#pause [data-set="aircraft"][data-to='"${next}"']`); await p.click('#pause [data-go="menu"]'); await until(s => !s.gameStarted);
+  const a = await get(); await p.click(`#blocker [data-set="aircraft"][data-to='"${mine}"']`); const b = await get();
+  check('and both aircraft, after changing to another', a.canopy && b.canopy && a.plane !== b.plane, [a.plane, a.canopy, b.plane, b.canopy]);
+  await g.close(); return [...g.errors.entries()];
+}

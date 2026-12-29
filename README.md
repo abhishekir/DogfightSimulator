@@ -13,28 +13,49 @@ codebase are a judgement about where the line sits.
 
 ## Play
 
-Open `index.html` in any WebGL2 browser. Click to start.
+Open `index.html` in any WebGL2 browser and pick a mission, or SURVIVAL. Fly
+with the keyboard, the mouse or a gamepad: whichever you last touched has the
+stick, and the prompts follow it.
 
-| Input | Action |
-|---|---|
-| `W` / `S` | Throttle up / down |
-| `↑` / `↓` | Nose down / up, as a stick: push forward to dive |
-| `←` / `→` | Roll |
-| `A` / `D` | Yaw |
-| `Space` | Cannon |
-| `F` (hold) | Acquire lock; the missile launches on lock |
-| `V` | Cockpit view / chase view |
-| `−` / `+` | Volume |
-| `M` | Mute |
-| `Esc` | Pause |
+| | Keyboard | Mouse | Gamepad |
+|---|---|---|---|
+| Nose down / up | `↑` / `↓`, as a stick: push forward to dive | Point where to fly | Left stick |
+| Roll | `←` / `→` | (follows) | Left stick |
+| Yaw | `A` / `D` | (follows) | `LB` / `RB` |
+| Throttle | `W` / `S` | Wheel | `RT` / `LT` |
+| Cannon | `Space` | Left button | `A` |
+| Lock and fire a missile (hold) | `F` | Right button | `X` |
+| Flares, against a missile | `C` | Middle button | `B` |
+| Camera on the target | `T` | | `Y` |
+| Next target | `Tab` | | D-pad right |
+| Look round | | | Right stick |
+| Cockpit / outside | `V` | | Right stick press |
+| Volume, mute, pause | `−` / `+`, `M`, `Esc` | | Start |
 
-Survive waves of hostiles. Each wave is larger and flown better than the last —
-count rises to ten, and enemy aggression, skill, speed and durability all scale
-with the wave number. Clearing one restores 25 hull and refills the missile
-rails; each kill returns two missiles, up to the rack's twelve. Missile lock
-takes 1.5 s inside a forward cone and 2,000 m; the seeker growls as it acquires
-and settles into a steady tone on lock, and a missile leaves only on a lock.
-The count and the seeker's state are in the flight-data panel, bottom left.
+The start and pause screens set the difficulty (Cadet, Pilot, Ace), the view,
+mouse flying, its speed and which way is up, the time of day (each mission has
+its own unless you pick one) and how much the picture costs (GRAPHICS: AUTO drops
+to FAST if the first seconds of a flight run slowly); all of it is remembered.
+
+**Missions.** Six, in any order: clear a patrol, keep bombers off a frigate,
+meet interceptors, sink two enemy frigates, hold off a bomber stream, and fight
+the black squadron. Each is flown in phases and earns bronze for
+finishing it, and silver or gold for doing it in time and for the state you (or
+the ship you guard) come back in.
+
+**Survival.** Waves of hostiles, each larger and flown better than the last, up
+to ten at a time. Clearing one restores 25 hull and refills the rack; each kill
+returns two missiles, up to twelve.
+
+**Who you meet.** *Fighters* turn and use the gun. *Interceptors* are faster,
+turn badly, and fire missiles in pairs from long range. *Bombers* are big and
+slow and shoot back. *Frigates* have a turret and missiles that cannot see you
+under 40 m. *Aces* do everything better, in black.
+
+Missile lock takes 1.5 s inside a forward cone, within 1,500 m (2,200 m for a
+bomber, 3,000 m for a ship); the seeker growls as it acquires and settles into a
+steady tone on lock, and a missile leaves only on a lock. The count and the
+seeker's state are in the flight-data panel, bottom left.
 
 ---
 
@@ -58,11 +79,12 @@ fine in one screenshot:
 - Aerial perspective is one shared model injected into every material, so sea,
   land, aircraft and cloud all recede into the same atmosphere.
 
-The same standard applies to the aircraft. They are continuous skins over fuselage
-cross-sections and aerofoils rather than stacked primitives, and the parts are
-meant to read as **one object**: wing roots pass through the fuselage, the canopy
-fairs into a spine running aft, the nozzles sit between the tail booms. A fighter
-that looks like a kit of parts flying in formation is a bug here, not a style.
+The same standard applies to the aircraft. They are lofted surfaces — fuselage
+cross-sections and aerofoil sections skinned into continuous skin — rather than
+stacked primitives, and the parts are meant to read as **one object**: wing
+roots pass through the fuselage, the canopy sits in a coaming with a spine
+running aft, exhaust cans emerge from shrouds. A fighter that looks like a kit
+of parts flying in formation is a bug here, not a style.
 
 ### 2. It should be satisfying to fly and to fight
 
@@ -75,9 +97,7 @@ owe the player:
   more sluggishly.
 - **Readability.** You should always know where the enemy is, whether you are
   being shot at, and how close the lock is. The radar, threat warning and lock
-  tone exist for that. How badly an enemy is hurt shows on the enemy: holes, then
-  a lost wingtip, then a burning wreck trailing black smoke you can see from 1 km.
-  Above the clouds, contrails give everyone away from beyond the radar's range.
+  tone exist for that.
 - **Feedback.** Hits, kills, gunfire, damage and speed should be felt —
   screen shake, hit flash, FOV pulse with throttle, tracers that read at range.
 - **Pace.** Waves ramp; the loop is engage, kill, breathe, repeat. Downtime is
@@ -97,13 +117,15 @@ as a single artefact.
 | System | State |
 |---|---|
 | Ocean | Gerstner waves, Jacobian whitecaps, sphere-light specular, planar reflections, shoreline surf |
-| Atmosphere | Shared aerial perspective, altitude-varying sky, tuned sun glare |
-| Terrain | Procedural archipelago, streamed in 1 km chunks, triplanar rock, baked sun visibility, canopy vegetation |
-| Clouds | Raymarched cumulus deck at 1500–2500 m, shared coverage field driving ground shadows and sea reflections |
-| Aircraft | The player's F-22, its outline measured off a US Air Force drawing, with control surfaces that move with the keys; a hostile tailless canard delta. Both are scarred where they are hit, and lose wingtips, fins and engines as it gets worse |
-| Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, 8 concurrent hostiles, scaling waves, radar, threat warning |
-| Cockpit | A second view, on `V`: clear canopy, flight symbols on the HUD's glass that stay on the world behind it, working displays, everything outside heard muffled |
-| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water, explosions with terrain echo |
+| Atmosphere | One scattering model for the sky, the haze and the light, at six hours from dawn to moonlit night |
+| Terrain | Procedural archipelago with eroded gullies and ridges, drawn to 40 km, hill shadows, per-pixel grass, rock, scree, snow and sand, woods of lit trees |
+| Clouds | Raymarched cumulus from 1,500 to at most 3,000 m built up over several frames, high cirrus, one field driving clouds, ground shadows and sea reflections |
+| Aircraft and ships | Three to fly — an F-22 built to its published dimensions, and the J-36 and F-47 as far as they are known — each with control surfaces that move and its own handling; against them a hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds |
+| Views | Chase, a camera that holds a target, and a cockpit with a combining glass whose symbols lie on the world |
+| Missions | Six, in phases, with medals, beside the endless waves; three difficulties |
+| Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, five kinds of enemy, 8 at once, radar, threat warning |
+| Effects | Lit smoke, fireballs that cool into their own soot, aircraft that come apart, smoke graded by damage, contrails by altitude, dust and splashes where rounds land |
+| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, hits on metal, earth and water, enemy guns, explosions with terrain echo |
 
 The sound levels were set by offline measurement, not by ear; `TODO.md` has
 the numbers and how to re-measure them.
@@ -184,6 +206,7 @@ with itself.
   and how to verify a change without a test suite.
 - **`TODO.md`** — the roadmap as ranked tasks (P1–P4), each saying what
   already exists, what is actually missing, and what done looks like; then a
-  reference section on how the sound engine works.
+  reference section on how the sound engine, the effects and the particle pool
+  work.
 
 Built with [Three.js](https://threejs.org) r163.

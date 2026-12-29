@@ -29,6 +29,10 @@ const VENDOR = process.env.SMOKE_VENDOR_DIR || null;
 const WIDTH = 640, HEIGHT = 360;
 const SETTLE_MS = Number(process.env.SMOKE_SETTLE_MS || 30000);
 const PAGE = process.env.SMOKE_PAGE || 'index.html';
+// A screenshot waits for about eight frames, and in software on one core each takes 3 to 4 seconds:
+// 27 to 36 s, where Playwright gives up at 30, as it once did in CI. Slow is not broken, and broken
+// is what this test is for.
+const SHOT = { timeout: 120000 };
 
 const TYPES = { '.html': 'text/html', '.js': 'application/javascript',
                 '.mjs': 'application/javascript', '.json': 'application/json',
@@ -90,6 +94,10 @@ try {
   // that the script did not run to the end.
   await page.mouse.click(WIDTH / 2, HEIGHT / 2);
   await page.waitForTimeout(SETTLE_MS);
+  // A window that changes size, or goes full screen, must not lose the picture: one of the
+  // buffers once kept its old size, and the world went black until the page was reloaded.
+  await page.setViewportSize({ width: WIDTH + 80, height: HEIGHT + 40 });
+  await page.waitForTimeout(4000);
 
   const dom = await page.evaluate(() => {
     const c = document.querySelector('canvas');
@@ -110,7 +118,7 @@ try {
 
   // A scene that failed to draw is uniform. Measuring the spread of luminance
   // separates "rendered something" from "cleared to one colour".
-  shotBuf = await page.screenshot();
+  shotBuf = await page.screenshot(SHOT);
   const shot = shotBuf.toString('base64');
   const probe = await browser.newPage();
   const stats = await probe.evaluate(async (b64) => {
@@ -149,7 +157,7 @@ try {
   problems.push(`harness error: ${e.message}`);
   // A failure before the variance check leaves nothing to look at, so grab
   // whatever is on screen: in CI this artifact is the only evidence available.
-  try { if (!shotBuf) shotBuf = await page.screenshot(); } catch {}
+  try { if (!shotBuf) shotBuf = await page.screenshot(SHOT); } catch {}
 } finally {
   if (problems.length && shotBuf) {
     const out = new URL('smoke-failure.png', import.meta.url).pathname;

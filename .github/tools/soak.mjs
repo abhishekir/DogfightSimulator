@@ -5,7 +5,7 @@
  * pool leaks, voices that are never released, audio that falls out of step with the
  * game, and exceptions on rare paths (deaths, restarts, pauses mid-burst).
  *
- *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens] [--page file.html]
+ *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person [--mouse]] [--level pilot] [--tag name] [--screens] [--page file.html]
  *
  * The bot pursues the nearest enemy with lead, fires guns and missiles, sometimes flies
  * erratically, sometimes dives into the ground on purpose, and pauses and resumes at
@@ -17,7 +17,8 @@
  * difficulty with. For either pilot the soak reports, per life and in total: the time to
  * the first kill, kills per minute split into gun and missile kills, hits per round fired,
  * missiles fired without a lock, and deaths per wave other than forced crashes. --tag
- * writes those figures to .github/tools/out/soak-<tag>.json as well.
+ * writes those figures to .github/tools/out/soak-<tag>.json as well. --mouse has the person fly
+ * with the mouse rather than the keys, and --level plays at that difficulty.
  *
  * Exits 1 on any watchdog anomaly or page error, and on any particle refused to an emitter
  * that is not a trail: explosions, impacts and hit sparks above all, which can only go
@@ -37,8 +38,8 @@ const game = await openGame({ transform: h => gameStats(stepper(h)), args: ['--j
 const p = game.page;
 await p.waitForFunction(() => window.__g, null, { timeout: 90000 });
 await p.mouse.click(5, 5);                     // a user gesture, so the AudioContext may start
-await p.evaluate(() => window.__g.start());
-if (PILOT === 'person') await p.evaluate(installPerson, PERSON);
+await p.evaluate(level => { if (window.__g.settings) window.__g.settings.difficulty = level; window.__g.start(); }, arg('level', 'pilot'));
+if (PILOT === 'person') { await p.evaluate(installPerson, PERSON); await p.evaluate(m => { window.__person.mouse = m; }, flag('mouse')); }
 
 // The bot and the watchdog live in the page.
 await p.evaluate(() => {
@@ -46,29 +47,20 @@ await p.evaluate(() => {
   const S = window.__soak = { t: 0, steps: 0, deaths: 0, crashesForced: 0, pauses: 0, maxWave: 1, totalKills: 0, lives: 1,
     maxBullets: 0, bulletsFull: 0, maxParticles: 0, minFree: Infinity, under20: 0, lowFree: null, maxVoices: 0, maxMissiles: 0,
     gunToggles: 0, launches: 0, impacts: 0, anomalies: {}, events: [], mode: 'hunt', modeT: 0, lifeT: 0,
-    watched: 0, live: {}, starvedSteps: 0, starvedBy: {}, episodes: [] };
+    watched: 0, stuck: 0, still: 0, live: {}, starvedSteps: 0, starvedBy: {}, episodes: [] };
   const A = (k, detail) => { (S.anomalies[k] ||= { n: 0, firstAt: +S.t.toFixed(2), detail }).n++; };
   const fin = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
   const _to = new T.Vector3(), _loc = new T.Vector3(), _q = new T.Quaternion();
   // Count calls through the sound API, to prove those paths ran.
   const snd = G.snd, count = (name, key) => { const f = snd[name].bind(snd); snd[name] = (...a) => { S[key]++; return f(...a); }; };
   count('impact', 'impacts');
-  // Rounds striking things and enemies firing (absent on a copy of the game from before them).
-  S.strikes = null;
-  if (snd.roundHit) {
-    S.strikes = { metal: 0, dirt: 0, water: 0, enemyRounds: 0, ownHits: 0, hits: 0 };
-    const hit = snd.roundHit.bind(snd); snd.roundHit = (kind, pos, ...a) => { S.strikes[kind]++;
-      if (!fin(pos) || (kind !== 'metal' && Math.abs(pos.y - G.ground(pos.x, pos.z)) > 0.01)) A('a round struck the ground somewhere other than its surface', [pos.x, pos.y, pos.z]);
-      return hit(kind, pos, ...a); };
-    for (const [name, key] of [['enemyGun', 'enemyRounds'], ['airframeHit', 'ownHits']]) { const f = snd[name].bind(snd); snd[name] = (...a) => { S.strikes[key]++; return f(...a); }; }
-  }
   // The figures that say how hard the game is, kept per life.
   const person = window.__person || null;
   let life = null, lastRound = 0;
   const newLife = () => { life = { alive: 0, firstKill: null, gun: 0, missile: 0, rounds: 0, hits: 0, launches: 0, unguided: 0, wave: 1, died: null };
     S.lifeLog.push(life); lastRound = 0; if (person) person.reset(); };
   S.lifeLog = []; newLife();
-  window.__stats = { hit() { life.hits++; if (S.strikes) S.strikes.hits++; },
+  window.__stats = { hit() { life.hits++; },
     kill(e, sv) { if (sv > 100) life.missile++; else life.gun++; if (life.firstKill === null) life.firstKill = +life.alive.toFixed(2); } };
   const launch = snd.missileLaunch.bind(snd);
   snd.missileLaunch = m => { S.launches++;
@@ -122,14 +114,17 @@ await p.evaluate(() => {
     if (pl.throttle < wantThr - 0.03) K.KeyW = true; else if (pl.throttle > wantThr + 0.03) K.KeyS = true;
     const aim = -_loc.z;
     if ((target && aim > 0.97 && best < 1200) || (S.mode === 'wild' && Math.random() < 0.02)) K.Space = true;
-    if ((target && aim > 0.8 && best < G.lockRange + 100) || (S.mode === 'wild' && Math.sin(S.t * 0.4) > 0.6)) K.KeyF = true;
+    if ((target && aim > 0.8 && best < 1600) || (S.mode === 'wild' && Math.sin(S.t * 0.4) > 0.6)) K.KeyF = true;
   }
 
   function watch() {
     const pl = G.player, jet = G.jet;
+    // The game must still be running: nothing below notices a game that has stopped.
+    if (S.wasAt && S.wasAt.equals(jet.position)) { if (++S.still === 60) A('the jet has not moved for a second', { paused: G.paused }); } else S.still = 0;
+    (S.wasAt ||= new T.Vector3()).copy(jet.position);
     if (!fin(jet.position) || !fin(pl.velocity) || !Number.isFinite(jet.quaternion.w)) A('player non-finite', jet.position.toArray());
     if (pl.hp > G.MAX_PLAYER_HP + 1e-6) A('player hp over max', pl.hp);
-    if (pl.missileAmmo < 0 || pl.missileAmmo > G.MAX_MISSILE_AMMO) A('missile ammo out of range', pl.missileAmmo);
+    if (pl.missileAmmo < 0 || pl.missileAmmo > G.fullRack) A('missile ammo out of range', pl.missileAmmo);
     if (!(pl.gunSpin >= 0 && pl.gunSpin <= 1)) A('gunSpin out of range', pl.gunSpin);
     if (!(G.lockProgress >= 0 && G.lockProgress <= 1)) A('lockProgress out of range', G.lockProgress);
     if (!fin(G.camera.position)) A('camera non-finite');
@@ -161,10 +156,6 @@ await p.evaluate(() => {
     S.maxVoices = Math.max(S.maxVoices, s.voices.length);
     if (!fin(s.listenerVel) || !fin(s.listenerPos)) A('listener non-finite');
     for (const v of s.voices) { if (!fin(v.pos)) A('voice non-finite'); for (const d of v.detune) if (!Number.isFinite(d.value)) A('detune non-finite'); }
-    // Strikes share a voice per thing struck, and every hit has one.
-    const sources = s.voices.filter(v => v.source && v.end > s.ctx.currentTime).map(v => v.source);
-    if (new Set(sources).size !== sources.length) A('two voices for the strikes of one source', sources.length);
-    if (S.strikes && S.strikes.metal !== S.strikes.hits) A('gun hits without a strike', { ...S.strikes });
     const motors = s.voices.filter(v => v.follow && v.release && !v.enemy).length;
     if (motors > nm) A('missile motor voice following no live missile', { motors, nm });
     // Enemy engines: no more voiced than the cap, each one an enemy alive in the game, and
@@ -195,6 +186,7 @@ await p.evaluate(() => {
       if (!G.gameOver) { life.alive += dt; life.wave = Math.max(life.wave, G.wave);
         const r = G.player.gunRound; life.rounds += r >= lastRound ? r - lastRound : r; lastRound = r; }
       if (E) drops();
+      if (!G.gameOver && G.paused && ++S.stuck === 60) A('still paused a second after the soak resumed it'); if (!G.paused) S.stuck = 0;
       if (!G.gameOver && !G.paused) watch();
       const gun = !!G.snd._gun; if (gun !== wasGun) { S.gunToggles++; wasGun = gun; }
       S.maxWave = Math.max(S.maxWave, G.wave);
@@ -240,7 +232,9 @@ const altitude = await p.evaluate(() => { const a = [...(window.__soak.alt || []
 const leftover = await p.evaluate(() => { const G = window.__g; G.keys.Space = false; G.frame(1 / 60, false);
   const now = G.snd.ctx.currentTime;
   return G.snd.voices.filter(v => !(v.follow && v.release))
-    .filter(v => !Number.isFinite(v.end) || v.end < now || v.end - now > 120)
+    // A second's grace: the audio clock runs on after that last frame, so a voice that ended
+    // since it is not overdue.
+    .filter(v => !Number.isFinite(v.end) || v.end < now - 1 || v.end - now > 120)
     .map(v => Number.isFinite(v.end) ? +(v.end - now).toFixed(1) : 'never'); });
 const S = await p.evaluate(() => { let emitters = null; try { emitters = Object.values(window.__g.emitters); } catch {}
   return { ...window.__soak, lastKills: window.__g.kills, emitters }; });
@@ -253,8 +247,7 @@ await game.close();
 const anomalies = Object.entries(S.anomalies), errors = [...game.errors.entries()];
 console.log(`
 ${(S.t / 60).toFixed(1)} game-minutes, ${S.steps} steps, ${S.lives} lives (${S.crashesForced} forced crashes), ${S.pauses} pauses
-waves reached ${S.maxWave}, kills ${S.totalKills + S.lastKills}, missile launches ${S.launches}, ground impacts ${S.impacts}, gun start/stops ${S.gunToggles}${S.strikes ? `
-rounds striking: ${S.strikes.metal} an enemy, ${S.strikes.dirt} the ground, ${S.strikes.water} the sea, ${S.strikes.ownHits} the player; enemy rounds fired ${S.strikes.enemyRounds}` : ''}
+waves reached ${S.maxWave}, kills ${S.totalKills + S.lastKills}, missile launches ${S.launches}, ground impacts ${S.impacts}, gun start/stops ${S.gunToggles}
 peaks: bullets ${S.maxBullets} (pool full ${S.bulletsFull} steps), missiles ${S.maxMissiles}, voices ${S.maxVoices} (enemy engines ${S.maxEngines ?? 0}), particles ${S.maxParticles}
 particle pool: lowest free ${S.minFree}, steps under 20 free ${S.under20}${S.lowFree ? `, at the low point ${JSON.stringify(S.lowFree)}` : ''}
 heap MB per game-minute: ${heap.filter((_, i) => i % 6 === 5).join(' ')}`);

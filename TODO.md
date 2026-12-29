@@ -1025,7 +1025,10 @@ Until it is measured there is a guard. GRAPHICS on the start and pause screens
 has HIGH and FAST (`GRAPHICS`: no MSAA, fewer pixels, coarser clouds, mirror and
 shadow map, half the trees), and AUTO, the default, which starts on HIGH and
 goes to FAST for good if the first few seconds of a flight average under 42
-frames a second (`watchFrameRate`). FAST's figures are guesses too.
+frames a second (`watchFrameRate`). FAST's figures are guesses too. Those seconds
+are counted in frames, 240 of them, so a machine that draws ten a second takes 24 s
+to get there and one that draws one every few seconds takes many minutes. Ten in a row slower than
+20 a second could settle it, if real hardware shows no such run while a flight loads.
 
 In software (SwiftShader, 1280×720, one process) a frame of the start screen takes 1.3–2.0 s
 where it took 1.0–1.5 before the world was rebuilt, and the first one 7.2 s

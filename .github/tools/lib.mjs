@@ -92,6 +92,10 @@ window.__g = {
   // How many enemy engines may be voiced at once (0 on a copy of the game without them).
   engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
+  // How far out a missile locks, and how far onto this enemy (1,500 m on a copy of the game from
+  // before that had a name).
+  lockRange: typeof LOCK_RANGE === 'number' ? LOCK_RANGE : 1500,
+  lockRangeOf(e){return typeof lockRange==='function'?lockRange(e):this.lockRange},
   start(){document.getElementById('blocker').style.display='none';gameStarted=true;if(typeof selected!=='undefined')selected=-1;startGame()},   // the endless waves, not a mission
   restart(){startGame()},
   MAX_BULLETS, MAX_PLAYER_HP, MAX_PARTICLES,

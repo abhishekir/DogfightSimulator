@@ -1771,11 +1771,13 @@ three voiced (the player's `update` is 25 µs), and the soak creates about 13
 voices a minute. Their parameters are `k-rate`, as they are only set once a
 frame; offline, that made no difference that stood out of the noise. Two things
 made the cost hard to measure. Offline render times vary by ±20% run to run, so
-compare medians of interleaved runs. And Chromium loads its HRTF database on a
-background thread when an HRTF panner first appears, and drops it when no
-context holds one: timed renders that created a context's first HRTF panners ran
-about twice as slow, apparently while it loaded, until audio-check held a panner
-alive in another context.
+compare medians of interleaved runs, and of each sound rendered alone: as the
+difference it makes to the whole mix, the same ratio (0.72) came out with twice
+the spread, and the check failed now and then by chance. And Chromium loads its
+HRTF database on a background thread when an HRTF panner first appears, and
+drops it when no context holds one: timed renders that created a context's first
+HRTF panners ran about twice as slow, apparently while it loaded, until
+audio-check held a panner alive in another context.
 
 That load can also deadlock an *offline* render, and it hung about half the runs
 of audio-check until it loaded the database before its first render. It needs no

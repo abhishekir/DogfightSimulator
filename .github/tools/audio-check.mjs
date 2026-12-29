@@ -18,7 +18,7 @@
  *    pass sweeping across the stereo field with a Doppler drop, only the three loudest
  *    voiced (with hysteresis) and none out of earshot, an engine stopping when its blast
  *    is heard, the world bus ducked under a close blast, and eight enemies costing less to
- *    render than the player's engine (offline render time, medians of seven);
+ *    render than the player's engine (offline render time, medians of eleven);
  *  - impacts: rounds on metal, earth and water told apart by their spectra, near from far by
  *    level and brightness, an enemy's gun heard, arrival delays, and how few voices a stream
  *    of hits makes;
@@ -58,7 +58,7 @@ const watch = setInterval(() => {
   if (Date.now() - moved > STUCK_S * 1000) { console.error(`FAIL: nothing has moved for ${STUCK_S} s, last seen ${at}`); process.exit(1); }
 }, 2000);
 
-const m = await p.evaluate(async (render) => {
+const m = await p.evaluate(async (clips) => {
   const THREE = window.__THREE, S = window.__snd.constructor, SR = 48000, Q = 768, FR = Q / SR, C = 343;
   try { localStorage.removeItem('skystrike.audio'); } catch {}
 
@@ -307,14 +307,14 @@ const m = await p.evaluate(async (render) => {
       min = Math.min(min, s.worldDuck.gain.value); }); return +min.toFixed(2); };
     r.worldDuck = { at100: await duck(100), at2000: await duck(2000) };
   }
-  { // Cost: offline render time of 20 s, everything else in the SoundEngine as the game has it.
-    // Eight enemies (three voiced) against the player's engine, the engine's cost taken as what
-    // disconnecting its layers saves (a node nothing pulls on is not rendered). Interleaved and
-    // repeated, medians compared. The HRTF database is already loaded, as a running game's is:
-    // loading it competes for the CPU. On a busy machine (four copies of this tool on four cores)
-    // seven rounds put the ratio at 0.72 with a standard deviation of 0.21, so about one run in
-    // sixteen failed by chance; 28 rounds halve that. So a failure on seven is measured for 21
-    // more, and judged on all of them.
+  { // Cost: offline render time of 20 s of eight enemies (three voiced) and of the player's engine,
+    // each alone: wired straight to the output with the rest unplugged, as a node nothing pulls on
+    // is not rendered (with nothing wired up, a render takes about 16 ms). Interleaved and repeated,
+    // medians compared. Taking each as the difference it makes to the whole mix gives the same
+    // ratio, 0.72, but a difference of two large noisy times: with four copies of this tool on four
+    // cores its standard deviation over seven rounds was 0.20, against 0.09 this way, and it failed
+    // by chance. The HRTF database is already loaded, as a running game's is: loading it competes
+    // for the CPU.
     const PRO = S.prototype, layers = s => [s.roarGain, s.rumbleGain, s.whineGain, s.abGain, s.crackleGain];
     async function renderMs(prep) {
       Math.random = seeded(1);
@@ -325,16 +325,14 @@ const m = await p.evaluate(async (render) => {
       const t0 = performance.now(); await start(s.ctx, 'cost'); return performance.now() - t0;
     }
     const fleet = () => Array.from({ length: 8 }, (_, i) => enemy([Math.cos(i) * 400, 40 * i, Math.sin(i) * 400], [Math.sin(i), 0, Math.cos(i)], [250 * Math.sin(i), 0, 250 * Math.cos(i)]));
-    const T = { withoutEngine: [], player: [], playerAndEight: [] };
-    const rounds = async n => { for (let k = 0; k < n; k++) {
-      T.withoutEngine.push(await renderMs(s => { for (const g of layers(s)) g.disconnect(); }));
-      T.player.push(await renderMs(() => {}));
-      T.playerAndEight.push(await renderMs(s => s.enemyEngines(fleet(), FR)));
-    } };
+    const only = (s, nodes) => { s.output.disconnect(); for (const n of nodes) { n.disconnect(); n.connect(s.ctx.destination); } };
+    const T = { engine: [], eight: [] };
+    for (let k = 0; k < 11; k++) {
+      T.engine.push(await renderMs(s => only(s, layers(s))));
+      T.eight.push(await renderMs(s => { s.enemyEngines(fleet(), FR); only(s, [s.worldDuck]); }));
+    }
     const med = a => a.sort((x, y) => x - y)[a.length >> 1];
-    const cost = () => ({ engineMs: +(med(T.player) - med(T.withoutEngine)).toFixed(0), eightEnemiesMs: +(med(T.playerAndEight) - med(T.player)).toFixed(0), rounds: T.player.length });
-    await rounds(7); r.enemyCost = cost();
-    if (r.enemyCost.eightEnemiesMs >= r.enemyCost.engineMs) { await rounds(21); r.enemyCost = cost(); }
+    r.enemyCost = { engineMs: Math.round(med(T.engine)), eightEnemiesMs: Math.round(med(T.eight)) };
   }
 
   // ---- impacts and enemy guns ----
@@ -381,7 +379,7 @@ const m = await p.evaluate(async (render) => {
     r.earlyHitMissile = { ignition: measure(buf, 700 / C, 700 / C + 0.5).dBA, voiceRemovedAt: removedAt }; }
 
   // ---- renders for listening ----
-  if (render) {
+  if (clips) {
     const enc = buf => { const n = buf.length, ch = [buf.getChannelData(0), buf.getChannelData(1)]; let pk = 0; for (const c of ch) for (const v of c) pk = Math.max(pk, Math.abs(v));
       const g = 0.9 / (pk || 1), i16 = new Int16Array(n * 2); for (let i = 0; i < n; i++) { i16[2 * i] = ch[0][i] * g * 32767; i16[2 * i + 1] = ch[1][i] * g * 32767; }
       let s = ''; const u8 = new Uint8Array(i16.buffer); for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };

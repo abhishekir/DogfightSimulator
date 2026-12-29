@@ -6,7 +6,8 @@
  *  - The shape of the land is written twice, as terrainRaw (what the jet hits) and as landGLSL
  *    (what is drawn): the maps the GPU draws are read back and set against terrainRaw.
  *  - The hill shadows in the maps against a ray marched through terrainRaw, with a high and a low sun.
- *  - Trees stand on the ground, and only where the maps paint woods.
+ *  - Trees stand on the ground, and only where the maps paint woods; and those drawn near the jet
+ *    cast a shadow, on either GRAPHICS setting.
  *  - At every hour, with the clouds taken away: the brightest thing in the sky is where the sun (or
  *    the moon) is, and the brightest water is where it would be mirrored; day is brighter than night,
  *    and night is bright enough to fly in.
@@ -106,6 +107,31 @@ check(trees.bare / trees.n < .05, `trees stand in the woods: ${(trees.bare / tre
 noErrors(g, 'land'); await g.close();
 }
 
+// The shadow map with the trees and without them: is there a crown in it where each tree that is drawn stands?
+async function theTreeShadows() {
+  const g = await open(), p = g.page;
+  const r = await p.evaluate(() => {
+    const X = window.__x, G = window.__g, V = G.THREE.Vector3, out = []; G.jet.visible = false; X.settle(3400, -3200);
+    const all = []; for (const m of X.vegSquares.values()) { const a = m.geometry.attributes.iTree, k = m.geometry.attributes.iLook; for (let i = 0; i < m.geometry.instanceCount; i++) all.push([a.getX(i) + m.position.x, a.getY(i), a.getZ(i) + m.position.z, a.getW(i), k.getZ(i)]); }
+    // Over the thickest of the woods.
+    let at = all[0], most = 0; for (let i = 0; i < all.length; i += 997) { let n = 0; for (let j = 0; j < all.length; j += 7) if (Math.hypot(all[j][0] - all[i][0], all[j][2] - all[i][2]) < 400) n++; if (n > most) { most = n; at = all[i]; } }
+    const eye = new V(at[0], at[1] + 150, at[2]); G.jet.position.copy(eye); X.settle(eye.x, eye.z); X.camera.position.copy(eye).add(new V(0, 15, 46)); X.camera.lookAt(eye); X.camera.updateMatrixWorld();
+    const depths = on => { for (const m of X.vegSquares.values()) m.castShadow = on; for (let i = 0; i < 2; i++) { X.updateWorldAnchors(100); X.composer.render(); } const t = X.sunLight.shadow.map, a = new Uint8Array(t.width * t.height * 4); X.renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, a);
+      const d = new Float32Array(t.width * t.height); for (let i = 0; i < d.length; i++) d[i] = (((a[i * 4] / 256 + a[i * 4 + 1]) / 256 + a[i * 4 + 2]) / 256 + a[i * 4 + 3]) / 256; return { d, n: t.width }; };
+    for (const set of ['high', 'fast']) { G.settings.graphics = set; X.applyGraphics();
+      for (const hour of ['morning', 'noon']) { X.setTime(hour); const bare = depths(false), w = depths(true), c = X.sunLight.shadow.camera, span = c.far - c.near, q = new V(); let n = 0, own = 0, covered = 0, trees = 0;
+        for (const [x, y, z, h, rank] of all) { if (Math.hypot(x - X.camera.position.x, y - X.camera.position.y, z - X.camera.position.z) > 480 || rank > X.graphics.trees - .02) continue; trees++;
+          q.set(x, y + h * .55, z).applyMatrix4(X.sunLight.shadow.matrix); const i = Math.floor(q.y * w.n) * w.n + Math.floor(q.x * w.n), off = (w.d[i] - q.z) * span; if (bare.d[i] < q.z - 3 / span) continue;   // behind a hill
+          if (off < -h * .6) { covered++; continue; }          // under another crown
+          n++; if (off < h * .6 && w.d[i] < bare.d[i]) own++; }
+        let texels = 0; for (let i = 0; i < w.d.length; i++) if (w.d[i] < bare.d[i] - .0002) texels++;
+        out.push({ set, hour, trees, n, covered, share: own / n, map: texels / w.d.length }); } }
+    G.settings.graphics = 'auto'; X.applyGraphics(); return out;
+  });
+  for (const { set, hour, trees, n, covered, share, map } of r) check(n > 200 && share > .9, `tree shadows, ${set.toUpperCase()} at ${hour}: of ${trees} trees drawn within 480 m, ${covered} are under another; ${(share * 100).toFixed(0)}% of the other ${n} cast their own (limit 90%); trees cover ${(map * 100).toFixed(0)}% of the shadow map`);
+  noErrors(g, 'tree shadows'); await g.close();
+}
+
 // ── The hours ──
 const means = {};
 async function theHours(names) {
@@ -169,7 +195,8 @@ async function theOldClouds() {
   check(stats > 20 && !g.errors.size, `with USE_VOLUMETRIC_CLOUDS off it flies and draws (mean green ${stats.toFixed(0)})${g.errors.size ? ': ' + [...g.errors.keys()].join(' | ').slice(0, 600) : ''}`);
   await g.close();
 }
-await Promise.all([theLand(), theSettings(), theOldClouds(), ...(flag('no-render') ? [] : [theHours(['dawn', 'morning', 'noon']), theHours(['golden', 'dusk', 'night'])])]);
+if (flag('trees')) { await theTreeShadows(); process.exit(failures ? 1 : 0); }
+await Promise.all([theLand(), theTreeShadows(), theSettings(), theOldClouds(), ...(flag('no-render') ? [] : [theHours(['dawn', 'morning', 'noon']), theHours(['golden', 'dusk', 'night'])])]);
 if (!flag('no-render')) compareHours();
 console.log(failures ? `${failures} FAILED` : 'all ok');
 process.exit(failures ? 1 : 0);

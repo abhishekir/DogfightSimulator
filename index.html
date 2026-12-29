@@ -1024,7 +1024,8 @@ const keys = {};
 const gameKeys = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyF','KeyC','KeyV','KeyT','Tab']);
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
-  if (gameKeys.has(e.code) && (playing() || e.code !== 'Tab')) e.preventDefault();
+  // Only in flight: on the screens, Space, Tab and the arrows do what they do on any page.
+  if (gameKeys.has(e.code) && playing()) e.preventDefault();
   // Where the mouse is held (pointer lock), the browser takes Esc to let go of it, and the game
   // pauses on that; a browser that passes the key on as well must not have it undo the pause.
   if (e.code === 'Escape' && performance.now() - mouse.lostAt > 300) togglePause();
@@ -1061,7 +1062,13 @@ function mouseButton(e, on) { if (e.button === 0) mouse.left = on; else if (e.bu
 window.addEventListener('mousedown', e => { if (!playing() || !settings.mouse) return; mouseButton(e, true); lockMouse(); if (e.button === 1) e.preventDefault(); });
 window.addEventListener('mouseup', e => mouseButton(e, false));
 window.addEventListener('contextmenu', e => { if (gameStarted) e.preventDefault(); });
-window.addEventListener('wheel', e => { if (playing() && settings.mouse) mouse.wheel -= Math.sign(e.deltaY); }, { passive: true });
+// By how far it was turned, in notches of 100 px or 3 lines, and not by how many events that came
+// in: a trackpad sends dozens for one stroke. The first after a pause counts for half a notch at
+// least, as a Mac gives a wheel turned slowly only a few pixels a notch.
+let wheelAt = -1e9;
+window.addEventListener('wheel', e => { if (!playing() || !settings.mouse) return;
+  const n = THREE.MathUtils.clamp(e.deltaY / (e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1), -3, 3), first = e.timeStamp - wheelAt > 100; wheelAt = e.timeStamp;
+  mouse.wheel -= first ? Math.sign(n) * Math.max(Math.abs(n), .5) : n; }, { passive: true });
 
 // The gamepad, in the browser's standard layout. Buttons that act once are read on the way
 // down, in pollPad, which runs every frame, paused or not; the sticks and the held ones are
@@ -1102,7 +1109,7 @@ function togglePause() {
   paused = !paused;
   snd.pause(paused);
   document.getElementById('pause').style.display = paused ? 'flex' : 'none';
-  if (paused) unlockMouse(); else lockMouse();
+  if (paused) unlockMouse(); else { document.activeElement?.blur(); lockMouse(); }
   mouse.left = mouse.right = mouse.middle = false;
 }
 
@@ -2659,11 +2666,13 @@ const TREE_SQUARES = 2, TREE_FADE_NEAR = 1300, TREE_FADE_FAR = 1980, TREE_PITCH 
 const treeVertexGLSL = `
   attribute vec4 iTree,iLook;                // where it stands and how tall; kind, shade, rank, breadth
   uniform vec4 uTreeFade;varying vec4 vTreeUv;varying float vTreeMix;varying vec3 vTreeX,vTreeY,vTreeZ;
-  vec3 treeCorner(vec3 base,vec3 eye){
-    vec3 to=eye-base;float dist=length(to),up=clamp(to.y/dist,0.,.999),size=iTree.w;
+  // The card turned to the eye, and thinned out by how far it is from the viewer. In the shadow pass those
+  // are not the same: the eye is the lamp, 1,500 m off.
+  vec3 treeCorner(vec3 base,vec3 eye,vec3 viewer){
+    vec3 to=normalize(eye-base);float dist=length(viewer-base),up=clamp(to.y,0.,.999),size=iTree.w;
     // Further off there are fewer, larger ones, and then none.
     float keep=mix(1.,.38,smoothstep(500.,1500.,dist))*uTreeFade.z;size*=step(iLook.z,keep)*mix(1.,1.28,smoothstep(500.,1500.,dist))*mix(1.25,1.,uTreeFade.z)*(1.-smoothstep(uTreeFade.x,uTreeFade.y,dist+iLook.z*160.));
-    vTreeZ=to/dist;vTreeX=normalize(vec3(to.z,0.,-to.x)+vec3(1e-5,0.,0.));vTreeY=cross(vTreeZ,vTreeX);
+    vTreeZ=to;vTreeX=normalize(vec3(to.z,0.,-to.x)+vec3(1e-5,0.,0.));vTreeY=cross(vTreeZ,vTreeX);
     float e=asin(up)*57.29578,v=e<${TREE_VIEWS[1]}.?(e-${TREE_VIEWS[0]}.)/${TREE_VIEWS[1] - TREE_VIEWS[0]}.:e<${TREE_VIEWS[2]}.?1.+(e-${TREE_VIEWS[1]}.)/${TREE_VIEWS[2] - TREE_VIEWS[1]}.:2.+(e-${TREE_VIEWS[2]}.)/${TREE_VIEWS[3] - TREE_VIEWS[2]}.;
     v=clamp(v,0.,2.999);float row=floor(v),side=iLook.y>.5?1.:-1.;vTreeMix=v-row;
     vec2 q=vec2(position.x*side+.5,position.y+.5);float k=floor(iLook.x*255.+.5);
@@ -2680,7 +2689,7 @@ const treeMaterial = new THREE.ShaderMaterial({
     ${CLOUD_SHADOW_GLSL}
     varying vec3 vAt;varying vec4 vTint;varying float vSun;
     void main(){
-      vec3 base=(modelMatrix*vec4(iTree.xyz,1.)).xyz;vAt=treeCorner(base,cameraPosition);
+      vec3 base=(modelMatrix*vec4(iTree.xyz,1.)).xyz;vAt=treeCorner(base,cameraPosition,cameraPosition);
       // Sunlight at the top of it: hills, and the cloud overhead.
       vSun=landMap(uLandA,base.xz,landLevel(base.xz,0.)).z*cloudShadowAt(base.xz);
       float kind=floor(iLook.x*255.+.5),t=fract(iLook.y*2.);
@@ -2700,10 +2709,13 @@ const treeMaterial = new THREE.ShaderMaterial({
       vec3 ray=vAt-uCamPos;float d=length(ray);
       gl_FragColor=vec4(applyAerial(col,uCamPos,ray/d,d),clamp(a,0.,1.));}`
 });
-// Seen from the sun, for the shadow map.
-const treeShadowMaterial = new THREE.ShaderMaterial({ uniforms: treeUniforms, fog: false,
+// Seen from the sun, for the shadow map. That is drawn with back faces unless told otherwise, and a
+// card turned to the lamp has only a front.
+treeMaterial.shadowSide = THREE.FrontSide;
+const treeShadowMaterial = new THREE.ShaderMaterial({ uniforms: Object.assign({ uCamPos: atmoUniforms.uCamPos }, treeUniforms), fog: false,
   vertexShader: `${treeVertexGLSL}
-    void main(){vec3 at=treeCorner((modelMatrix*vec4(iTree.xyz,1.)).xyz,cameraPosition);gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);}`,
+    uniform vec3 uCamPos;
+    void main(){vec3 at=treeCorner((modelMatrix*vec4(iTree.xyz,1.)).xyz,cameraPosition,uCamPos);gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);}`,
   fragmentShader: `#include <packing>
     ${treeFragmentGLSL}
     void main(){if(treeTexel().a<.4)discard;gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}` });
@@ -4201,16 +4213,17 @@ const MAX_ENEMIES=8, enemies=[];
 // `min` and `max` metres with the player within `face` (cosine) of the nose, every `every` to
 // `every`+`spread` seconds, if the pilot's aggression is over `nerve`; a
 // `pair` is two, .9 s apart, so that one salvo of flares does not answer both. reach: how far out an
-// attack may begin; off: how near it comes before it breaks away.
+// attack may begin; off: how near it comes before it breaks away. raid: flies in from afar at the
+// ship being guarded; mark: named in the world at any range.
 const ENEMY_TYPES={
   fighter:{name:'FIGHTER',craft:'fighter',hp:0,speed:0,skill:0,turn:1,roll:1,worth:1,hit:14,half:0,blast:22,flares:3,reach:1050,off:180,msl:{min:200,max:800,face:.9,every:9,spread:12,nerve:.5}},
   // Fast and thin-skinned: it comes from far off, launches early, and runs.
   interceptor:{name:'INTERCEPTOR',craft:'interceptor',hp:-10,speed:60,skill:.1,turn:.75,roll:.8,worth:1.5,hit:14,half:0,blast:22,flares:2,reach:2100,off:420,msl:{min:450,max:1900,face:.93,every:7,spread:6,nerve:0,pair:true}},
   // The best pilot they have, in a jet that takes twice the damage.
-  ace:{name:'ACE',craft:'ace',hp:50,speed:35,skill:.6,turn:1.12,roll:1.1,worth:4,hit:14,half:0,blast:22,flares:6,reach:1350,off:150,msl:{min:250,max:1300,face:.88,every:5,spread:4,nerve:0,pair:true}},
+  ace:{name:'ACE',craft:'ace',hp:50,speed:35,skill:.6,turn:1.12,roll:1.1,worth:4,hit:14,half:0,blast:22,flares:6,reach:1350,off:150,msl:{min:250,max:1300,face:.88,every:5,spread:4,nerve:0,pair:true},mark:true},
   // Flies straight for what it has come to hit, and guards its tail with a turret.
-  bomber:{name:'BOMBER',craft:'bomber',hp:50,speed:0,skill:0,turn:.16,roll:.16,worth:5,hit:20,half:42,blast:32,flares:4,big:true,act:flyBomber},
-  frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,act:sailShip}};
+  bomber:{name:'BOMBER',craft:'bomber',hp:50,speed:0,skill:0,turn:.16,roll:.16,worth:5,hit:20,half:42,blast:32,flares:4,big:true,raid:true,mark:true,act:flyBomber},
+  frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,mark:true,act:sailShip}};
 const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3();
 // Whether point p is inside what counts as hitting e.
 function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.distanceTo(c)<t.hit;
@@ -4826,7 +4839,7 @@ function ensureEnemyHorizontalTargetDistance(target,right,side,minDistance){
 function transitionEnemy(enemy,state,duration=0){enemy.state=state;enemy.stateTimer=0;enemy.stateDuration=duration}
 function enemyAttackSpeed(e){return e.baseSpeed*(1.15+e.aggression*.12)}
 function beginEnemyAttack(e){
-  e.burstCount=0;e.passSide=Math.random()>.5?1:-1;e.attackAligned=false;
+  e.burstCount=0;e.passSide=Math.random()>.5?1:-1;e.attackAligned=e.paired=false;
   const playerRight=new THREE.Vector3().crossVectors(_fwd,_axisY);
   if(playerRight.lengthSq()<.001)playerRight.set(1,0,0);else playerRight.normalize();
   const dist=e.mesh.position.distanceTo(playerJet.position);
@@ -4913,18 +4926,18 @@ function say(title,sub,t){waveDisplayText=title;bannerSub=sub;waveDisplayTimer=t
 function nextPhase(){
   const m=mission,ph=m.def.phases[++m.phase],wc=getWaveConfig(ph.level);m.state='fight';m.delay=0;m.queue.length=0;
   // Bombers come in line abreast from 12 km out, somewhere ahead of the player, their escort with them.
-  const a=Math.atan2(_fwd.x,_fwd.z)+(Math.random()-.5)*1.4,from=m.ally?m.ally.mesh.position:playerJet.position,big=ph.foes.bomber||0;
+  const a=Math.atan2(_fwd.x,_fwd.z)+(Math.random()-.5)*1.4,from=m.ally?m.ally.mesh.position:playerJet.position,raiders=Object.keys(ph.foes).reduce((n,k)=>n+(ENEMY_TYPES[k].raid?ph.foes[k]:0),0);
   const dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a)),across=new THREE.Vector3(dir.z,0,-dir.x);let k=0;
   for(const kind in ph.foes)for(let i=0;i<ph.foes[kind];i++){let at=null;const type=ENEMY_TYPES[kind];
-    if(kind==='bomber')at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(big-1)/2)*330).setY(1000+Math.random()*250);
-    else if(big)at=from.clone().addScaledVector(dir,BOMBER_FROM-900).addScaledVector(across,(i-.5)*500).setY(1500+i*120);
+    if(type.raid)at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(raiders-1)/2)*330).setY(1000+Math.random()*250);
+    else if(raiders)at=from.clone().addScaledVector(dir,BOMBER_FROM-900).addScaledVector(across,(i-.5)*500).setY(1500+i*120);
     else if(type.ship)at=findSea(playerJet.position.x+_fwd.x*4200,playerJet.position.z+_fwd.z*4200,0)||findSea(0,0,500);   // inland, with no sea in reach: the strait the mission began over
     m.queue.push({kind,wc,at})}
 }
 const BOMBER_FROM=12000;
 function missionSpawn(s){
   const e=spawnEnemy(s.wc,s.kind,s.at);if(!e)return false;
-  if(s.kind==='bomber'){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
+  if(e.type.raid){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
     e.baseSpeed=e.currentSpeed=e.speedCmd=BOMBER_SPEED;_eLook.lookAt(s.at,e.goal,_axisY);e.mesh.quaternion.setFromRotationMatrix(_eLook)}
   if(e.type.ship)placeShip(e.mesh,s.at);
   e.prevPosition.copy(e.mesh.position);return true}
@@ -5054,11 +5067,10 @@ function updateEnemies(dt){
       }
       const ms=type.msl;
       if(e.aggression>ms.nerve&&dist<ms.max&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
-        const again=ms.pair&&!e.paired;e.paired=again;
         const mp=e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12));
         const carrierVelocity=_eFwd.clone().multiplyScalar(e.currentSpeed);
         const launched=spawnMissile(mp,_eFwd.clone(),carrierVelocity,{mesh:playerJet,alive:!gameOver},true);
-        if(launched){e.missileCooldown=again?.9:(ms.every+Math.random()*ms.spread)*DIFF().pace;snd.missileLaunch(launched)}
+        if(launched){e.paired=ms.pair&&!e.paired;e.missileCooldown=e.paired?.9:(ms.every+Math.random()*ms.spread)*DIFF().pace;snd.missileLaunch(launched)}
       }
       const reachedAttackPoint=e.mesh.position.distanceTo(e.attackPoint)<140;
       if(reachedAttackPoint||e.stateTimer>e.stateDuration||(e.attackAligned&&facingPlayer<-.05))beginEnemyExtend(e);
@@ -5638,7 +5650,7 @@ function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally;
   hud.fillStyle=HUD_TXT;hud.fillText(objectiveText(),10,35);
   if(a){hud.fillStyle=HUD_ALLY;hud.fillText(a.name,10,55);hud.fillStyle=HUD_FAINT;hud.fillRect(92,46,OBJ_W-102,8);
     hud.fillStyle=a.hp>60?HUD_OK:a.hp>20?HUD_WARN:HUD_BAD;hud.fillRect(92,46,(OBJ_W-102)*a.hp/100,8);
-    let near=Infinity;for(const e of enemies)if(e.alive&&e.type===ENEMY_TYPES.bomber&&!e.dropped)near=Math.min(near,e.mesh.position.distanceTo(a.mesh.position));
+    let near=Infinity;for(const e of enemies)if(e.alive&&e.type.raid&&!e.dropped)near=Math.min(near,e.mesh.position.distanceTo(a.mesh.position));
     hud.fillStyle=near<4000?HUD_BAD:near<7000?HUD_WARN:HUD_DIM;hud.fillText(near<Infinity?`BOMBERS ${(near/1000).toFixed(1)} km FROM HER`:'NO BOMBERS IN THE AIR',10,73)}
   hud.restore()}
 // What the mission is about, marked in the world at any range: the ship we are guarding, and
@@ -5652,7 +5664,7 @@ function drawMarkers(w,h,boxed){
     if(names.some(n=>Math.abs(n[0]-p.x)<n[2]+hw&&Math.abs(n[1]-p.y)<14))return;names.push([p.x,p.y,hw]);
     hud.font=HF[12];hud.textAlign='center';hud.fillText(t,p.x,p.y-13);hud.textAlign='left'};
   if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
-  for(const e of enemies)if(e.alive&&e!==boxed&&(e.type.big||e.type===ENEMY_TYPES.ace))mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
+  for(const e of enemies)if(e.alive&&e!==boxed&&e.type.mark)mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
 // The cockpit's combining glass. Its symbols lie on what they stand for: each is put where the
 // line from the eye to it crosses the glass, worked out from this frame's camera and jet, so the
 // head can move and shake and they stay on the world, as a real one's do by being focused at
@@ -6002,6 +6014,8 @@ function drawHUD(){
 }
 
 /* ═══════════════════ GAME STATE ═══════════════════ */
+// A survival run counts however it is left: shot down, or for the menu or another try.
+function keepRecord(){if(!gameStarted||mission)return;progress.best=Math.max(progress.best,score);progress.wave=Math.max(progress.wave,waveNumber);saveProgress()}
 // The game ends three ways: 'dead', 'lost' (the ship we were guarding went down) and 'won'. Each
 // has three seconds of an orbiting camera, round the wreck, the ship or the jet flying home,
 // before the screen that says so.
@@ -6010,7 +6024,7 @@ function endGame(kind){
   gameOver=true;endKind=kind;snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
   deathCamCenter.copy(kind==='lost'?mission.ally.mesh.position:playerJet.position);
   if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);saveProgress()}
-  if(!mission){progress.best=Math.max(progress.best,score);progress.wave=Math.max(progress.wave,waveNumber);saveProgress()}
+  keepRecord();
   if(kind!=='dead')return;
   rumble(600,1,1);
   spawnExplosion(playerJet.position,60,emitters.explosion,_tmpV1.copy(player.velocity).multiplyScalar(player.onGround?.1:.5));
@@ -6026,7 +6040,7 @@ function endCamera(dt){
   if(deathCamTimer<=0)showEnd()}
 
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
-function resetGame(){takeAircraft(settings.aircraft);player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
+function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
   playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);playerJet.visible=true;
@@ -6084,8 +6098,8 @@ function drawMenu(){
   $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]))).join('')+
     card(-1,'∞','SURVIVAL','Wave after wave, each harder than the last, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'');
   $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
-function launch(i){selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
-function toMenu(){show('game-over',false);show('pause',false);snd.silence();if(paused){paused=false}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
+function launch(i){keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
+function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence();if(paused){paused=false}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
 function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
   $('end-title').textContent=won?'MISSION COMPLETE':endKind==='lost'?`${m.ally.name} LOST`:'AIRCRAFT DESTROYED';$('game-over').classList.toggle('won',won);
@@ -6096,17 +6110,22 @@ function endClick(){if(endKind==='won')launch(selected+1<MISSIONS.length?selecte
 $('blocker').addEventListener('click',()=>launch(nextMission()));
 $('game-over').addEventListener('click',endClick);
 $('pause').addEventListener('click',()=>{togglePause()});
-document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();b.blur();const d=b.dataset;
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();const d=b.dataset;
+  // The button lets go of the keyboard, or Space in flight would press it again. But one pressed from
+  // the keyboard (no clicks: detail 0) on a screen that stays keeps its place, though drawOptions makes it anew.
+  const home=e.detail===0&&(d.set||d.sens)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
   if(d.fly!==undefined)launch(+d.fly);
   else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='aircraft'&&!gameStarted)takeAircraft(settings.aircraft);
     // Paused, only the picture is drawn again, so the shadows on the land are baked here.
     if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused)landMaps.update()}drawOptions()}
   else if(d.sens){settings.sens=Math.round(THREE.MathUtils.clamp(settings.sens+.1*d.sens,.3,3)*10)/10;saveSettings();drawOptions()}
-  else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu()},true);
-// Enter on the keyboard, and A or Start on the pad, do what a click on the screen does.
+  else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu();
+  if(home)home.querySelectorAll('button')[at].focus()},true);
+// Enter on the keyboard, and A or Start on the pad, do what a click on the screen does; with a
+// button picked out by Tab, Enter is that button's.
 const screenUp=()=>['blocker','game-over','pause'].find(id=>getComputedStyle($(id)).display!=='none');
 function menuGo(){const id=screenUp();if(id)$(id).click()}
-window.addEventListener('keydown',e=>{if(e.code==='Enter'&&!e.repeat&&screenUp()){e.preventDefault();menuGo()}});
+window.addEventListener('keydown',e=>{if(e.code!=='Enter'||e.repeat||!screenUp()||document.activeElement?.closest('button'))return;e.preventDefault();menuGo()});
 for(const el of document.querySelectorAll('.controls-box'))el.innerHTML='<table><tr><th></th><th>KEYS</th><th>MOUSE</th><th>GAMEPAD</th></tr>'+CONTROLS.map(([what,...by])=>`<tr><td>${what}</td>${by.map(b=>b===null?'':b[1]===':'?`<td rowspan="${b[0]}">${b.slice(2)}</td>`:`<td>${b}</td>`).join('')}</tr>`).join('')+
   '</table><p>A kill puts 2 missiles back in the rack. Missiles and flares are reloaded when a wave or a phase is cleared.</p>';
 drawMenu();

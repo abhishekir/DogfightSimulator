@@ -102,7 +102,11 @@ const R = await p.evaluate(() => {
   // Mouse buttons and wheel.
   reset('keys'); const btn = (type, button) => window.dispatchEvent(new MouseEvent(type, { button })), Q = out.mouseButtons = {};
   for (const [name, b2, read] of [['gun', 0, () => C.fire], ['lock', 2, () => C.lock], ['flares', 1, () => C.flare]]) { btn('mousedown', b2); frame(1 / 60); Q[name] = read(); btn('mouseup', b2); frame(1 / 60); Q[name + ' up'] = read(); }
-  const t0 = G.player.throttle; window.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); frame(1 / 60); Q.wheel = +(G.player.throttle - t0).toFixed(3);
+  const rest = ms => { for (const t = performance.now(); performance.now() - t < ms;); };
+  const wheel = (n, deltaY, deltaMode = 0, gap = 0) => { reset('keys'); rest(130); const t0 = G.player.throttle; for (let i = 0; i < n; i++) { if (i && gap) rest(gap); window.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode })); if (i % 2) frame(1 / 60); } frame(1 / 60); return +(G.player.throttle - t0).toFixed(3); };
+  // A notch in pixels and in lines, up and down; two fingers drawn 120 px across a trackpad in 40 small steps;
+  // a Mac's wheel turned slowly, 4 px a notch; a sideways stroke; and one absurd step.
+  out.wheel = { notch: wheel(1, -100), down: wheel(1, 100), lines: wheel(1, -3, 1), trackpad: wheel(40, -3), mac: wheel(3, -4, 0, 130), sideways: wheel(5, 0), huge: wheel(1, -20000) };
   // Mouse flight off in the settings: the mouse does nothing at all.
   reset('keys'); G.settings.mouse = false; move(80, 40); btn('mousedown', 0); frame(1 / 60); Q.offBy = C.by; Q.offFire = C.fire; G.settings.mouse = true; btn('mouseup', 0);
   // Inverted: the mouse pulled back raises the aim.
@@ -128,7 +132,9 @@ check('full stick on the pad gives the keys\' rates', Object.values(R.pad).every
 const B = R.buttons;
 check('pad buttons', B.RT > .2 && B.LT < -.2 && B.gun && B.lock && B.flares === 1 && B.target && !B.targetOff && B.next && B.cockpit && B.held && B.pause && B.resume, B);
 const Q = R.mouseButtons;
-check('mouse buttons and wheel', Q.gun && !Q['gun up'] && Q.lock && !Q['lock up'] && Q.flares && !Q['flares up'] && Q.wheel > .03, Q);
+check('mouse buttons', Q.gun && !Q['gun up'] && Q.lock && !Q['lock up'] && Q.flares && !Q['flares up'], Q);
+const W = R.wheel, near = (a, b) => Math.abs(a - b) < .006;
+check('a notch of the wheel is 6% of throttle, in pixels or lines; a trackpad moves it by the distance, not the number of its events', near(W.notch, .06) && near(W.down, -.06) && near(W.lines, .06) && near(W.trackpad, .1) && near(W.mac, .09) && W.sideways === 0 && W.huge < .3, W);
 check('mouse flight switched off leaves the mouse dead; inverted, pulling back raises the aim', Q.offBy === 'keys' && !Q.offFire && Q.invertRaises);
 const errors = [...game.errors]; await game.close();
 for (const [k, n] of errors) console.error(`  ${k} x${n}`);

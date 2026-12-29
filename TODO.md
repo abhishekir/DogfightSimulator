@@ -286,6 +286,10 @@ diff. What worked during the rendering overhaul:
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
   `--render` writes WAVs to listen to as well.
+  It sometimes hangs, on any copy of the game: a render that was suspended is
+  resumed and never moves again (Chromium's `OfflineAudioContext`; state
+  `running`, `currentTime` still). It takes a minute, so stop it after three
+  and run it again.
 
 See CLAUDE.md for how to run them.
 
@@ -1030,6 +1034,8 @@ The new aircraft (18,000 triangles in 54 meshes for the F-22, where the old jet 
 9,500 in 84) add 0.2 s to the load, 1.56 to 1.76 s, and perhaps a tenth to a
 960×540 frame in flight (1.48 to 1.63 s, three runs each, ranges that overlap);
 the jet also fills more of the screen now that the camera stays close.
+The trees' shadows, which were missing until the pull request's review, take a
+960×540 frame 90 m over woods from 0.65 to 0.73 s (three runs each, no overlap).
 
 **Done when:** frame time, and the share of it per pass, is recorded on at least
 one integrated and one discrete GPU, on HIGH and on FAST, and both rows of
@@ -1244,7 +1250,10 @@ the strength of a high sun's glint.
 
 Measured (`world.mjs`): the land the GPU draws is .22 m from `terrainRaw` on
 average at 2.5 m a texel, all of it the two sizes that are only drawn; the hill
-shadows agree with a ray through `terrainRaw` at 97–99.9% of places; the brightest
+shadows agree with a ray through `terrainRaw` at 97–99.9% of places; of the trees
+drawn within 480 m of the jet, 99–100% cast a shadow, on HIGH and on FAST (none did
+until the review of the pull request: their cards were culled from the shadow map,
+and thinned by the distance to the lamp); the brightest
 of the sky is within .6° of the sun or moon at every hour, and the glint within 4°
 of its bearing. Average brightness on screen from 1,300 m runs from 46 of 255 at
 night to 127 at noon.
@@ -1466,6 +1475,12 @@ looking at the ground in four places again. So Black Squadron with the keys may
 be a little harder and is not shown to be; batches of eight ran from 2 to 7 won
 on one and the same game, so do not judge it by one. About a third of the
 flights not won were the tool stopping at 480 s, not a defeat.
+
+Until the pull request's review an interceptor or ace whose pass was broken off
+between the two missiles of a pair fired only one on the next (17 of 152 passes in
+Fast Movers). With that fixed, keys, 30 flights a side: Fast Movers 30 won against
+29, Black Squadron 19 against 17; endless waves, eight runs a side, 2.13 ± 0.11
+kills a minute against 2.08 ± 0.17. No difference shown.
 
 Two lessons from getting there. **When a mission looks too hard, see what kills
 the pilot first**: Sea Strike read 1 win in 8 with the keys, and all seven losses

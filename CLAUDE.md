@@ -73,6 +73,11 @@ detail behind everything below; read it before starting work.**
   test for a type by name in the combat code: add a column. A ship or a bomber
   is long, so hits go through `touches`, and the seeker's reach through
   `lockRange`.
+- **In the shadow pass `cameraPosition` is the lamp**, 1,500 m off, and three.js
+  draws back faces unless a material's `shadowSide` says otherwise. Fade by the
+  viewer with `uCamPos`, and give a card that faces the lamp
+  `shadowSide = THREE.FrontSide`. The trees had neither and cast no shadow at
+  all, and nothing failed; `world.mjs --trees` looks for them in the map.
 - **A buffer that is resized by hand must take its depth texture with it**
   (`ScenePass.setSize`). It once kept the old size, and the world went black on
   the first resize with nothing but a WebGL warning to say why.
@@ -119,8 +124,10 @@ the player's aircraft (the F-22 is the default).
   `--tag` saves those figures; `figures.mjs <tag> <tag>` pools tagged runs and
   sets them side by side with their standard errors, and `track.mjs` checks
   the pilot's tracking against a target flying a straight line.
-- `ui-test.mjs` — plays through the real UI in real time: overlays, keys,
-  pause, focus loss, crash, game over, restart, settings across a reload.
+- `ui-test.mjs [--menus]` — plays through the real UI in real time: overlays,
+  keys, pause, focus loss, crash, game over, restart, settings across a reload.
+  `--menus` runs only its second page: the screens by keyboard alone, the
+  survival record kept however a run is left, and leaving from the cockpit.
 - `audio-check.mjs [--render]` — renders the SoundEngine offline and checks the
   mix against the engine, positional audio, Doppler, the enemy engines (heard
   over the player's, a head-on pass, which three are voiced, and their render
@@ -141,8 +148,8 @@ the player's aircraft (the F-22 is the default).
 - `controls.mjs` — flies the jet with a made-up mouse and gamepad through the
   game loop at 60 and 30 fps: how fast and how cleanly the nose goes to the aim,
   that it holds, stays upright and inside its limits, which device has the stick
-  and when it changes hands, every pad and mouse button, and that the keys fly
-  the same with a pad plugged in. Run it after touching the controls.
+  and when it changes hands, every pad and mouse button, the wheel in pixels and
+  lines and from a trackpad, and that the keys fly the same with a pad plugged in. Run it after touching the controls.
 - `views.mjs [--no-render]` — the cockpit glass's symbols lie on what they stand
   for; the target camera holds the target from every side, never goes through
   the jet or the ground, and moves on when the target dies; the cockpit is seen
@@ -150,7 +157,7 @@ the player's aircraft (the F-22 is the default).
   its frames.
 - `missions.mjs` — flies every mission's rules through the game loop: phases,
   resupply, the guarded ship, winning, losing, medals kept across a reload, a
-  retry, the way back to the menu. With `--fly id,id|all --runs 4 [--level ace]
+  retry, the way back to the menu; and an interceptor's missiles in pairs. With `--fly id,id|all --runs 4 [--level ace]
   [--mouse]` the person-like pilot flies them instead, and it reports how often
   they are won, how long they take and what is left. Run the first after
   touching missions, and the second after changing an enemy.
@@ -186,8 +193,10 @@ the player's aircraft (the F-22 is the default).
   same size at 30 and 60 fps, moves with what blew up, and leaves nothing after
   20 s. Run it after touching the particles, the debris or the contrails, and
   look at its frames.
-- `world.mjs [--no-render]` — the land the GPU draws against `terrainRaw`; the
-  hill shadows against a ray through it; trees on the ground and in the woods;
+- `world.mjs [--no-render|--trees]` — the land the GPU draws against
+  `terrainRaw`; the hill shadows against a ray through it; trees on the ground
+  and in the woods, and a shadow in the shadow map for each one drawn near the
+  jet (`--trees` runs only that);
   at every hour the brightest of the sky where the sun or moon is, its glint
   under it, and no hour too dark to fly in; missions flown at their own hour;
   GRAPHICS changing every buffer, across a resize; and the game with

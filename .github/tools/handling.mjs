@@ -7,7 +7,8 @@
  *   node .github/tools/handling.mjs [--page file.html]
  *
  * Checks the roll against what it was rewritten for (TODO.md, "The game loop"): 90 degrees
- * from wings level in 0.45-0.55 s, and the same at 30 and 60 fps (within 20 ms). Pitch and
+ * from wings level in 0.45-0.55 s for the F-22, and within 0.05 s of what its rate and lag give
+ * for another --aircraft, and the same at 30 and 60 fps (within 20 ms). Pitch and
  * yaw are reported, not checked: they are the knob in "The flight model allows 30+ G".
  * Exits 1 on a failed check or a page error.
  */
@@ -51,14 +52,16 @@ const rows = await p.evaluate(() => {
   }
   return out;
 });
+const rate = await p.evaluate(() => window.__g.plane ? window.__g.plane.roll * 180 / Math.PI : 210);
 await game.close();
 console.log('axis    fps   steady deg/s   63% of it   90 degrees   keeps turning after release');
 for (const r of rows) console.log(`${r.axis.padEnd(7)} ${String(r.fps).padStart(3)}   ${String(r.steadyDegS).padStart(10)}   ${String(r.t63 ?? '-').padStart(7)} s   ${String(r.t90 ?? '-').padStart(8)} s   ${String(r.overrunDeg).padStart(6)} deg`);
 const results = [], check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 const roll = fps => rows.find(r => r.axis === 'roll' && r.fps === fps);
 console.log('');
-check('roll: 90 degrees from wings level in 0.45-0.55 s at 60 fps', roll(60).t90 >= 0.45 && roll(60).t90 <= 0.55, roll(60).t90);
-check('roll: 90 degrees from wings level in 0.45-0.55 s at 30 fps', roll(30).t90 >= 0.45 && roll(30).t90 <= 0.55, roll(30).t90);
+// Up to its rate with a lag of 1/15 s (ROLL_RESPONSE), 90 degrees takes 90 / rate + 1/15.
+const due = 90 / rate + 1 / 15, [lo, hi] = Math.abs(rate - 210) < 1 ? [.45, .55] : [due - .05, due + .05];
+for (const fps of [60, 30]) check(`roll: 90 degrees from wings level in ${lo.toFixed(2)}-${hi.toFixed(2)} s at ${fps} fps`, roll(fps).t90 >= lo && roll(fps).t90 <= hi, roll(fps).t90);
 check('roll: the same at 30 and 60 fps (within 20 ms)', Math.abs(roll(30).t90 - roll(60).t90) <= 0.02, [roll(60).t90, roll(30).t90]);
 const errors = [...game.errors], failed = results.filter(ok => !ok).length;
 for (const [k, n] of errors) console.error(`  ${k} x${n}`);

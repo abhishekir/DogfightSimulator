@@ -11,6 +11,8 @@
  * Every tool takes `--page <file>` to test another copy of the game instead of
  * index.html, which is how a before/after comparison is done: check out the old file
  * somewhere and point a run at it.
+ *
+ * Every tool also takes `--aircraft f22|j36|f47` to fly another of the player's types.
  */
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -49,6 +51,9 @@ export const stopLoop = html => splice(html, 'function animate(){requestAnimatio
  * soak bot reads. This is what lets the soak cover minutes of game time in seconds.
  */
 export function stepper(html) {
+  // Nothing here moves a real mouse, and headless Chromium runs this page about four times slower
+  // while it holds the pointer (measured), so the game does not take it.
+  html = html.replace('function lockMouse() {', 'function lockMouse() { return;');
   const a0 = html.indexOf('function animate(){requestAnimationFrame(animate);');
   const a1 = html.indexOf('animate();\n</script>');
   if (a0 < 0 || a1 < 0) throw new Error('animate() not found');
@@ -71,6 +76,10 @@ window.__g = {
   get lockProgress(){return lockProgress}, get lockTarget(){return lockTarget}, get deathCamTimer(){return deathCamTimer},
   get terrainQueue(){return terrainQueue.length}, get camera(){return camera},
   ground: getGroundHeight, togglePause,
+  // The missions (null on a copy of the game from before them): the one being flown, how to
+  // launch one by its index, and picking a target as TAB does, pressed until it is this one.
+  get mission(){return typeof mission==='undefined'?null:mission}, get endKind(){return typeof endKind==='undefined'?'dead':endKind},
+  missions: typeof MISSIONS==='undefined'?null:MISSIONS, launch: typeof launch==='function'?launch:null, choose(e){chosenTarget=e},
   // What the HUD's sight is built from, for the person-like pilot. Looked up with typeof so
   // a copy of the game that has replaced one of them still loads.
   nearest: typeof findNearestEnemy === 'function' ? findNearestEnemy : null,
@@ -83,9 +92,15 @@ window.__g = {
   // How many enemy engines may be voiced at once (0 on a copy of the game without them).
   engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
-  start(){document.getElementById('blocker').style.display='none';gameStarted=true;startGame()},
+  start(){document.getElementById('blocker').style.display='none';gameStarted=true;if(typeof selected!=='undefined')selected=-1;startGame()},   // the endless waves, not a mission
   restart(){startGame()},
-  MAX_BULLETS, MAX_PLAYER_HP, MAX_MISSILE_AMMO, MAX_PARTICLES,
+  MAX_BULLETS, MAX_PLAYER_HP, MAX_PARTICLES,
+  // The player's aircraft: its row, the table (null on a copy of the game from before it), and a full rack.
+  get plane(){return typeof plane==='object'?plane:null}, AIRCRAFT: typeof AIRCRAFT==='object'?AIRCRAFT:null,
+  get fullRack(){return typeof plane==='object'?plane.missiles:MAX_MISSILE_AMMO},
+  // The controls, the views and the settings (absent on a copy of the game from before them).
+  ctl: typeof ctl === 'object' ? ctl : null, mouse: typeof mouse === 'object' ? mouse : null,
+  settings: typeof settings === 'object' ? settings : null, pollPad: typeof pollPad === 'function' ? pollPad : null,
 };
 `;
   return html.slice(0, a0) + body + api + splice(html.slice(a1), 'animate();\n</script>', '</script>');
@@ -118,15 +133,18 @@ export const straightTargets = html => splice(html,
  * `errors`, a Map of everything the page reported as broken (uncaught exceptions, console
  * errors, WebGL errors, failed requests) with a count for each.
  */
-export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, args = [] } = {}) {
+export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, scale = 1, args = [] } = {}) {
   const page = arg('page', join(ROOT, 'index.html'));
-  const html = transform(await readFile(page, 'utf8'));
+  let source = await readFile(page, 'utf8');
+  const aircraft = arg('aircraft', '');
+  if (aircraft) source = splice(source, "aircraft: 'f22' };", `aircraft: '${aircraft}' };`);
+  const html = transform(source);
   const { chromium } = await import(process.env.SMOKE_PLAYWRIGHT || 'playwright');
   const server = createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(html); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
     '--ignore-gpu-blocklist', '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...args] });
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale });
   if (VENDOR) {
     if (!existsSync(VENDOR)) throw new Error(`SMOKE_VENDOR_DIR does not exist: ${VENDOR}`);
     await context.route('https://cdn.jsdelivr.net/npm/three@*/**', route => {

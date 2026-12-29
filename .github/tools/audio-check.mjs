@@ -44,6 +44,16 @@ const game = await openGame({ transform: h => exposeSound(stopLoop(h)), viewport
 const p = game.page;
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 
+// Nothing is printed until every render is done, so a render that stops must not be waited for:
+// fail once neither the render nor its audio clock has moved for STUCK_S seconds. Watched from
+// here, not from the page, so it also catches a page that no longer answers.
+const STUCK_S = 60;
+let at = 'before the first render', moved = Date.now();
+const watch = setInterval(() => {
+  p.evaluate(() => window.__at?.()).then(now => { if (now && now !== at) { at = now; moved = Date.now(); } }, () => {});
+  if (Date.now() - moved > STUCK_S * 1000) { console.error(`FAIL: nothing has moved for ${STUCK_S} s, last seen ${at}`); process.exit(1); }
+}, 2000);
+
 const m = await p.evaluate(async (render) => {
   const THREE = window.__THREE, S = window.__snd.constructor, SR = 48000, Q = 768, FR = Q / SR, C = 343;
   try { localStorage.removeItem('skystrike.audio'); } catch {}
@@ -83,6 +93,17 @@ const m = await p.evaluate(async (render) => {
   const energy = (buf, ch) => buf.getChannelData(ch).reduce((a, v) => a + v * v, 0);
 
   // ---- scenario runner ----
+  // Chromium loads its HRTF database on a thread of its own when the first HRTF panner appears,
+  // and drops it when no context holds one. An offline render that reaches a panner before that
+  // thread has begun deadlocks with it: the render takes the lock the loader needs, then waits
+  // for the loader. About half the runs of this tool used to hang that way. So load it before
+  // anything renders (a 10 ms start was enough in 195 loads of 195), and hold it to the end.
+  window.__hrtf = new OfflineAudioContext(2, SR, SR).createPanner(); window.__hrtf.panningModel = 'HRTF';
+  await new Promise(res => setTimeout(res, 1500));
+  // Every render starts here, so the watch outside can tell which one is running and how far it is.
+  let renders = 0;
+  const start = (ctx, name) => { const n = ++renders;
+    window.__at = () => `render ${n} (${name}, ${ctx.length / SR} s long) at ${ctx.currentTime.toFixed(3)} s`; return ctx.startRendering(); };
   // Render `secs` with only `bus` audible, calling drive(s, t, cam) every 16 ms of audio time;
   // drive may move the camera, which the listener follows.
   // Math.random is seeded for the whole render, so every scenario is deterministic: the
@@ -105,7 +126,7 @@ const m = await p.evaluate(async (render) => {
     const step = () => { try { drive(s, f++ * FR, cam); s.updateListener(cam, FR); } catch (e) { err ||= e.stack; } };
     for (let t = Q; t < SR * secs - Q; t += Q) s.ctx.suspend(t / SR).then(() => { step(); s.ctx.resume(); });
     s.updateListener(cam, FR); step();
-    const buf = await s.ctx.startRendering();
+    const buf = await start(s.ctx, bus || 'every bus');
     if (err) throw new Error(err);
     return { s, buf };
   }
@@ -268,10 +289,11 @@ const m = await p.evaluate(async (render) => {
   { // Cost: offline render time of 20 s, everything else in the SoundEngine as the game has it.
     // Eight enemies (three voiced) against the player's engine, the engine's cost taken as what
     // disconnecting its layers saves (a node nothing pulls on is not rendered). Interleaved and
-    // repeated, medians compared. An HRTF panner kept alive in another context holds Chromium's
-    // HRTF database loaded, as a running game's does: loading it competes for the CPU.
-    const anchor = new OfflineAudioContext(2, SR, SR), hrtf = anchor.createPanner(); hrtf.panningModel = 'HRTF';
-    await new Promise(res => setTimeout(res, 1500));
+    // repeated, medians compared. The HRTF database is already loaded, as a running game's is:
+    // loading it competes for the CPU. On a busy machine (four copies of this tool on four cores)
+    // seven rounds put the ratio at 0.72 with a standard deviation of 0.21, so about one run in
+    // sixteen failed by chance; 28 rounds halve that. So a failure on seven is measured for 21
+    // more, and judged on all of them.
     const PRO = S.prototype, layers = s => [s.roarGain, s.rumbleGain, s.whineGain, s.abGain, s.crackleGain];
     async function renderMs(prep) {
       Math.random = seeded(1);
@@ -279,18 +301,19 @@ const m = await p.evaluate(async (render) => {
       const s = new S(); s.init(); window.AudioContext = saved; Math.random = realRandom;
       const cam = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
       s.updateListener(cam, FR); idle(s); prep(s); s.updateListener(cam, FR);
-      const t0 = performance.now(); await s.ctx.startRendering(); return performance.now() - t0;
+      const t0 = performance.now(); await start(s.ctx, 'cost'); return performance.now() - t0;
     }
     const fleet = () => Array.from({ length: 8 }, (_, i) => enemy([Math.cos(i) * 400, 40 * i, Math.sin(i) * 400], [Math.sin(i), 0, Math.cos(i)], [250 * Math.sin(i), 0, 250 * Math.cos(i)]));
     const T = { withoutEngine: [], player: [], playerAndEight: [] };
-    for (let k = 0; k < 7; k++) {
+    const rounds = async n => { for (let k = 0; k < n; k++) {
       T.withoutEngine.push(await renderMs(s => { for (const g of layers(s)) g.disconnect(); }));
       T.player.push(await renderMs(() => {}));
       T.playerAndEight.push(await renderMs(s => s.enemyEngines(fleet(), FR)));
-    }
+    } };
     const med = a => a.sort((x, y) => x - y)[a.length >> 1];
-    r.enemyCost = { engineMs: +(med(T.player) - med(T.withoutEngine)).toFixed(0), eightEnemiesMs: +(med(T.playerAndEight) - med(T.player)).toFixed(0) };
-    void hrtf;
+    const cost = () => ({ engineMs: +(med(T.player) - med(T.withoutEngine)).toFixed(0), eightEnemiesMs: +(med(T.playerAndEight) - med(T.player)).toFixed(0), rounds: T.player.length });
+    await rounds(7); r.enemyCost = cost();
+    if (r.enemyCost.eightEnemiesMs >= r.enemyCost.engineMs) { await rounds(21); r.enemyCost = cost(); }
   }
 
   // ---- limiter, volume, mute ----
@@ -335,6 +358,7 @@ const m = await p.evaluate(async (render) => {
   return r;
 }, RENDER);
 await game.close();
+clearInterval(watch);
 
 // ---- report ----
 const E = m.levels['engine 70%'].dBA, rel = name => +(m.levels[name].dBA - E).toFixed(1);

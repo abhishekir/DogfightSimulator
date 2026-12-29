@@ -1547,7 +1547,17 @@ compare medians of interleaved runs. And Chromium loads its HRTF database on a
 background thread when an HRTF panner first appears, and drops it when no
 context holds one: timed renders that created a context's first HRTF panners ran
 about twice as slow, apparently while it loaded, until audio-check held a panner
-alive in another context while it timed.
+alive in another context.
+
+That load can also deadlock an *offline* render, and it hung about half the runs
+of audio-check until it loaded the database before its first render. It needs no
+suspend and no game: on a blank page, 11 of 250 renders that brought the database
+in themselves never finished, against none of 503 that gave it 10 ms or more
+first. In the hung process the loader thread waits for a lock while the render
+thread, which has it, waits for the loader. Every later render with an HRTF
+panner at that sample rate hangs too, so trying again in the same page is no
+use. Anything else that renders offline must load the database first, as
+audio-check does.
 
 ---
 

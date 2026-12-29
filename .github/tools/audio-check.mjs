@@ -58,7 +58,7 @@ const watch = setInterval(() => {
   if (Date.now() - moved > STUCK_S * 1000) { console.error(`FAIL: nothing has moved for ${STUCK_S} s, last seen ${at}`); process.exit(1); }
 }, 2000);
 
-const m = await p.evaluate(async (render) => {
+const m = await p.evaluate(async (clips) => {
   const THREE = window.__THREE, S = window.__snd.constructor, SR = 48000, Q = 768, FR = Q / SR, C = 343;
   try { localStorage.removeItem('skystrike.audio'); } catch {}
 
@@ -381,7 +381,7 @@ const m = await p.evaluate(async (render) => {
     r.earlyHitMissile = { ignition: measure(buf, 700 / C, 700 / C + 0.5).dBA, voiceRemovedAt: removedAt }; }
 
   // ---- renders for listening ----
-  if (render) {
+  if (clips) {
     const enc = buf => { const n = buf.length, ch = [buf.getChannelData(0), buf.getChannelData(1)]; let pk = 0; for (const c of ch) for (const v of c) pk = Math.max(pk, Math.abs(v));
       const g = 0.9 / (pk || 1), i16 = new Int16Array(n * 2); for (let i = 0; i < n; i++) { i16[2 * i] = ch[0][i] * g * 32767; i16[2 * i + 1] = ch[1][i] * g * 32767; }
       let s = ''; const u8 = new Uint8Array(i16.buffer); for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };

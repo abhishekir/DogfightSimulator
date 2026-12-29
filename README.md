@@ -52,10 +52,11 @@ turn badly, and fire missiles in pairs from long range. *Bombers* are big and
 slow and shoot back. *Frigates* have a turret and missiles that cannot see you
 under 40 m. *Aces* do everything better, in black.
 
-Missile lock takes 1.5 s inside a forward cone, within 1,500 m (2,200 m for a
-bomber, 3,000 m for a ship); the seeker growls as it acquires and settles into a
-steady tone on lock, and a missile leaves only on a lock. The count and the
-seeker's state are in the flight-data panel, bottom left.
+Missile lock takes 1.5 s inside a forward cone, within 2,000 m (2,500 m for a
+bomber, 3,000 m for a ship), twice as far as the cannon's 1,000 m; the seeker
+growls as it acquires and settles into a steady tone on lock, and a missile leaves
+only on a lock. The count and the seeker's state are in the flight-data panel,
+bottom left, or on the glass in the cockpit.
 
 ---
 
@@ -79,12 +80,11 @@ fine in one screenshot:
 - Aerial perspective is one shared model injected into every material, so sea,
   land, aircraft and cloud all recede into the same atmosphere.
 
-The same standard applies to the aircraft. They are lofted surfaces — fuselage
-cross-sections and aerofoil sections skinned into continuous skin — rather than
-stacked primitives, and the parts are meant to read as **one object**: wing
-roots pass through the fuselage, the canopy sits in a coaming with a spine
-running aft, exhaust cans emerge from shrouds. A fighter that looks like a kit
-of parts flying in formation is a bug here, not a style.
+The same standard applies to the aircraft. They are continuous skins over fuselage
+cross-sections and aerofoils rather than stacked primitives, and the parts are
+meant to read as **one object**: wing roots pass through the fuselage, the canopy
+fairs into a spine running aft, the nozzles sit between the tail booms. A fighter
+that looks like a kit of parts flying in formation is a bug here, not a style.
 
 ### 2. It should be satisfying to fly and to fight
 
@@ -97,7 +97,9 @@ owe the player:
   more sluggishly.
 - **Readability.** You should always know where the enemy is, whether you are
   being shot at, and how close the lock is. The radar, threat warning and lock
-  tone exist for that.
+  tone exist for that. How badly an enemy is hurt shows on the enemy: holes, then
+  a lost wingtip, then a burning wreck trailing black smoke you can see from 1 km.
+  Above the clouds, contrails give everyone away from beyond the radar's range.
 - **Feedback.** Hits, kills, gunfire, damage and speed should be felt —
   screen shake, hit flash, FOV pulse with throttle, tracers that read at range.
 - **Pace.** Waves ramp; the loop is engage, kill, breathe, repeat. Downtime is
@@ -120,12 +122,12 @@ as a single artefact.
 | Atmosphere | One scattering model for the sky, the haze and the light, at six hours from dawn to moonlit night |
 | Terrain | Procedural archipelago with eroded gullies and ridges, drawn to 40 km, hill shadows, per-pixel grass, rock, scree, snow and sand, woods of lit trees |
 | Clouds | Raymarched cumulus from 1,500 to at most 3,000 m built up over several frames, high cirrus, one field driving clouds, ground shadows and sea reflections |
-| Aircraft and ships | Three to fly — an F-22 built to its published dimensions, and the J-36 and F-47 as far as they are known — each with control surfaces that move and its own handling; against them a hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds |
-| Views | Chase, a camera that holds a target, and a cockpit with a combining glass whose symbols lie on the world |
+| Aircraft and ships | Three to fly — an F-22 with its outline measured off a US Air Force drawing and its published dimensions, and the J-36 and F-47 as far as they are known — each with control surfaces that move and its own handling; against them a hostile tailless canard delta, twin-engined interceptor, four-engined bomber — and a frigate; raymarched afterburner plumes with shock diamonds. All of them are scarred where they are hit, and lose wingtips, fins, engines, masts and guns as it gets worse |
+| Views | Chase, a camera that holds a target, and a cockpit you can look round in: clear canopy, flight symbols on its glass that stay on the world behind it, working displays, everything outside heard muffled |
 | Missions | Six, in phases, with medals, beside the endless waves; three difficulties |
 | Combat | M61-style rotary cannon (100 rounds/s), lock-on missiles, five kinds of enemy, 8 at once, radar, threat warning |
-| Effects | Lit smoke, fireballs that cool into their own soot, aircraft that come apart, smoke graded by damage, contrails by altitude, dust and splashes where rounds land |
-| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, hits on metal, earth and water, enemy guns, explosions with terrain echo |
+| Effects | Lit smoke, fireballs that cool into their own soot, aircraft that come apart, smoke graded by damage and drawn from where the craft is broken, contrails that are longer the higher they are laid, dust and splashes where rounds land |
+| Audio | Procedural Web Audio — positional (HRTF, distance, Doppler), mixed through buses and a limiter: jet engine, rotary cannon, infrared seeker tones, missile motors, enemy engines and gunfire, rounds striking metal, earth and water when they would be heard, explosions with terrain echo |
 
 The sound levels were set by offline measurement, not by ear; `TODO.md` has
 the numbers and how to re-measure them.

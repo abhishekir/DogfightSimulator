@@ -95,7 +95,8 @@ const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pas
 
 // Page helpers: a target on a straight line, and holding the gun cross on (or off) its marker.
 await p.evaluate(() => {
-  const G = window.__g, T = G.THREE, X = window.__x, SPEED = 327;
+  const G = window.__g, T = G.THREE, X = window.__x;
+  G.player.throttle = 0.7; const SPEED = X.commandedSpeed();   // the aircraft's own, or its rounds would gain on it at another rate
   const m = new T.Matrix4(), up = new T.Vector3(0, 1, 0), M = new T.Vector3(), P = new T.Vector3(), ray = new T.Vector3(), d = new T.Vector3(), q = new T.Quaternion();
   window.__t = {
     SPEED,

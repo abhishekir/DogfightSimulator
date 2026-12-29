@@ -34,7 +34,7 @@ const beside = menus();
 
 const game = await openGame({ transform: h => splice(exposeSound(h), 'function checkGameOver(){',
   'window.__pj=playerJet;window.__pl=player;window.__st=()=>({plane:plane.name,aircraft:settings.aircraft,rack:player.missileAmmo,gameOver,paused,gameStarted,score,by:ctl.by,targetCam,cockpit:settings.cockpit,level:settings.difficulty,sens:settings.sens,hour:timeNow,time:settings.time,graphics:settings.graphics,fast:sceneRT.samples===0,mission:mission&&mission.def.id,picked:!!pickedTarget(),foes:enemies.length});window.__cam=()=>camera.position.distanceTo(playerJet.position);' +
-  'window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
+  'window.__view=()=>({inside:inCockpit&&glassPass.enabled,m:camera.position.distanceTo(playerJet.position),canopy:playerJet.userData.canopy[0].visible,ear:snd.inCabin});window.__mt=()=>missileThreat;window.__gt=()=>gameTime;window.__mp=missilePool;window.__aimMissile=d=>{const f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion),' +
   'p=playerJet.position.clone().addScaledVector(f,d);return !!spawnMissile(p,f.clone().negate(),new THREE.Vector3(),{mesh:playerJet,alive:true},true)};' +
   'function checkGameOver(){') });
 const p = game.page, out = await outDir();
@@ -75,6 +75,9 @@ check('AUTO is the hour of the mission offered, and HIGH puts the picture back',
 await option('difficulty', 'pilot'); await option('cockpit', false); await p.click('#blocker [data-sens="-1"]');
 check('the start screen offers the missions and survival', await ev(() => document.querySelectorAll('#missions .card').length) === 7);
 
+// And the view key.
+check('start and pause screens list V for the cockpit view', ...await both('Cockpit or chase view', c => c[1] === 'V' && c[3] === 'Press right stick'));
+
 // Volume keys on the title screen, before the audio context exists.
 for (let i = 0; i < 3; i++) await p.keyboard.press('Minus');
 check('volume keys work before start', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
@@ -108,13 +111,8 @@ check('moving the mouse takes the stick', await until(() => window.__st().by ===
 await p.keyboard.down('ArrowLeft');
 check('an arrow key takes it back', await until(() => window.__st().by === 'keys', 10000)); await p.keyboard.up('ArrowLeft');
 
-// The views: V puts the camera in the cockpit (up to 22 m ahead of the jet's middle, in the J-36) and
-// back, T on the target.
+// The views: V is further down; T puts the camera on the target.
 await clearOfGround();
-await p.keyboard.press('KeyV');
-check('V goes to the cockpit', await until(() => window.__st().cockpit && window.__cam() < 24, 15000), await ev(() => Math.round(window.__cam())));
-await p.keyboard.press('KeyV');
-check('and back out', await until(() => !window.__st().cockpit && window.__cam() > 25, 15000), await ev(() => Math.round(window.__cam())));
 await until(() => window.__st().foes > 0, 60000); await p.keyboard.press('Tab');
 check('TAB picks a target', await until(() => window.__st().picked, 5000));
 await p.keyboard.press('KeyT');
@@ -194,6 +192,22 @@ await clearOfGround();
 check('the player is alive and clear of the ground for the flares and missile checks',
       await ev(() => !window.__st().gameOver && window.__pl.hp > 0 && window.__pj.position.y > 1000));
 
+// V: into the cockpit (up to 31 m ahead of the jet's middle, in the J-36), not while paused, and back.
+const inside = () => { const v = window.__view(); return v.inside && !v.canopy && v.ear && v.m < 32; }, outside = () => { const v = window.__view(); return !v.inside && v.canopy && !v.ear && v.m > 25; };
+check('until then the view is from behind the jet', await until(outside, 15000), await ev(() => window.__view()));
+await p.keyboard.press('KeyV');
+check('V goes into the cockpit', await until(inside, 15000), await ev(() => window.__view()));
+await p.waitForTimeout(1500);
+await p.screenshot({ path: join(out, 'ui-cockpit.png') });
+await p.keyboard.press('Escape'); await until(() => window.__st().paused, 5000);
+await p.keyboard.press('KeyV');
+check('V does nothing while paused', await ev(inside));
+await p.click('#pause h1'); await until(() => !window.__st().paused, 5000);
+await p.keyboard.press('KeyV');
+check('V again goes back behind the jet', await until(outside, 15000), await ev(() => window.__view()));
+await p.keyboard.press('KeyV'); await until(inside, 15000);
+await clearOfGround();
+
 // Flares: one press of C drops one salvo, with its sound. Hold it until the salvo has gone,
 // let go, and wait past the 0.6 s cooldown in game time: exactly one salvo spent.
 const flares0 = await ev(() => { window.__gt0 = window.__gt(); return window.__fl0 = window.__pl.flares; });
@@ -233,6 +247,7 @@ await p.keyboard.down('Space');
 // under the ground until the game ends. (This once passed with a single push only because
 // the jet was already dying on a ridge by the spawn.)
 check('ground crash ends the game', await until(() => { if (!window.__st().gameOver) window.__pj.position.y = -50; return window.__st().gameOver; }, 120000));
+check('from the cockpit, the crash is seen from outside', await until(() => { const v = window.__view(); return !v.inside && v.canopy && !v.ear; }, 15000), await ev(() => window.__view()));
 await p.screenshot({ path: join(out, 'ui-crash.png') });
 check('gun audio stopped at game over', await until(() => !window.__snd._gun, 5000));
 check('missile warning tone stopped at game over', await until(() => window.__snd.mslGain.gain.value === 0, 5000), await ev(() => window.__snd.mslGain.gain.value));
@@ -244,6 +259,7 @@ await until(() => !window.__st().gameOver, 10000);
 const st = await ev(() => ({ ...window.__st(), hp: window.__pl.hp, ctx: window.__snd.ctx.state, motors: window.__snd.voices.filter(v => v.follow && v.release && !v.enemy).length }));
 check('restart from the game-over screen', !st.gameOver && st.hp === 100 && st.score === 0 && !(await shown('game-over')), st);
 check('audio running after restart', st.ctx === 'running');
+check('and the new game starts in the cockpit', await until(inside, 15000), await ev(() => window.__view()));
 await p.keyboard.down('Space');
 check('gun works after restart', await until(() => !!window.__snd._gun, 10000));
 await p.keyboard.up('Space');
@@ -257,12 +273,14 @@ check('Enter launches the next mission', await until(() => window.__st().gameSta
 
 check('in the aircraft chosen while paused, with its own rack', await ev(() => window.__st().plane) === NAMES[later] && await ev(() => window.__st().rack) === RACKS[later], await ev(() => window.__st().plane));
 
-// Reload: volume persists.
+// Reload: volume and the view persist.
 await p.reload();
 await p.waitForFunction(() => window.__snd, null, { timeout: 90000 });
 check('volume persists across reload', await ev(() => window.__snd.volume) === 0.7, await ev(() => window.__snd.volume));
 for (let i = 0; i < 3; i++) await p.keyboard.press('Equal');
 check('+ raises the volume', await ev(() => window.__snd.volume) === 1);
+await p.click('#missions [data-fly="-1"]');
+check('the view persists across reload', await until(() => window.__st().gameStarted, 10000) && await until(inside, 15000), await ev(() => window.__view()));
 
 await game.close();
 finish([...game.errors.entries(), ...await beside]);
@@ -271,7 +289,7 @@ finish([...game.errors.entries(), ...await beside]);
 async function menus() {
   // Small and plain, and without taking the pointer, which slows a headless browser about four times.
   const g = await openGame({ viewport: { width: 320, height: 180 }, transform: h => splice(splice(splice(h, 'function lockMouse() {', 'function lockMouse() { return;'), "graphics: 'auto'", "graphics: 'fast'"), 'function checkGameOver(){',
-    'window.__m={set(w,s){waveNumber=w;score=s},get(){return{flying:gameStarted&&!paused&&!gameOver,paused,gameStarted,mission:mission&&mission.def.id,level:settings.difficulty,sens:settings.sens,cockpit:cockpit.visible,' +
+    'window.__m={set(w,s){waveNumber=w;score=s},get(){return{flying:gameStarted&&!paused&&!gameOver,paused,gameStarted,mission:mission&&mission.def.id,level:settings.difficulty,sens:settings.sens,cockpit:inCockpit,' +
     'canopy:playerJet.userData.canopy.length>0&&playerJet.userData.canopy.every(m=>m.visible),best:progress.best,wave:progress.wave,plane:plane.name}},ids:()=>MISSIONS.map(m=>m.id),take:id=>{settings.aircraft=id}};function checkGameOver(){') });
   const p = g.page, get = () => p.evaluate(() => window.__m.get());
   const until = async (test, ms = 15000) => { let s; for (const t = Date.now(); Date.now() - t < ms; await p.waitForTimeout(150)) if (test(s = await get())) return s; return false; };

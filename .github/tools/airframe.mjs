@@ -73,7 +73,7 @@ const transform = h => {
   h = splice(stepper(h), '<script type="module">', '<script type="module">\n' + SEED);
   h = splice(h, 'while (terrainQueue.length && performance.now() < deadline) {', 'while (terrainQueue.length) {');
   h = splice(h, 'function updateCamera(dt){', 'function updateCamera(dt){if(window.__cam){window.__cam(camera);camera.updateProjectionMatrix();return}');
-  return splice(h, 'window.__g = {', `window.__a = { AIRCRAFT, hangar, takeAircraft, poseSurfaces, AIR_M, JET_SCALE, F22_M, F22_X, EYE: COCKPIT_EYE, lamp: _lampGeo, renderer, scene, setTime, resetParticlePool, resetContrails, showCockpit, behind() { camInit = false; },
+  return splice(h, 'window.__g = {', `window.__a = { AIRCRAFT, hangar, takeAircraft, poseSurfaces, AIR_M, JET_SCALE, F22_M, F22_X, lamp: _lampGeo, renderer, scene, setTime, resetParticlePool, resetContrails, showCockpit, behind() { camInit = false; },
   inward: [intakeDuctMat, nozzleLinerMat, nozzleGlowMat, darkMat] };
 window.__g = {`); };
 const g = await openGame({ transform, viewport: { width: 1366, height: 625 } });
@@ -133,7 +133,7 @@ const shapes = await p.evaluate(() => {
     const rail = def.rail, belly = cut(0, rail.z / A.JET_SCALE / A.AIR_M + def.cg).map(q => q[2]); r.railUnder = Math.min(...belly) - rail.y / A.JET_SCALE / A.AIR_M;
     r.broken = []; air.traverse(m => { if (m.isMesh) for (const [n, a] of Object.entries(m.geometry.attributes)) if (!a.array.every(Number.isFinite)) r.broken.push(`${m.geometry.type} ${n}`); });
     // The eye: glass above it and either side of it, and none of the body's.
-    const eye = A.EYE.clone().add(def.seat), glass = new T.Box3().setFromObject(air.userData.canopy[0]).applyMatrix4(back); r.eye = glass.containsPoint(eye); r.over = (glass.max.y - eye.y) / A.AIR_M;
+    const eye = def.eye, glass = new T.Box3().setFromObject(air.userData.canopy[0]).applyMatrix4(back); r.eye = glass.containsPoint(eye); r.over = (glass.max.y - eye.y) / A.AIR_M;
   }
   A.takeAircraft('f22'); return out;
 });

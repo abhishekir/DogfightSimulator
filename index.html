@@ -1255,7 +1255,7 @@ let postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
 const postSize = v => Math.max(1, Math.round(v * postRatio));
 const sceneRT = new THREE.WebGLRenderTarget(postSize(window.innerWidth), postSize(window.innerHeight), {
   type: THREE.HalfFloatType, samples: graphics.msaa,
-  depthTexture: new THREE.DepthTexture(postSize(window.innerWidth), postSize(window.innerHeight)) });
+  depthTexture: new THREE.DepthTexture(postSize(window.innerWidth), postSize(window.innerHeight), THREE.FloatType) });   // floats, for COCKPIT_DEPTH
 // The cloud march and its composite read the scene's colour and depth from sceneRT. The
 // composer's two buffers keep plain depth of their own, which the composite writes and
 // EffectsPass tests against, so no pass ever samples a depth buffer it is drawing into.
@@ -1266,8 +1266,18 @@ class ScenePass extends Pass {
   // and never resize it. The buffer was left incomplete, and the world black, from the first
   // resize of the window, or going full screen.
   setSize(w, h) { sceneRT.setSize(w, h); const i = sceneRT.depthTexture.image; i.width = w; i.height = h; }
-  render(renderer) { renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.render(this.scene, this.camera); }
+  // From the cockpit, its opaque parts go in first, in the first COCKPIT_DEPTH of the depth buffer:
+  // nearer than anything the world's camera can draw, but for the 0.1 mm beyond its near plane,
+  // which is a metre off. (At .02 the jet's own skin came through the cockpit in a thin bright arc,
+  // where it is 1 to 1.02 m from the eye.) Floats are fine enough near nought to sort it in there.
+  render(renderer) {
+    const gl = renderer.getContext(), autoClear = renderer.autoClear; renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.autoClear = false;
+    if (inCockpit) { gl.depthRange(0, COCKPIT_DEPTH); cockpitCam.layers.set(0); renderer.render(cockpitScene, cockpitCam); cockpitCam.layers.enable(COCKPIT_GLASS); gl.depthRange(0, 1); }
+    renderer.render(this.scene, this.camera); renderer.autoClear = autoClear;
+  }
 }
+const COCKPIT_DEPTH = 1e-4;
+let inCockpit = false;   // set by showCockpit
 composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
   postSize(window.innerWidth), postSize(window.innerHeight), { type: THREE.HalfFloatType }));
 // setPixelRatio multiplies the composer's stored width and height, and passing an explicit
@@ -1947,7 +1957,6 @@ const FX_PREMULTIPLIED_GLSL =
 // so it and an afterburner in front of it swapped places as the batch spread. (With the
 // billboard clouds the old sort stays, as those have to be drawn over effects behind them.)
 const FX_CONTRAIL = 3, FX_SMOKE = 4, FX_LIGHT = 5;
-const GLASS_ORDER = 7;     // the cockpit's combining glass, in front of all of them
 function asEffect(object, order = FX_LIGHT) { object.layers.set(FX_LAYER); if (USE_VOLUMETRIC_CLOUDS) object.renderOrder = order; return object; }
 // For built-in additive materials. clone() does not carry onBeforeCompile across, so a clone
 // has to go through here again.
@@ -3660,20 +3669,20 @@ function buildF47(def){
 // Everything the game knows about an aircraft the player can fly, one row each. The airframe is
 // built in metres of the real one, x aft of its nose (see FACETS, PANELS AND HINGES): how long it is,
 // half its span, where it balances, the box its fins are painted in, and where across the tail its
-// nozzles are. tip and seat are in airframe units (x right, y up, z aft; drawn at JET_SCALE): the
-// right wingtip, where the lamps and the vapour are, and how far the cockpit sits from where it was
-// modelled. The rest are world metres and rates: the missile rail, the chase camera and what it
+// nozzles are. tip and eye are in airframe units (x right, y up, z aft; drawn at JET_SCALE): the
+// right wingtip, where the lamps and the vapour are, and the pilot's eye, 24 to 27 cm under the top
+// of the canopy. The rest are world metres and rates: the missile rail, the chase camera and what it
 // looks at, the handling, the stores, and the share of a hit's damage it takes. Guns, and what counts
 // as a hit, are the same for all: the gunsight's numbers rest on them.
 const AIRCRAFT={
   f22:{name:'F-22',about:'Good at everything.',build:buildF22,length:18.92,half:6.78,cg:10.7,under:true,fins:[12.7,17.4,0,3.2],nozzles:[.693,-.693],
-    tip:_v3(9.86,-.03,3.4),seat:_v3(0,-.30,-3.7),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
+    tip:_v3(9.86,-.03,3.4),eye:_v3(0,1.672,-9.483),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,harm:1},
   j36:{name:'J-36',about:'Fastest, with the most missiles. Slow to turn.',build:buildJ36,length:21.65,half:10,cg:13.0,nozzles:[1.13,0,-1.13],
-    tip:_v3(14.52,.17,5.0),seat:_v3(0,-.12,-7.3),rail:_v3(2,-3.6,-2),camera:_v3(0,12.5,56),look:_v3(0,3.5,-32),
+    tip:_v3(14.52,.17,5.0),eye:_v3(0,1.407,-11.745),rail:_v3(2,-3.6,-2),camera:_v3(0,12.5,56),look:_v3(0,3.5,-32),
     roll:150*RAD,pitch:50*RAD,yaw:26*RAD,speed:500,missiles:16,flares:10,harm:.9},
   f47:{name:'F-47',about:'Turns quickest. A thin skin.',build:buildF47,length:18.35,half:7.3,cg:10.6,nozzles:[.62,-.62],
-    tip:_v3(10.62,1.25,5.4),seat:_v3(0,-.28,-4.2),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
+    tip:_v3(10.62,1.25,5.4),eye:_v3(0,1.305,-8.845),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:240*RAD,pitch:66*RAD,yaw:36*RAD,speed:470,missiles:8,flares:8,harm:1.25}
 };
 // The spawn: 350 m over the sea at the origin, pointed along whichever of 24 headings has the
@@ -3705,46 +3714,279 @@ const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEE
   missileSide:1,fWasDown:false,flares:plane.flares,flareCooldown:0,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
 
 /* ═══════════════════ COCKPIT ═══════════════════ */
-// What the pilot sees from inside: a glare shield, a panel with three live screens, sills, the
-// canopy bow and a combining glass. It hangs on the jet, in the airframe's own units, and shows
-// only in the cockpit view, where the canopy outside, which is opaque, is hidden: nothing
-// see-through is left for the eye to sort, except the glass, which is drawn with the effects,
-// after the world and the clouds. The eye sits higher than a pilot's would under that canopy,
-// so that the panel clears the deck the canopy stands on.
-// Nothing here is nearer the eye than the camera's near plane (a metre; the airframe is drawn
-// at 1.8 times these units), and none of it takes shadows: the map's texels are nearly a metre.
-const COCKPIT_EYE=new THREE.Vector3(0,1.95,-4.6);
-const cockpitMat=new THREE.MeshStandardMaterial({color:0x15181b,roughness:.82,metalness:.05,envMapIntensity:.30,side:THREE.DoubleSide});
-const cockpitRimMat=new THREE.MeshStandardMaterial({color:0x2a2f34,roughness:.5,metalness:.35,envMapIntensity:.5});
-// The panel's screens, drawn by drawPanel; the glass's symbols, by drawGlass.
-const PANEL_W=1.56,PANEL_H=.52,panelCv=document.createElement('canvas');panelCv.width=1024;panelCv.height=341;
-const panelCtx=panelCv.getContext('2d'),panelTex=new THREE.CanvasTexture(panelCv);panelTex.colorSpace=THREE.SRGBColorSpace;panelTex.anisotropy=8;
-const GLASS_W=.78,GLASS_H=.62,GLASS_TILT=.14,GLASS_AT=new THREE.Vector3(0,1.97,-6.0),glassCv=document.createElement('canvas');glassCv.width=780;glassCv.height=620;
-const glassCtx=glassCv.getContext('2d'),glassTex=new THREE.CanvasTexture(glassCv);glassTex.colorSpace=THREE.SRGBColorSpace;glassTex.anisotropy=8;
-const cockpitLamp=[0xff2a18,0xffa21c].map(c=>new THREE.MeshBasicMaterial({color:c}));   // missile, hull: see drawPanel
-const cockpit=(()=>{const c=new THREE.Group(),add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);c.add(o);return o};
-  const tube=(pts,r,m)=>add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p))),40,r,8),m);
-  add(loftFuselage([[-7.3,.30,.04,1.52,3],[-6.9,.62,.07,1.55,3.2],[-6.3,.84,.07,1.58,3.6],[-5.78,.90,.045,1.60,3.8]],30,true),cockpitMat);
-  const panel=add(new THREE.PlaneGeometry(PANEL_W,PANEL_H),new THREE.MeshBasicMaterial({map:panelTex,fog:false}),0,1.31,-5.82);panel.rotation.x=-.34;
-  add(new THREE.BoxGeometry(2,.04,3.2),cockpitMat,0,1.10,-4.6);                      // the floor, over the deck
-  add(new THREE.BoxGeometry(.52,.70,.16),cockpitMat,0,1.45,-3.70);add(new THREE.BoxGeometry(.28,.28,.13),cockpitRimMat,0,1.92,-3.68);   // the seat, for looking back
-  for(const s of [-1,1]){
-    tube([[s*.60,1.52,-7.0],[s*.86,1.50,-6.2],[s*.98,1.49,-5.2],[s*1.0,1.49,-3.2]],.055,cockpitRimMat);
-    const wall=add(new THREE.BoxGeometry(.05,.50,3.3),cockpitMat,s*.98,1.24,-4.8);wall.rotation.y=s*-.02;
-    add(new THREE.BoxGeometry(.24,.26,2.6),cockpitMat,s*.86,1.24,-4.5)}
-  // The bow, a little ahead of the pilot: it frames the view and gives the eye something the
-  // world moves against.
-  tube(Array.from({length:13},(_,i)=>{const a=Math.PI*i/12;return [Math.cos(a)*.98,1.46+Math.sin(a)*1.16,-5.5+.25*Math.sin(a)]}),.034,cockpitRimMat);
-  add(new THREE.BoxGeometry(.30,.07,.26),cockpitMat,0,1.665,-6.08);                   // the projector under the glass
-  for(const s of [-1,1]){const p=add(new THREE.BoxGeometry(.018,GLASS_H,.03),cockpitRimMat,s*(GLASS_W/2+.009),GLASS_AT.y,GLASS_AT.z);p.rotation.x=GLASS_TILT}
-  for(const [i,x] of [[0,-.56],[1,.56]])add(new THREE.BoxGeometry(.11,.032,.02),cockpitLamp[i],x,1.665,-5.80);
-  // The glass: a faint tint, which gives the symbols something to stand on against a bright
-  // sky, then the symbols, added as light.
-  const g=new THREE.PlaneGeometry(GLASS_W,GLASS_H);
-  const tint=add(g,new THREE.MeshBasicMaterial({color:0x06140f,transparent:true,opacity:.34,depthWrite:false,fog:false}));
-  const sym=add(g,fxCloudAware(new THREE.MeshBasicMaterial({map:glassTex,color:new THREE.Color(1,1,1).multiplyScalar(3),transparent:true,blending:THREE.AdditiveBlending,depthWrite:false})));
-  for(const [i,o] of [tint,sym].entries()){o.position.copy(GLASS_AT);o.rotation.x=GLASS_TILT;asEffect(o,GLASS_ORDER+i)}
-  c.visible=false;playerJet.add(c);return c})();
+// The inside of the aircraft, for the cockpit view: a scene of its own in the pilot's axes
+// (metres, the eye at the origin, the nose along -z), the same whichever aircraft it is; where the
+// eye sits in each is its row's (AIRCRAFT). It is drawn in two parts, on two of cockpitCam's layers:
+//  - cockpitMesh, everything opaque, in one draw, by ScenePass before the world, in the first
+//    sliver of the same buffer's depth. So it has the world's anti-aliasing, nothing in the world
+//    is ever in front of it, the clouds and the smoke stop at it, and what it hides is not shaded;
+//  - the glass, by GlassPass after the clouds and the smoke: the canopy, one convex shell seen
+//    only from inside, so each pixel crosses it once, then the combiner, the HUD's glass, which is
+//    always nearer. That order is all the sorting there is.
+// The HUD is what drawHUD puts on its canvas, as ever; hudToGlass moves the part that lies
+// behind the glass onto it, and the rest stays an overlay, as a helmet sight would show it.
+// The glass shows each symbol where it is on the screen, not where it is on the glass, so the
+// symbols lie on the world, focused at infinity like a real HUD's, and are cut off by the edge
+// of the glass as the pilot's head moves.
+const cockpitScene=new THREE.Scene(),cockpitCam=new THREE.PerspectiveCamera(70,1,.08,20),COCKPIT_GLASS=1;
+const COMB_W=.25,COMB_Y0=-.155,COMB_Y1=.166,COMB_Z0=-.63,COMB_Z1=-.55,COMB_ROUND=.045;   // its corners, leaning back at the top
+const combPoint=(u,v,o)=>o.set(COMB_W*u,COMB_Y0+(COMB_Y1-COMB_Y0)*v,COMB_Z0+(COMB_Z1-COMB_Z0)*v);
+const MFD_PX=384,MFD_SIZE=.245,MFD_X=.29,MFD_Y=-.370;
+const PANEL_W=.62,PANEL_Y0=-.545,PANEL_Y1=-.20;
+const panelZ=y=>-.725+(PANEL_Y1-y)*.07;
+
+// The three displays, side by side on one canvas: stores, radar, and the fight. In the strip under
+// them, the standby attitude indicator and the faces of the two warning lamps.
+const MFD_STRIP=128,LAMP_W=.085,LAMP_AT=.36,mfdCanvas=document.createElement('canvas');mfdCanvas.width=MFD_PX*3;mfdCanvas.height=MFD_PX+MFD_STRIP;
+const mfd=mfdCanvas.getContext('2d'),mfdTex=new THREE.CanvasTexture(mfdCanvas);mfdTex.colorSpace=THREE.SRGBColorSpace;mfdTex.anisotropy=4;
+for(const [i,t] of ['MISSILE','HULL'].entries()){mfd.fillStyle='#fff';mfd.fillRect(MFD_STRIP+i*256,MFD_PX,256,MFD_STRIP);mfd.fillStyle='#000';mfd.font='bold 52px Arial,sans-serif';mfd.textAlign='center';mfd.textBaseline='middle';mfd.fillText(t,MFD_STRIP+128+i*256,MFD_PX+MFD_STRIP/2+3)}
+mfd.textAlign='left';mfd.textBaseline='alphabetic';
+// The panel face: bezels, keys, switches and screws, painted once.
+function createPanelTexture(){
+  const W=1488,k=W/(2*PANEL_W),c=document.createElement('canvas');c.width=W;c.height=Math.round(k*(PANEL_Y1-PANEL_Y0));
+  const x=c.getContext('2d'),X=v=>(v+PANEL_W)*k,Y=v=>(PANEL_Y1-v)*k;
+  x.fillStyle='#565c61';x.fillRect(0,0,c.width,c.height);
+  let n=7;const rnd=()=>(n=(n*16807)%2147483647)/2147483647;
+  for(let i=0;i<9000;i++){x.fillStyle=rnd()<.5?'rgba(255,255,255,.035)':'rgba(0,0,0,.07)';x.fillRect(rnd()*c.width,rnd()*c.height,1+rnd()*2,1+rnd()*2)}
+  const box=(cx,cy,w,h,rad,fill,edge)=>{x.beginPath();x.roundRect(X(cx-w/2),Y(cy+h/2),w*k,h*k,rad*k);x.fillStyle=fill;x.fill();if(edge){x.strokeStyle=edge;x.lineWidth=2;x.stroke()}};
+  const lit=(cx,cy,w,h,rad)=>{x.beginPath();x.moveTo(X(cx-w/2+rad),Y(cy+h/2)+1);x.lineTo(X(cx+w/2-rad),Y(cy+h/2)+1);x.strokeStyle='rgba(255,255,255,.22)';x.lineWidth=1.5;x.stroke()};
+  const screw=(cx,cy)=>{x.beginPath();x.arc(X(cx),Y(cy),5.2,0,7);x.fillStyle='#15171a';x.fill();x.beginPath();x.arc(X(cx),Y(cy),4,0,7);x.fillStyle='#6b7177';x.fill();
+    x.save();x.translate(X(cx),Y(cy));x.rotate(rnd()*3);x.fillStyle='#1b1d20';x.fillRect(-4,-.8,8,1.6);x.restore()};
+  const label=(t,cx,cy,px=11,col='#b9c0c4')=>{x.font=`bold ${px}px Arial,sans-serif`;x.textAlign='center';x.fillStyle=col;x.fillText(t,X(cx),Y(cy))};
+  const knob=(cx,cy,rad,a)=>{x.beginPath();x.arc(X(cx)+2,Y(cy)+4,rad*k*1.12,0,7);x.fillStyle='rgba(0,0,0,.5)';x.fill();
+    const g=x.createRadialGradient(X(cx)-rad*k*.4,Y(cy)-rad*k*.5,1,X(cx),Y(cy),rad*k);g.addColorStop(0,'#4d5257');g.addColorStop(1,'#101214');x.beginPath();x.arc(X(cx),Y(cy),rad*k,0,7);x.fillStyle=g;x.fill();
+    x.strokeStyle='#e8ebec';x.lineWidth=2.4;x.beginPath();x.moveTo(X(cx)+Math.sin(a)*rad*k*.35,Y(cy)-Math.cos(a)*rad*k*.35);x.lineTo(X(cx)+Math.sin(a)*rad*k*.92,Y(cy)-Math.cos(a)*rad*k*.92);x.stroke()};
+  const toggle=(cx,cy,up)=>{x.beginPath();x.arc(X(cx),Y(cy),7,0,7);x.fillStyle='#0f1113';x.fill();x.strokeStyle='#5f656a';x.lineWidth=1.5;x.stroke();
+    const d=up?-13:13;x.lineCap='round';x.strokeStyle='#c4c9cc';x.lineWidth=6;x.beginPath();x.moveTo(X(cx),Y(cy));x.lineTo(X(cx),Y(cy)+d);x.stroke();x.lineCap='butt'};
+  // Each display in its bezel, with five keys a side.
+  for(const cx of [-MFD_X,0,MFD_X]){const o=MFD_SIZE+.036;
+    box(cx,MFD_Y,o,o,.012,'#24282b','#0a0b0c');lit(cx,MFD_Y,o,o,.014);
+    for(let i=-2;i<=2;i++)for(const [dx,dy] of [[-1,0],[1,0],[0,1],[0,-1]]){const px=cx+(dx?dx*(o/2-.009):i*.036),py=MFD_Y+(dy?dy*(o/2-.009):i*.036);
+      box(px,py,.0125,.0125,.002,'#454b50','#08090a');lit(px,py,.0125,.0125,.002)}
+    for(const dx of [-1,1])for(const dy of [-1,1])screw(cx+dx*(o/2-.010),MFD_Y+dy*(o/2-.010))}
+  // Left of them the master switches, right of them the standby gauges.
+  for(const sx of [-1,1]){box(sx*.518,-.37,.165,.262,.006,'#474d52','#1a1d20');lit(sx*.518,-.37,.165,.262,.008);
+    for(const dx of [-1,1])for(const dy of [-1,1])screw(sx*.518+dx*.073,-.37+dy*.121)}
+  label('MASTER ARM',-.518,-.275,13);toggle(-.556,-.30,true);toggle(-.518,-.30,false);toggle(-.48,-.30,true);label('ARM',-.556,-.332,9);label('SIM',-.518,-.332,9);label('LASER',-.48,-.332,9);
+  knob(-.55,-.375,.019,-.7);knob(-.486,-.375,.019,.9);label('HUD BRT',-.55,-.408,9);label('ICS',-.486,-.408,9);
+  for(let i=0;i<3;i++)for(let j=0;j<2;j++){const px=-.556+i*.038,py=-.435-j*.034;box(px,py,.031,.024,.003,'#1a1c1e','#08090a');label(['FUEL','CMDS','ECM','NAV','TCN','IFF'][i+j*3],px,py-.004,9,'#8fd6a8')}
+  for(const [gy,t,a] of [[-.315,'',0],[-.425,'OXY PSI',.8]]){const cx=.518;x.beginPath();x.arc(X(cx),Y(gy),.044*k,0,7);x.fillStyle='#0b0c0d';x.fill();x.strokeStyle='#5a6065';x.lineWidth=3;x.stroke();if(!t)continue;   // the attitude indicator's face is live
+    for(let i=0;i<=10;i++){const q=-2.4+i*.48,r0=.040*k,r1=(i%5?.035:.031)*k;x.strokeStyle='#dfe4e6';x.lineWidth=i%5?1.4:2.4;x.beginPath();x.moveTo(X(cx)+Math.sin(q)*r0,Y(gy)-Math.cos(q)*r0);x.lineTo(X(cx)+Math.sin(q)*r1,Y(gy)-Math.cos(q)*r1);x.stroke()}
+    label(t,cx,gy-.022,8);x.strokeStyle='#f3f5f5';x.lineWidth=3;x.beginPath();x.moveTo(X(cx)-Math.sin(a)*8,Y(gy)+Math.cos(a)*8);x.lineTo(X(cx)+Math.sin(a)*.030*k,Y(gy)-Math.cos(a)*.030*k);x.stroke();
+    x.beginPath();x.arc(X(cx),Y(gy),5,0,7);x.fillStyle='#50565b';x.fill()}
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
+
+// Every opaque part goes into one geometry: `tex` 1 takes its colour from the panel texture, 2
+// from the displays, which light themselves, and 3 and 4 are the faces of the two warning lamps.
+function createCockpitGeometry(){
+  const P=[],N=[],C=[],U=[],T=[],col=new THREE.Color(),m=new THREE.Matrix4();
+  const add=(g,hex,tex=0,at=m.identity())=>{g=(g.index?g.toNonIndexed():g).applyMatrix4(at);col.set(hex);const p=g.attributes.position,n=g.attributes.normal,u=g.attributes.uv;
+    for(let i=0;i<p.count;i++){P.push(p.getX(i),p.getY(i),p.getZ(i));N.push(n.getX(i),n.getY(i),n.getZ(i));C.push(col.r,col.g,col.b);U.push(u?u.getX(i):0,u?u.getY(i):0);T.push(tex)}g.dispose()};
+  // A surface from f(u,v), u and v in 0..1.
+  const sheet=(nu,nv,f)=>{const g=new THREE.PlaneGeometry(1,1,nu,nv),p=g.attributes.position,q=new THREE.Vector3();
+    for(let i=0;i<p.count;i++){f(p.getX(i)+.5,p.getY(i)+.5,q);p.setXYZ(i,q.x,q.y,q.z)}g.computeVertexNormals();return g};
+  const along=(pts,t)=>{const k=Math.min(t,.99999)*(pts.length-1),i=Math.floor(k),a=pts[i],b=pts[i+1],e=k-i;return a.map((v,j)=>v+(b[j]-v)*e)};
+  // The glareshield: over the panel from the foot of the windscreen, and back under at its lip.
+  const HOOD_W=.68,hoodY=x=>-.185-.075*(Math.abs(x)/HOOD_W)**4;
+  const hood=[[-1.32,-.105],[-1.2,-.06],[-1.0,-.026],[-.85,-.008],[-.72,0],[-.672,-.004],[-.655,-.013],[-.657,-.022],[-.69,-.024],[-.74,-.024]];
+  add(sheet(40,36,(u,v,q)=>{const x=(u*2-1)*HOOD_W,e=Math.abs(x)/HOOD_W,[z,y]=along(hood,1-v),near=THREE.MathUtils.smoothstep(z,-1.1,-.66);
+    q.set(x,hoodY(x)+y,z+near*.05*e*e)}),0x24272a);
+  // The panel, and the displays standing a millimetre off it.
+  {const g=sheet(30,1,(u,v,q)=>{const x=(u*2-1)*PANEL_W,y=PANEL_Y0+(hoodY(x)-.012-PANEL_Y0)*v;q.set(x,y,panelZ(y))}),p=g.attributes.position,uv=g.attributes.uv;
+    for(let i=0;i<p.count;i++)uv.setXY(i,(p.getX(i)/PANEL_W+1)/2,(p.getY(i)-PANEL_Y0)/(PANEL_Y1-PANEL_Y0));add(g,0xffffff,1)}
+  // Under it only a dark face, down past the bottom of the tallest window's view.
+  add(sheet(1,4,(u,v,q)=>{const y=PANEL_Y0+.002-1.2*(1-v);q.set((u*2-1)*.75,y,panelZ(PANEL_Y0)-.004)}),0x15181a);
+  const strip=MFD_STRIP/(MFD_PX+MFD_STRIP);
+  for(let i=0;i<3;i++){const g=sheet(1,1,(u,v,q)=>{const y=MFD_Y+(v-.5)*MFD_SIZE;q.set((i-1)*MFD_X+(u-.5)*MFD_SIZE,y,panelZ(y)+.0015)}),uv=g.attributes.uv;
+    for(let j=0;j<uv.count;j++)uv.setXY(j,(i+uv.getX(j))/3,strip+uv.getY(j)*(1-strip));add(g,0xffffff,2)}
+  {const g=new THREE.CircleGeometry(.040,40),uv=g.attributes.uv;for(let j=0;j<uv.count;j++)uv.setXY(j,uv.getX(j)*strip/3*(MFD_PX+MFD_STRIP)/MFD_PX,uv.getY(j)*strip);
+    add(g,0xffffff,2,m.makeRotationX(-.07).setPosition(.518,-.315,panelZ(-.315)+.0015))}
+  // The warning lamps, on the glareshield either side of the glass.
+  for(const i of [0,1]){const x=(i?1:-1)*LAMP_AT,y=hoodY(x)+.012,z=-.70;add(new THREE.BoxGeometry(LAMP_W+.008,.036,.02),0x15181a,0,m.makeTranslation(x,y,z-.0106));
+    const g=new THREE.PlaneGeometry(LAMP_W,.028),uv=g.attributes.uv;for(let j=0;j<uv.count;j++)uv.setXY(j,(MFD_STRIP+(i+uv.getX(j))*256)/(MFD_PX*3),(.25+uv.getY(j)*.5)*strip);add(g,0xffffff,3+i,m.makeTranslation(x,y,z))}
+  // The sills either side, swept back past the seat: canopy rail, side wall and console.
+  const sill=[[.62,-.30,-1.30],[.645,-.262,-.95],[.655,-.235,-.6],[.64,-.222,-.2],[.62,-.215,.3],[.57,-.205,.8],[.48,-.195,1.3]];
+  const wall=[[.05,.004],[.03,.020],[-.004,.022],[-.022,.010],[-.028,-.012],[-.018,-.030],[-.010,-.10],[-.03,-.21],[-.05,-.225],[-.17,-.23],[-.20,-.245],[-.20,-.85]];
+  for(const sx of [-1,1])add(sheet(36,44,(u,v,q)=>{const [x,y,z]=along(sill,u),[dx,dy]=along(wall,1-v);q.set(sx*(x+dx),y+dy,z)}),0x4a5056);
+  // Handholds and switch boxes along the sills, so the edge of the view is not bare.
+  for(const sx of [-1,1])for(const [z,l] of [[-.70,.07],[-.52,.05]])add(new THREE.BoxGeometry(.026,.03,l),0x4a5056,0,m.makeTranslation(sx*.632,-.268,z));
+  // Behind the pilot, for looking round: the shelf under the back of the canopy, the seat with its
+  // rails and headrest, and the floor.
+  add(sheet(12,6,(u,v,q)=>{const z=.40+.95*v,[x,y]=along(sill,(z<.8?4+(z-.3)/.5:5+Math.min(1,(z-.8)/.5))/6);q.set((u*2-1)*x,y+.006+.05*v*v,z)}),0x1e2225);
+  add(sheet(1,1,(u,v,q)=>q.set((u*2-1)*.62,-.20-.9*(1-v),.401)),0x15181a);
+  add(sheet(1,1,(u,v,q)=>q.set((u*2-1)*.62,-1.05,-1+1.4*v)),0x0c0e10);
+  const block=(w,h,d,x,y,z,hex,tilt=0)=>add(new THREE.BoxGeometry(w,h,d),hex,0,m.makeRotationX(tilt).setPosition(x,y,z));
+  block(.46,.14,.52,0,-.70,.06,0x3a3f35);block(.44,.62,.09,0,-.44,.325,0x3a3f35,.10);          // pan and back
+  block(.25,.19,.08,0,.005,.265,0x2a2d2b,.06);block(.21,.15,.03,0,.005,.222,0x454a3e,.06);     // headrest and its pad
+  for(const s of [-1,1]){block(.045,.98,.10,s*.205,-.28,.375,0x23272a,.06);block(.05,.05,.12,s*.20,.215,.375,0x3c4247,.06);
+    block(.03,.10,.03,s*.155,-.09,.255,0x3c4247,.06)}
+  block(.36,.035,.05,0,.17,.36,0x3c4247,.06);
+  // On the consoles, the throttle and the stick, each under a hand.
+  for(const [s,z,h] of [[-1,-.34,.075],[1,-.30,.10]]){const x=s*.53,y=-.452;block(.075,.014,.12,x,y+.006,z,0x202427);block(.022,h,.022,x,y+h/2,z,0x15181a);
+    block(s<0?.06:.036,.036,s<0?.05:.045,x,y+h+.012,z-.004,0x2b3034,s<0?0:-.35);
+    for(let i=0;i<4;i++)block(.05,.012,.022,s*.535,y+.004,z+.13+i*.045,i%2?0x5a6166:0x2b3034)}
+  // The windscreen bow: a flat strap from sill to sill, over the top of the view.
+  add(sheet(48,8,(u,v,q)=>{const t=Math.PI*u,c=Math.cos(t),sn=Math.sin(t),w=Math.sign(c)*Math.abs(c)**.5,a=v*Math.PI*2,b=.011*Math.cos(a),d=.024*Math.sin(a);
+    q.set((.655+b)*w,-.27+(.90+b)*sn**.75,-.70+.13*sn+d)}),0x3c4247);
+  // The HUD's projector under the glass, its lens, and the two arms that hold the glass.
+  add(sheet(1,6,(u,v,q)=>{const p=along([[-.84,-.03],[-.80,.004],[-.70,.012],[-.60,.010],[-.585,.004],[-.58,-.02]],1-v);q.set((u*2-1)*.150,-.185+p[1],p[0])}),0x1b1e20);
+  for(const sx of [-1,1])add(new THREE.BoxGeometry(.012,.05,.24),0x1b1e20,0,m.makeTranslation(sx*.150,-.182,-.70));
+  add(new THREE.PlaneGeometry(.20,.085),0x07130e,0,m.makeRotationX(-Math.PI/2+.06).setPosition(0,-.1715,-.70));
+  for(const sx of [-1,1])for(const [v0,v1,w] of [[-.16,.62,.010]]){const a=combPoint(sx*1.012,v0,new THREE.Vector3()),b=combPoint(sx*1.012,v1,new THREE.Vector3());
+    add(sheet(4,12,(u,v,q)=>{q.lerpVectors(a,b,v);const z=u*Math.PI*2,t=1-.55*v;q.x+=Math.cos(z)*.0045;q.z+=Math.sin(z)*w*t}),0x202427)}
+  add(new THREE.BoxGeometry(COMB_W*2.05,.012,.022),0x202427,0,m.makeTranslation(0,COMB_Y0-.007,COMB_Z0-.002));
+  const g=new THREE.BufferGeometry();for(const [k,a,n] of [['position',P,3],['normal',N,3],['color',C,3],['uv',U,2],['aTex',T,1]])g.setAttribute(k,new THREE.Float32BufferAttribute(a,n));return g}
+
+// The light in it: the sun, where the canopy's opening and the glareshield let it reach, so it
+// crosses the panel as the jet rolls; the sky and the ground as each surface faces them, less
+// the deeper into the cockpit it is; and a faint floodlight on the panel, which only shows at
+// night. All in the pilot's axes, set by syncCockpit from the hour's own light (TIMES).
+const cockpitLight={uSun:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3(0,1,0)},uSunCol:{value:new THREE.Color()},uSkyLight:atmoUniforms.uSkyLight,uLamp:{value:new THREE.Vector2()}};
+const cockpitMesh=new THREE.Mesh(createCockpitGeometry(),new THREE.ShaderMaterial({side:THREE.DoubleSide,fog:false,
+  uniforms:Object.assign({uPanel:{value:createPanelTexture()},uMfd:{value:mfdTex}},cockpitLight),
+  vertexShader:`attribute vec3 color;attribute float aTex;varying vec3 vP,vN,vC;varying vec2 vUv;varying float vTex;
+    void main(){vP=position;vN=normal;vC=color;vUv=uv;vTex=aTex;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform vec3 uSun,uUp,uSunCol,uSkyLight;uniform vec2 uLamp;uniform sampler2D uPanel,uMfd;
+    varying vec3 vP,vN,vC;varying vec2 vUv;varying float vTex;
+    void main(){
+      vec3 ray=normalize(vP-cameraPosition),n=normalize(vN);if(dot(n,ray)>0.)n=-n;
+      vec3 base=vC;if(vTex>.5&&vTex<1.5)base=texture2D(uPanel,vUv).rgb;
+      vec3 lamp=vTex>3.5?vec3(1.,.42,.02):vec3(1.,.05,.03),face=vTex>1.5?texture2D(uMfd,vUv).rgb:vec3(0.);
+      if(vTex>1.5)base=vTex>2.5?lamp*face*.05+.01:vec3(.006);
+      // Below the sills the sun has to come in over them, and behind the glareshield's lip.
+      float below=smoothstep(-.205,-.235,vP.y),up=max(uSun.y,.02);vec3 at=vP+uSun*((-.21-vP.y)/up);
+      float open=smoothstep(.66,.58,abs(at.x))*smoothstep(-.68,-.63,at.z)*smoothstep(.95,.75,at.z)*smoothstep(0.,.1,uSun.y);
+      float sun=max(dot(n,uSun),0.)*mix(smoothstep(-.12,.04,uSun.y),open,below);
+      float depth=mix(1.,mix(.85,.45,smoothstep(-.22,-.6,vP.y)),smoothstep(-.19,-.25,vP.y));
+      float lip=mix(1.,.45+.55*smoothstep(-.235,-.30,vP.y),step(vP.z,-.67)*step(vP.y,-.21));
+      vec3 sky=mix(vec3(.50,.47,.40),vec3(1.30,1.17,1.02),.5+.5*dot(n,uUp))*depth*lip*uSkyLight;
+      if(vTex>.5&&vTex<1.5)sky+=vec3(.030,.040,.036);
+      vec3 h=normalize(uSun-ray);float gloss=pow(max(dot(n,h),0.),24.)*.05,fres=.02+.10*pow(1.-max(-dot(n,ray),0.),5.);
+      vec3 col=base*(uSunCol*sun+sky)+uSunCol*gloss*sun+sky*fres;
+      if(vTex>2.5)col+=lamp*face*(vTex>3.5?uLamp.y:uLamp.x);else if(vTex>1.5)col+=face*1.5;
+      gl_FragColor=vec4(col,1.);
+    }`}));
+cockpitMesh.frustumCulled=false;cockpitScene.add(cockpitMesh);
+// Its depth alone, for the glass to be drawn behind it: GlassPass has a depth buffer of its own.
+const cockpitDepth=new THREE.Mesh(cockpitMesh.geometry,new THREE.ShaderMaterial({side:THREE.DoubleSide,fog:false,colorWrite:false,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'void main(){gl_FragColor=vec4(0.);}'}));
+cockpitDepth.frustumCulled=false;cockpitDepth.renderOrder=1;cockpitScene.add(cockpitDepth);
+
+// The canopy from inside: a faint grey-blue, stronger where it is seen at a slant, and the fine
+// scratches in it that light up round the sun.
+const canopyInner=new THREE.Mesh(new THREE.SphereGeometry(1,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,transparent:true,depthWrite:false,fog:false,
+  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,uniforms:cockpitLight,
+  vertexShader:`varying vec3 vP,vN;void main(){vP=(modelMatrix*vec4(position,1.)).xyz;vec3 s=vec3(modelMatrix[0].x,modelMatrix[1].y,modelMatrix[2].z);vN=normal/s;gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`,
+  fragmentShader:`uniform vec3 uSun,uSunCol,uSkyLight;varying vec3 vP,vN;
+    float h1(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1.,0.)),f.x),mix(h1(i+vec2(0.,1.)),h1(i+vec2(1.,1.)),f.x),f.y);}
+    void main(){
+      vec3 ray=normalize(vP-cameraPosition);float slant=pow(1.-abs(dot(normalize(vN),ray)),3.);
+      float a=.012+.10*slant;vec3 col=vec3(.50,.62,.74)*uSkyLight*a;
+      float s=max(dot(ray,uSun),0.);vec3 r=ray-uSun*dot(ray,uSun);float ang=atan(r.y,r.x),rad=length(r);
+      float hair=smoothstep(.62,.95,vn(vec2(ang*46.,rad*9.)))*.7+smoothstep(.7,1.,vn(vec2(ang*150.,rad*21.+7.)))*.5;
+      col+=uSunCol*(pow(s,14.)*.012+pow(s,90.)*hair*.10);
+      gl_FragColor=vec4(col,a);
+    }`}));
+canopyInner.scale.set(.98,1.32,2.1);canopyInner.position.set(0,-.30,-.12);        // outside the windscreen bow all round
+canopyInner.renderOrder=2;canopyInner.frustumCulled=false;cockpitScene.add(canopyInner);
+
+// The combiner. `uHud` holds the part of the HUD's canvas from uRect.xy, in the screen's own
+// pixels, and is read at the fragment's place on the screen.
+const glassCanvas=document.createElement('canvas'),glassCtx=glassCanvas.getContext('2d'),glassTex=new THREE.CanvasTexture(glassCanvas);
+glassTex.premultiplyAlpha=true;glassTex.generateMipmaps=false;glassTex.minFilter=THREE.LinearFilter;
+const combinerUniforms={uHud:{value:glassTex},uRect:{value:new THREE.Vector4(0,0,1,1)},uScreen:{value:new THREE.Vector4(1,1,1,1)},uShape:{value:new THREE.Vector3(COMB_W,(COMB_Y1-COMB_Y0)/2,COMB_ROUND)}};
+const combinerMesh=new THREE.Mesh((()=>{const g=new THREE.PlaneGeometry(2,1),p=g.attributes.position,q=new THREE.Vector3();
+  for(let i=0;i<p.count;i++){combPoint(p.getX(i),p.getY(i)+.5,q);p.setXYZ(i,q.x,q.y,q.z)}return g})(),new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,fog:false,
+  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,uniforms:Object.assign(combinerUniforms,cockpitLight),
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform sampler2D uHud;uniform vec4 uRect,uScreen;uniform vec3 uShape,uSunCol,uSun,uSkyLight;varying vec2 vUv;
+    void main(){
+      vec2 q=abs((vUv*2.-1.)*uShape.xy);float rr=vUv.y>.5?uShape.z:uShape.z*.3;vec2 e=q-uShape.xy+rr;
+      float d=length(max(e,0.))+min(max(e.x,e.y),0.)-rr,aa=max(fwidth(d),1e-5);      // metres outside its outline
+      float in_=1.-smoothstep(-aa,0.,d);if(in_<=0.)discard;
+      // The glass: a coating that takes a little of the light behind it, and a bright cut edge.
+      float rim=smoothstep(-.0035-aa,-.001,d);
+      float a=.22+.32*rim;vec3 col=mix(vec3(.30,.42,.38)*.08*uSkyLight,vec3(.34,.46,.42)*(.25*uSkyLight+.35*max(uSun.y,0.)*uSunCol),rim);
+      col+=vec3(.42,.55,.62)*uSkyLight*.028*smoothstep(.25,1.,vUv.y+vUv.x*.35-.2);
+      vec2 px=vec2(gl_FragCoord.x*uScreen.x,uScreen.w-gl_FragCoord.y*uScreen.y),t=(px-uRect.xy)/uRect.zw;
+      if(t.x>0.&&t.y>0.&&t.x<1.&&t.y<1.){vec4 s=texture2D(uHud,vec2(t.x,1.-t.y));
+        if(s.a>.002){vec3 c=pow(s.rgb/s.a,vec3(2.2));
+        // The world behind is far brighter than the screen's white here, before tone mapping, so
+        // half-covered pixels would wash out: cover more, as blending on the screen would look.
+        float k=1.-pow(1.-s.a,2.2);col=col*(1.-k)+c*k;a=a*(1.-k)+k;}}
+      gl_FragColor=vec4(col,a)*in_;
+    }`}));
+combinerMesh.renderOrder=3;combinerMesh.frustumCulled=false;cockpitScene.add(combinerMesh);
+for(const m of [cockpitDepth,canopyInner,combinerMesh])m.layers.set(COCKPIT_GLASS);cockpitCam.layers.enable(COCKPIT_GLASS);
+
+// The pilot's head: turned by `head` (toward the target, or by the pad's right stick) and shaken
+// by hits (_headShake), pushed a few centimetres by the load (_head), and, past the shoulder, leaned
+// out to see round the seat.
+const head={yaw:0,pitch:0},_head=new THREE.Vector3(),_headShake=new THREE.Vector2(),_headEuler=new THREE.Euler(0,0,0,'YXZ');
+const leanOut=()=>-Math.sign(head.yaw)*.29*THREE.MathUtils.smoothstep(Math.abs(head.yaw),1.1,2.2);
+// Half the vertical field of view, as a tangent. It does not follow the throttle, which from inside
+// would stretch the cockpit; a tall window widens it until the three displays fit.
+const cockpitTan=()=>Math.max(Math.tan(35*Math.PI/180),.6/camera.aspect);
+const _cq=new THREE.Quaternion(),_cp=new THREE.Vector3(),glassEdge=new Float32Array(64);
+function syncCockpit(){
+  _cq.copy(playerJet.quaternion).invert();
+  cockpitLight.uSun.value.copy(sunDirection).normalize().applyQuaternion(_cq);cockpitLight.uUp.value.set(0,1,0).applyQuaternion(_cq);
+  cockpitLight.uSunCol.value.copy(sunLight.color).multiplyScalar(sunLight.intensity/Math.PI);
+  cockpitCam.position.copy(_head);cockpitCam.position.x+=leanOut();
+  cockpitCam.quaternion.setFromEuler(_headEuler.set(head.pitch+_headShake.x,head.yaw+_headShake.y,0));
+  cockpitCam.fov=Math.atan(cockpitTan())*360/Math.PI;cockpitCam.aspect=camera.aspect;cockpitCam.updateProjectionMatrix();cockpitCam.updateMatrixWorld()}
+// Where a point in the pilot's axes is on the HUD's canvas, in _cp.x and .y. One beside or behind
+// the eye is sent far off the same edge of the screen that it left by.
+function cockpitPoint(x,y,z){const w=hudCanvas.width/2,h=hudCanvas.height/2,f=h/cockpitTan();
+  _cp.set(x,y,z).applyMatrix4(cockpitCam.matrixWorldInverse);const d=Math.max(-_cp.z,.03);_cp.x=w+f*_cp.x/d;_cp.y=h-f*_cp.y/d;return _cp}
+// Which of the three displays are on the screen, a bit each from the left: 7 with all of them. A
+// margin keeps one from coming and going while the head is held where it is half out of the picture.
+let mfdSeen=7;
+function displaysInView(){const w=hudCanvas.width,h=hudCanvas.height;let seen=0;
+  for(let i=0;i<3;i++){const m=mfdSeen>>i&1?-.03:.02;let on=true;
+    for(const s of [-1,1]){const y=MFD_Y+s*MFD_SIZE*.35,p=cockpitPoint((i-1)*MFD_X+s*MFD_SIZE*.45,y,panelZ(y));on=on&&p.x>w*m&&p.x<w*(1-m)&&p.y>h*m&&p.y<h*(1-m)}
+    if(on)seen|=1<<i}
+  return mfdSeen=seen}
+// The glass's outline on the screen, corner arcs and all, and the box round it. False if none of
+// it is on the screen.
+let glassBox=[0,0,0,0];
+function glassOutline(){
+  syncCockpit();const n=glassEdge.length/2,hw=COMB_W,hh=(COMB_Y1-COMB_Y0)/2;
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(let i=0;i<n;i++){const q=Math.floor(i/(n/4)),t=(i%(n/4))/(n/4-1)*Math.PI/2+q*Math.PI/2,sx=q===0||q===3?1:-1,sy=q<2?1:-1,rr=sy>0?COMB_ROUND:COMB_ROUND*.3;
+    combPoint((sx*(hw-rr)+Math.cos(t)*rr)/hw,((sy*(hh-rr)+Math.sin(t)*rr)/hh+1)/2,_cp);const {x,y}=cockpitPoint(_cp.x,_cp.y,_cp.z);
+    glassEdge[i*2]=x;glassEdge[i*2+1]=y;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
+  glassBox[0]=x0;glassBox[1]=y0;glassBox[2]=x1;glassBox[3]=y1;_cp.set(0,0,COMB_Z0).applyMatrix4(cockpitCam.matrixWorldInverse);
+  return _cp.z<-.05&&x1>0&&y1>0&&x0<hudCanvas.width&&y0<hudCanvas.height}
+function glassPath(){hud.beginPath();for(let i=0;i<glassEdge.length;i+=2)if(i)hud.lineTo(glassEdge[i],glassEdge[i+1]);else hud.moveTo(glassEdge[0],glassEdge[1]);hud.closePath()}
+// Takes what drawHUD has just drawn behind the glass off its canvas and puts it on the glass.
+function hudToGlass(){
+  const f=hudCanvas.height/2/cockpitTan(),x0=Math.max(glassBox[0],0),y0=Math.max(glassBox[1],0),x1=Math.min(glassBox[2],hudCanvas.width),y1=Math.min(glassBox[3],hudCanvas.height);
+  // Room for the glass wherever the load moves the head; more once the head has turned and the
+  // glass, toward the edge of the picture, is drawn out by the perspective.
+  let W=Math.ceil(f*1.0)+8,H=Math.ceil(f*.68)+8;if(x1-x0>W)W=Math.ceil((x1-x0)/256)*256+8;if(y1-y0>H)H=Math.ceil((y1-y0)/256)*256+8;
+  if(glassFor!==f){glassFor=f;glassCanvas.width=glassCanvas.height=1}
+  if(glassCanvas.width<W||glassCanvas.height<H){glassCanvas.width=Math.max(W,glassCanvas.width);glassCanvas.height=Math.max(H,glassCanvas.height);glassTex.dispose()}
+  W=glassCanvas.width;H=glassCanvas.height;
+  const rx=Math.floor((x0+x1-W)/2),ry=Math.floor((y0+y1-H)/2);
+  glassCtx.globalCompositeOperation='copy';glassCtx.drawImage(hudCanvas,-rx,-ry);glassTex.needsUpdate=true;
+  hud.save();glassPath();hud.clip();hud.clearRect(x0-1,y0-1,x1-x0+2,y1-y0+2);hud.restore();
+  combinerUniforms.uRect.value.set(rx,ry,W,H)}
+let glassFor=0;
+
+// Draws the glass: see the section's own comment.
+class GlassPass extends Pass {
+  constructor(){super();this.needsSwap=false;this.enabled=false}
+  render(renderer,writeBuffer,readBuffer){
+    const w=hudCanvas.width,h=hudCanvas.height;combinerUniforms.uScreen.value.set(w/readBuffer.width,h/readBuffer.height,w,h);
+    const autoClear=renderer.autoClear;renderer.autoClear=false;cockpitCam.layers.set(COCKPIT_GLASS);
+    renderer.setRenderTarget(this.renderToScreen?null:readBuffer);renderer.clearDepth();
+    renderer.render(cockpitScene,cockpitCam);renderer.autoClear=autoClear;cockpitCam.layers.enable(0)}
+}
+const glassPass=new GlassPass();
+// Built now, so that the first press of V is not a stutter.
+renderer.setRenderTarget(sceneRT);renderer.compile(cockpitScene,cockpitCam);renderer.setRenderTarget(null);
+renderer.initTexture(cockpitMesh.material.uniforms.uPanel.value);
 
 /* ═══════════════════ ENEMY JET ═══════════════════ */
 const eBMat=airframeMaterial(0x74413a,{roughness:.56});
@@ -4559,7 +4801,7 @@ function emitMissileTrail(m,activeMissiles){
 }
 // Where kill notification i's first line is drawn: each 46 px above the last (its
 // second line is 25 px below its first, and must clear the next one's), drifting up 20.
-function killNoteY(i,ratio,cy){return cy-80-i*46+(1-ratio)*-20}
+function killNoteY(i,ratio,y){return y-i*46+(1-ratio)*-20}
 // Its two lines are made and measured once, here, not each frame: the score line's strings and
 // widths for drawing, and each line's half-width, ascent and descent for the direction
 // indicators to keep off it (a rectangle each, so an arc can pass beside the shorter line).
@@ -4581,12 +4823,11 @@ const smoothT = (k, dt) => 1 - Math.exp(-k * dt);
 const camPos=new THREE.Vector3(),camLook=new THREE.Vector3();let camInit=false;
 // Views. V changes between the chase camera and the cockpit. T turns either onto the target:
 // the chase camera moves to the far side of the jet from it, so both are in the picture, and in
-// the cockpit the pilot's head turns, as far as a neck goes. A target that dies is watched for
+// the cockpit the pilot's head (`head`, in COCKPIT) turns, as far as a neck goes. A target that dies is watched for
 // TARGET_LINGER more, then the next one is picked up; with nobody left the view goes back.
 let targetCam=false,camTarget=null,camLinger=0;let camSwing=false,camRoom=1;const TARGET_LINGER=1.1,TARGET_CAM_BACK=100,TARGET_CAM_NEAR=42,TARGET_CAM_SWING=3.5,CHASE_HOLD=.8;
 const camDir=new THREE.Vector3(),camRel=new THREE.Vector3(),camLookRel=new THREE.Vector3(),_camP=new THREE.Vector3();
 const _camAt=new THREE.Vector3(),_camD=new THREE.Vector3(),_camU=new THREE.Vector3(),_camQ=new THREE.Quaternion(),_camQ2=new THREE.Quaternion();
-const head={yaw:0,pitch:0,g:0,side:0},HEAD_DOWN=.075;   // the pilot looks a little down, so the panel is in the picture
 function toggleCockpit(){settings.cockpit=!settings.cockpit;saveSettings();camInit=false}
 function toggleTargetCam(){targetCam=!targetCam&&enemies.some(e=>e.alive);camTarget=null;camLinger=0}
 // Where the target view looks, in the world, or null when it is off.
@@ -4600,7 +4841,8 @@ function targetView(dt){
   return targetView(dt);
 }
 // The outside of the jet or the inside: one or the other, never both.
-function showCockpit(on){cockpit.position.copy(plane.seat);for(const m of playerJet.userData.canopy)m.visible=!on;if(cockpit.visible===on)return;cockpit.visible=on;snd.setCabin(on)}
+function showCockpit(on){for(const m of playerJet.userData.canopy)m.visible=!on;if(inCockpit===on)return;
+  inCockpit=glassPass.enabled=on;_head.set(0,0,0);_headShake.set(0,0);_mfdAt=-1;snd.setCabin(on)}
 function updateCamera(dt){
   if(gameOver && deathCamTimer>0)return;
   const jw=playerJet.position,at=targetView(dt);showCockpit(settings.cockpit);
@@ -4644,26 +4886,28 @@ function updateCamera(dt){
     if(screenShake>0){camPos.x+=(Math.random()-.5)*screenShake*3;camPos.y+=(Math.random()-.5)*screenShake*3}
     camera.position.copy(camPos);camera.lookAt(camLook)}
   if(screenShake>0){screenShake*=Math.pow(.9,dt*60);if(screenShake<.01)screenShake=0}
-  // The view opens out with the throttle; not from the cockpit, where the panel would swim.
-  let targetFOV=settings.cockpit?74:68+12*player.throttle;
-  if(fovPulse>0){targetFOV-=fovPulse*(settings.cockpit?3:8);fovPulse-=dt*2;if(fovPulse<0)fovPulse=0}
-  camera.fov=THREE.MathUtils.lerp(camera.fov,targetFOV,smoothT(3,dt));
+  // The view opens out with the throttle; not from the cockpit, which would swim (cockpitTan).
+  let targetFOV=68+12*player.throttle;
+  if(fovPulse>0){targetFOV-=fovPulse*8;fovPulse-=dt*2;if(fovPulse<0)fovPulse=0}
+  camera.fov=settings.cockpit?Math.atan(cockpitTan())*360/Math.PI:THREE.MathUtils.lerp(camera.fov,targetFOV,smoothT(3,dt));
   camera.updateProjectionMatrix();
 }
-// The pilot's head: fixed to the jet, turned toward the target or by the pad's right stick, and
-// pushed down and back a few centimetres by g. Shake turns the head as well as moving it: the
-// chase camera's metres would put the eye through the canopy.
+// The pilot's eye: fixed to the jet and rolling with it, the head turned toward the target or by the
+// pad's right stick, pushed the other way from the acceleration, in the jet's own axes (up to 1 cm
+// sideways, 1.2 cm down and 2 cm back), and shaken by hits. The HUD's symbols stay on the world
+// and the glass moves under them, by no more than keeps every readout on it.
+const _headTo=new THREE.Vector3();
 function cockpitCamera(dt,at){
-  const q=playerJet.quaternion;let ty=-ctl.lookX*2.6,tp=-HEAD_DOWN-ctl.lookY*1.1;
-  if(at){_camD.subVectors(at,playerJet.position).applyQuaternion(_camQ.copy(q).invert()).normalize();
+  const q=playerJet.quaternion;let ty=-ctl.lookX*2.6,tp=-ctl.lookY*1.1;_camQ.copy(q).invert();
+  if(at){_camD.subVectors(at,playerJet.position).applyQuaternion(_camQ).normalize();
     ty=THREE.MathUtils.clamp(Math.atan2(-_camD.x,-_camD.z),-2.6,2.6);tp=THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(_camD.y,-1,1)),-.55,1.35)}
-  const k=smoothT(7,dt);head.yaw+=(ty-head.yaw)*k;head.pitch+=(tp-head.pitch)*k;
-  head.g+=(THREE.MathUtils.clamp(player.pitchRate*-.035,-.03,.05)-head.g)*smoothT(6,dt);head.side+=(player.rollRate*.012-head.side)*smoothT(6,dt);
-  const s=Math.min(screenShake,1.5);
-  // Past the shoulder, the pilot leans out to see round the seat.
-  const lean=-Math.sign(head.yaw)*.42*THREE.MathUtils.smoothstep(Math.abs(head.yaw),1.1,2.2);
-  camera.position.set(COCKPIT_EYE.x+head.side+lean+(Math.random()-.5)*s*.02,COCKPIT_EYE.y+head.g+(Math.random()-.5)*s*.02,COCKPIT_EYE.z).add(plane.seat).multiplyScalar(JET_SCALE).applyQuaternion(q).add(playerJet.position);
-  camera.quaternion.copy(q).multiply(_camQ.setFromAxisAngle(_axisY,head.yaw+(Math.random()-.5)*s*.02)).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch+(Math.random()-.5)*s*.02));
+  const k=smoothT(7,dt);head.yaw+=(ty-head.yaw)*k;head.pitch+=(tp-head.pitch)*k;if(!ty&&!tp&&Math.abs(head.yaw)+Math.abs(head.pitch)<2e-4)head.yaw=head.pitch=0;
+  if(dt>0){_headTo.subVectors(player.velocity,player.prevVelocity).divideScalar(-dt).applyQuaternion(_camQ);
+    _headTo.set(.01*Math.tanh(_headTo.x/60),.012*Math.tanh(_headTo.y/60),.02*Math.tanh(_headTo.z/60));_head.lerp(_headTo,smoothT(6,dt))}
+  const s=Math.min(screenShake,2)*.02;_headShake.set((Math.random()-.5)*s,(Math.random()-.5)*s);
+  syncCockpit();
+  camera.position.copy(cockpitCam.position).multiplyScalar(AIR_M).add(plane.eye).multiplyScalar(JET_SCALE).applyQuaternion(q).add(playerJet.position);
+  camera.quaternion.copy(q).multiply(cockpitCam.quaternion);
   camInit=camSwing=false;
 }
 
@@ -4764,7 +5008,7 @@ function gunOnTarget(sol){return sol.solved&&sol.near&&sol.tca>0&&sol.tca<=GUN_R
 // fires by and the cue shows.
 function gunAssisted(sol){return GUN_ASSIST>0&&sol.solved&&sol.reach&&sol.off<=GUN_ASSIST}
 function hudPoint(v,w,h){const p=_gsP.copy(v).project(camera);return p.z<1?{x:(p.x*.5+.5)*w,y:(-p.y*.5+.5)*h}:null}
-const _gunCrossAt=new THREE.Vector3();   // the cross in the world, for the cockpit's glass
+const _gunCrossAt=new THREE.Vector3();   // the cross in the world, for the pointer to it when it is off the screen
 function gunSight(){
   const w=hudCanvas.width,h=hudCanvas.height;
   camera.updateMatrixWorld();
@@ -5913,78 +6157,124 @@ function drawMarkers(w,h,boxed){
     hud.font=HF[12];hud.textAlign='center';hud.fillText(t,p.x,p.y-13);hud.textAlign='left'};
   if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
   for(const e of enemies)if(e.alive&&e!==boxed&&e.type.mark)mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
-// The cockpit's combining glass. Its symbols lie on what they stand for: each is put where the
-// line from the eye to it crosses the glass, worked out from this frame's camera and jet, so the
-// head can move and shake and they stay on the world, as a real one's do by being focused at
-// infinity. Everything is one green, as on a real one.
-const _gl=new THREE.Vector3(),_glC=new THREE.Vector3(),_glQ=new THREE.Quaternion(),_glP={x:0,y:0},_glV=new THREE.Vector3();
-function glassDir(d){_gl.copy(d).applyQuaternion(_glQ);   // into the jet's frame, then onto the plane of the glass
-  const s=Math.sin(GLASS_TILT),c=Math.cos(GLASS_TILT),nd=-s*_gl.y+c*_gl.z;if(nd>-1e-3)return false;
-  const t=(-s*(GLASS_AT.y-_glC.y)+c*(GLASS_AT.z-_glC.z))/nd,x=_glC.x+_gl.x*t-GLASS_AT.x,y=_glC.y+_gl.y*t-GLASS_AT.y,z=_glC.z+_gl.z*t-GLASS_AT.z;
-  _glP.x=(x/GLASS_W+.5)*glassCv.width;_glP.y=(.5-(y*c+z*s)/GLASS_H)*glassCv.height;return t>0}
-const glassPoint=p=>glassDir(_glV.copy(p).sub(camera.position));
-function drawGlass(gs,pitch){
-  const g=glassCtx,W=glassCv.width,H=glassCv.height,G='#5dff9c';g.clearRect(0,0,W,H);
-  _glQ.copy(playerJet.quaternion).invert();_glC.copy(camera.position).sub(playerJet.position).applyQuaternion(_glQ).divideScalar(JET_SCALE).sub(plane.seat);
-  g.strokeStyle=g.fillStyle=G;g.font=`bold 32px ${HUD_FACE}`;g.textBaseline='middle';
-  // The pitch ladder: a bar every 5 degrees either side of the nose's heading, at the angle it
-  // names, dashed below the horizon, which runs right across.
-  const hd=Math.atan2(_fwd.x,-_fwd.z),RAD=Math.PI/180,p5=Math.round(pitch/RAD/5)*5;
-  const at=(p,a)=>{const cp=Math.cos(p*RAD),h=hd+a*RAD/Math.max(cp,.2);return glassDir(_glV.set(Math.sin(h)*cp,Math.sin(p*RAD),-Math.cos(h)*cp))};
-  g.globalAlpha=.8;
-  for(let p=p5-15;p<=p5+15;p+=5){if(Math.abs(p)>85)continue;
-    g.setLineDash(p<0?[12,9]:[]);g.lineWidth=p?3.5:4.5;g.beginPath();
-    for(const s of [-1,1]){if(!at(p,s*(p?2.2:1.6)))continue;g.moveTo(_glP.x,_glP.y);if(!at(p,s*(p?6:16)))continue;g.lineTo(_glP.x,_glP.y);
-      if(p&&at(p-Math.sign(p)*.8,s*6))g.lineTo(_glP.x,_glP.y)}
-    g.stroke();
-    if(p&&at(p,7.4)){g.textAlign='center';g.fillText(`${Math.abs(p)}`,_glP.x,_glP.y)}}
-  g.setLineDash([]);g.globalAlpha=1;
+// The flight symbols of the cockpit view, on the HUD's glass (hudToGlass puts them there). They
+// are laid out for a head held straight, about the middle of the window, in units of f, the
+// screen's pixels per unit of tangent, so they keep their place on the glass at any window size: the
+// pitch ladder on the real horizon, heading across the top, speed and altitude either side. With
+// the head turned, glassAt puts each block of them where the pilot now sees that part of the glass.
+// Each block of text is a keep-out for the direction indicators, returned like indKeepArrow's.
+// Each has a thin dark edge under it, because the sky is brighter than any of them and the land
+// is darker: with it they can be read against both.
+const GLASS_GREEN='#14f57c',GLASS_EDGE='rgba(0,20,12,.42)',GLASS_TEXT_EDGE='rgba(0,20,12,.3)',_gl=new THREE.Vector3();
+function glassStroke(){const c=hud.strokeStyle,w=hud.lineWidth;hud.shadowBlur=0;hud.strokeStyle=GLASS_EDGE;hud.lineWidth=w+1.6;hud.stroke();hud.strokeStyle=c;hud.lineWidth=w;hud.stroke()}
+function glassText(t,x,y){const c=hud.strokeStyle,w=hud.lineWidth;hud.shadowBlur=0;hud.lineJoin='round';hud.strokeStyle=GLASS_TEXT_EDGE;hud.lineWidth=2;hud.strokeText(t,x,y);hud.strokeStyle=c;hud.lineWidth=w;hud.fillText(t,x,y)}
+// Sets the canvas to draw round (u,v) as the glass is seen from here: that point's direction, and
+// how the perspective leans and stretches there, to first order. Nothing at all with the head
+// straight, so the text is as sharp as any other. False with the point beside the eye or behind it.
+const _gT=[1,0,0,1,0,0],_gR=new THREE.Quaternion();
+function glassAt(u,v,f){const W=hudCanvas.width/2,H=hudCanvas.height/2;_gR.copy(cockpitCam.quaternion).invert();
+  _gl.set((u-W)/f,(H-v)/f,-1).applyQuaternion(_gR);if(_gl.z>-.2)return false;const k=-1/_gl.z,cx=_gl.x*k,cy=_gl.y*k;
+  _gl.set(1,0,0).applyQuaternion(_gR);const a=(_gl.x+cx*_gl.z)*k,b=-(_gl.y+cy*_gl.z)*k;_gl.set(0,-1,0).applyQuaternion(_gR);const c=(_gl.x+cx*_gl.z)*k,d=-(_gl.y+cy*_gl.z)*k;
+  _gT[0]=a;_gT[1]=b;_gT[2]=c;_gT[3]=d;_gT[4]=W+f*cx-a*u-c*v;_gT[5]=H-f*cy-b*u-d*v;hud.setTransform(a,b,c,d,_gT[4],_gT[5]);return true}
+function glassKeep(nk,x0,y0,x1,y1){if(nk>=IND_KEEP_MAX)return nk;const o=nk*4,K=_indKeep,T=_gT;K[o]=K[o+1]=1e9;K[o+2]=K[o+3]=-1e9;
+  for(let i=0;i<4;i++){const u=i&1?x1:x0,v=i&2?y1:y0,x=T[0]*u+T[2]*v+T[4],y=T[1]*u+T[3]*v+T[5];K[o]=Math.min(K[o],x);K[o+1]=Math.min(K[o+1],y);K[o+2]=Math.max(K[o+2],x);K[o+3]=Math.max(K[o+3],y)}return nk+1}
+function drawGlass(nk,f,hdg,pitch,gs){
+  // No letter is under 12 px, so in a small window the rows stand further apart than the glass's scale.
+  const k=f/514,fs=n=>Math.max(12,Math.round(n*k)),px=n=>`bold ${fs(n)}px ${HUD_FACE}`,az=Math.atan2(_fwd.x,-_fwd.z),W=hudCanvas.width/2,H=hudCanvas.height/2;
+  const seen=()=>{_gl.transformDirection(camera.matrixWorldInverse);return _gl.z<-.2},at=(e,a)=>{_gl.set(Math.cos(e)*Math.sin(az+a),Math.sin(e),-Math.cos(e)*Math.cos(az+a));return seen()};
+  const X=()=>W+f*_gl.x/-_gl.z,Y=()=>H-f*_gl.y/-_gl.z;
+  hud.strokeStyle=hud.fillStyle=GLASS_GREEN;hud.lineWidth=Math.max(1.4,1.5*k);hud.font=px(14);hud.textBaseline='middle';
+  const hy=H-.262*f,hs=6.2*k,p0=Math.round(pitch/RAD/5)*5;
+  // The ladder keeps out of the heading's place.
+  hud.save();hud.beginPath();hud.rect(0,0,W*2,H*2);if(glassAt(W,hy,f)){hud.rect(W-108*k,hy-4*k,216*k,35*k);hud.setTransform(1,0,0,1,0,0)}hud.clip('evenodd');
+  for(let d=p0-15;d<=p0+15;d+=5){if(Math.abs(d)>85)continue;const e=d*RAD,near=1-Math.abs(e-pitch)/(17*RAD);if(near<=0)continue;
+    hud.globalAlpha=Math.min(1,near*2)*(d?.7:.9);hud.setLineDash(d<0?[7*k,5*k]:[]);
+    for(const s of [-1,1]){const a0=s*(d?3.2:4)*RAD/Math.cos(e),a1=s*(d?6.6:11)*RAD/Math.cos(e);if(!at(e,a0))continue;const x0=X(),y0=Y();if(!at(e,a1))continue;const x1=X(),y1=Y();
+      hud.beginPath();hud.moveTo(x0,y0);hud.lineTo(x1,y1);glassStroke();
+      if(d){const l=Math.hypot(x1-x0,y1-y0)||1;hud.textAlign='center';glassText(`${Math.abs(d)}`,x1+(x1-x0)/l*11*k,y1+(y1-y0)/l*11*k)}}}
+  hud.restore();
   // Where the jet is going, as against where it points.
-  if(glassDir(player.velocity)){const {x,y}=_glP;g.lineWidth=4.5;g.beginPath();g.arc(x,y,12,0,Math.PI*2);g.moveTo(x-12,y);g.lineTo(x-30,y);g.moveTo(x+12,y);g.lineTo(x+30,y);g.moveTo(x,y-12);g.lineTo(x,y-24);g.stroke()}
-  // The gun: the cross with its ring, and the lead marker, the same as the chase view's.
-  if(glassPoint(_gunCrossAt)){const {x,y}=_glP,r=Math.max(gs.ring*glassPxPer(),8);g.lineWidth=gs.cue?7:5;
-    g.beginPath();g.arc(x,y,r,0,Math.PI*2);for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(x+dx*(r+5),y+dy*(r+5));g.lineTo(x+dx*(r+20),y+dy*(r+20))}g.moveTo(x-3,y);g.lineTo(x+3,y);g.stroke();
-    if(gs.cue&&gameTime%.24<.16){g.font=`bold 40px ${HUD_FACE}`;g.textAlign='center';g.fillText('SHOOT',x,y+r+50)}}
-  // Speed left, altitude right, and under them what qualifies each.
-  const box=(x,al,v,sub)=>{g.textAlign=al;g.font=`bold 44px ${HUD_FACE}`;g.fillText(v,x,H*.36);g.font=`bold 32px ${HUD_FACE}`;g.fillText(sub,x,H*.36+44)};
-  const v=player.velocity.length();
-  box(14,'left',`${Math.round(v*1.94384)}`,`M ${(v/SPEED_OF_SOUND).toFixed(2)}`);box(W-14,'right',`${Math.round(playerJet.position.y)}`,`${gForce.toFixed(1)} G`);
-  g.font=`bold 32px ${HUD_FACE}`;g.textAlign='left';g.fillText(`MSL ${player.missileAmmo}`,14,H-90);g.textAlign='right';g.fillText(gs.target?`${Math.round(gs.range)} m`:'',W-14,H-90);
-  g.textBaseline='alphabetic';g.textAlign='left';glassTex.needsUpdate=true;
-}
-// Canvas pixels on the glass to a pixel of screen, looking straight ahead at it.
+  _gl.copy(player.velocity);if(seen()){const x=X(),y=Y(),q=6.5*k;hud.beginPath();hud.arc(x,y,q,0,Math.PI*2);hud.moveTo(x-q,y);hud.lineTo(x-q*2.5,y);hud.moveTo(x+q,y);hud.lineTo(x+q*2.5,y);hud.moveTo(x,y-q);hud.lineTo(x,y-q*2);glassStroke()}
+  hud.save();
+  // Where the nose points: a waterline mark, dim, since the guns' cross is what to aim with.
+  if(glassAt(W,H,f)){hud.globalAlpha=.5;hud.beginPath();hud.moveTo(W-26*k,H);hud.lineTo(W-10*k,H);hud.lineTo(W-5*k,H+6*k);hud.lineTo(W,H);hud.lineTo(W+5*k,H+6*k);hud.lineTo(W+10*k,H);hud.lineTo(W+26*k,H);glassStroke();hud.globalAlpha=1}
+  // Heading: 16 degrees either side.
+  hud.font=px(14);hud.textAlign='center';
+  if(glassAt(W,hy,f)){for(let d=Math.ceil((hdg-16)/5)*5;d<=hdg+16;d+=5){const x=W+(d-hdg)*hs,t=((d%360)+360)%360;hud.globalAlpha=1-Math.abs(d-hdg)/20;
+      hud.beginPath();hud.moveTo(x,hy+13*k);hud.lineTo(x,hy+(d%10?17:20)*k);glassStroke();if(!(d%10))glassText(String(t/10||36).padStart(2,'0'),x,hy+5*k)}
+    hud.globalAlpha=1;hud.beginPath();hud.moveTo(W-4*k,hy+29*k);hud.lineTo(W,hy+22*k);hud.lineTo(W+4*k,hy+29*k);glassStroke();
+    nk=glassKeep(nk,W-108*k,hy-4*k,W+108*k,hy+31*k)}
+  // Speed on the left, altitude on the right, and what goes with each under it.
+  const v=player.velocity.length(),xl=W-.374*f,xr=W+.374*f,big=px(20),small=px(15),sp=fs(15),r0=Math.max(23*k,13*k+sp*.65),r1=Math.max(25*k,13*k+sp*.7),r2=r1+Math.max(18*k,sp*1.15),wide=n=>n*.61*sp;
+  const row=(t,x,y,right)=>{hud.textAlign=right?'right':'left';glassText(t,x,y)};
+  if(glassAt(xl+28*k,H+10*k,f)){hud.font=big;row(String(Math.round(v*1.94384)).padStart(4),xl+3*k,H,false);hud.beginPath();hud.rect(xl,H-13*k,55*k,25*k);glassStroke();
+    hud.font=small;row('KTS',xl,H-r0,false);row(`M${(v/SPEED_OF_SOUND).toFixed(2)}`,xl,H+r1,false);
+    hud.fillStyle=gForce>5?HUD_BAD:gForce>3?HUD_WARN:GLASS_GREEN;row(`G${gForce.toFixed(1)}`,xl,H+r2,false);hud.fillStyle=GLASS_GREEN;nk=glassKeep(nk,xl-1,H-r0-sp*.6,xl+Math.max(56*k,wide(5)),H+r2+sp*.6)}
+  if(glassAt(xr-33*k,H+10*k,f)){hud.font=big;row(String(Math.round(playerJet.position.y)).padStart(5),xr-3*k,H,true);hud.beginPath();hud.rect(xr-66*k,H-13*k,66*k,25*k);glassStroke();
+    hud.font=small;row('ALT m',xr,H-r0,true);row(`THR${String(Math.round(player.throttle*100)).padStart(4)}`,xr,H+r1,true);
+    if(gs.target)row(`RNG${String(Math.round(gs.range)).padStart(5)}`,xr,H+r2,true);nk=glassKeep(nk,xr-Math.max(67*k,wide(gs.target?8:7)),H-r0-sp*.6,xr+1,H+(gs.target?r2:r1)+sp*.6)}
+  // The rack and the flares along the bottom, and the seeker between them while it is on.
+  const yb=H+.190*f,xb=.352*f,empty=player.missileAmmo<=0,sk=seekerLine();
+  if(glassAt(W-xb+28*k,yb,f)){hud.fillStyle=empty?sk[1]:GLASS_GREEN;const t=`MSL ${player.missileAmmo}`;row(t,W-xb,yb,false);nk=glassKeep(nk,W-xb-1,yb-sp*.6,W-xb+wide(t.length),yb+sp*.6)}
+  if(glassAt(W+xb-24*k,yb,f)){hud.fillStyle=player.flares>0?GLASS_GREEN:HUD_BAD;const t=`FLR ${player.flares}`;row(t,W+xb,yb,true);nk=glassKeep(nk,W+xb-wide(t.length),yb-sp*.6,W+xb+1,yb+sp*.6)}
+  if((seekerState||(empty&&rackEmptyFlash>0))&&glassAt(W,yb,f)){hud.fillStyle=sk[1]===HUD_TXT?GLASS_GREEN:sk[1];hud.textAlign='center';glassText(sk[0],W,yb);const q=wide(sk[0].length)/2;nk=glassKeep(nk,W-q,yb-sp*.6,W+q,yb+sp*.6)}
+  hud.restore();
+  // The guns' cue, in a word, under the cross.
+  if(gs.cue&&gs.crossOn&&gameTime%.24<.16&&nk<IND_KEEP_MAX){const {x,y}=gs.cross,t=y+Math.max(gs.ring,3)+17,o=nk*4;hud.font=px(16);hud.fillStyle='#ff3333';hud.textAlign='center';hud.textBaseline='top';glassText('SHOOT',x,t);
+    _indKeep[o]=x-1.55*fs(16);_indKeep[o+1]=t-2;_indKeep[o+2]=x+1.55*fs(16);_indKeep[o+3]=t+fs(16);nk++}
+  hud.textAlign='left';hud.textBaseline='alphabetic';return nk}
+// What the seeker is doing, and its colour, for the corner panel, the glass and the display.
+const _seek=['',''];
+function seekerLine(){const s=(t,c)=>{_seek[0]=t;_seek[1]=c;return _seek};
+  if(player.missileAmmo<=0)return s('NO MISSILES',rackEmptyFlash>0&&Math.floor(rackEmptyFlash*6)%2===0?'transparent':HUD_BAD);
+  if(seekerState==='search')return s('SEARCHING',HUD_TXT);
+  if(seekerState==='range')return s('OUT OF RANGE',HUD_WARN);
+  if(seekerState==='locking')return s(`LOCKING ${Math.round(lockProgress*100)}%`,HUD_WARN);
+  if(seekerState==='locked')return s('LOCKED',HUD_BAD);
+  return s(ctl.by==='mouse'?'RIGHT BTN TO LOCK':ctl.by==='pad'?'HOLD X TO LOCK':'HOLD F TO LOCK',HUD_DIM)}
+// How many are still to be shot down, of the wave or of the mission's phase.
+const hostilesLeft=()=>mission?mission.queue.length+enemies.length:waveTotal-waveKilled;
+const clockText=()=>{const s=Math.floor(gameTime);return `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`};
 // A row of `most` marks, `left` of them lit, in a space made for twelve: more stand closer.
 function pips(g,x,y,w,h,left,most){const step=w/Math.max(12,most),wide=Math.max(1,Math.round(step*.6));for(let i=0;i<most;i++){g.fillStyle=i<left?HUD_TXT:HUD_FAINT;g.fillRect(x+i*step,y,wide,h)}}
-function glassPxPer(){return glassCv.width/GLASS_W*Math.abs(GLASS_AT.z-COCKPIT_EYE.z)*Math.tan(camera.fov*Math.PI/360)/(hudCanvas.height/2)}
-// The panel: engine and stores, the radar, and an attitude indicator, redrawn 20 times a second.
-let _panelAt=-1;
-function drawPanel(){
-  const warn=missileThreat>0,hurt=player.hp<30;
-  cockpitLamp[0].color.setRGB(...(warn&&gameTime%.3<.15?[6,.5,.2]:[.10,.02,.015]));cockpitLamp[1].color.setRGB(...(hurt&&gameTime%.6<.3?[5,2.4,.2]:[.09,.055,.015]));
-  if(gameTime<_panelAt+.05&&gameTime>=_panelAt)return;_panelAt=gameTime;
-  const g=panelCtx,W=panelCv.width,H=panelCv.height;g.textBaseline='alphabetic';
-  g.fillStyle='#0c0e10';g.fillRect(0,0,W,H);
-  const S=[[48,38,264],[372,30,280],[712,38,264]];
-  for(const [x,y,s] of S){g.fillStyle='#1c2024';g.fillRect(x-16,y-16,s+32,s+32);g.fillStyle='#02090c';g.fillRect(x,y,s,s);
-    g.fillStyle='#2b3035';for(let i=0;i<5;i++){g.fillRect(x+s*(.1+.2*i)-9,y-13,18,9);g.fillRect(x+s*(.1+.2*i)-9,y+s+4,18,9)}}
-  // Left: throttle, burner, hull, and what is left in the rack.
-  {const [x,y,s]=S[0];g.font=`bold 22px ${HUD_FACE}`;
-    const bar=(i,name,v,c)=>{const by=y+28+i*50;g.fillStyle=HUD_DIM;g.fillText(name,x+14,by);g.fillStyle=HUD_FAINT;g.fillRect(x+14,by+8,s-28,12);g.fillStyle=c;g.fillRect(x+14,by+8,(s-28)*THREE.MathUtils.clamp(v,0,1),12)};
-    bar(0,`RPM ${Math.round(62+38*player.throttle)}%`,player.throttle,player.throttle>.8?HUD_WARN:HUD_OK);
-    bar(1,`HULL ${Math.max(0,Math.round(player.hp))}`,player.hp/MAX_PLAYER_HP,player.hp>50?HUD_OK:player.hp>25?HUD_WARN:HUD_BAD);
-    g.fillStyle=HUD_DIM;g.fillText('AAM',x+14,y+152);g.fillText('FLR',x+14,y+206);
-    pips(g,x+64,y+134,192,24,player.missileAmmo,plane.missiles);pips(g,x+64,y+188,192,24,player.flares,plane.flares)}
-  {const [x,y,s]=S[1];g.save();g.beginPath();g.rect(x,y,s,s);g.clip();g.translate(x+s/2,y+s/2);const k=s/180;g.scale(k,k);drawRadar(g,0,0,85);g.restore()}
-  {const [x,y,s]=S[2],R=s*.42;_hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');const pp=_hudEuler.x*R/(Math.PI/4);
-    g.save();g.translate(x+s/2,y+s/2);g.beginPath();g.arc(0,0,R,0,Math.PI*2);g.clip();g.rotate(-_hudEuler.z);
-    g.fillStyle='#1d6fa8';g.fillRect(-s,-s*3,s*2,s*3+pp);g.fillStyle='#6b4a26';g.fillRect(-s,pp,s*2,s*3);
-    g.strokeStyle='#e8f4ff';g.lineWidth=3;g.beginPath();g.moveTo(-s,pp);g.lineTo(s,pp);for(const d of [-20,-10,10,20]){const yy=pp-d*R/45;g.moveTo(-26,yy);g.lineTo(26,yy)}g.stroke();g.restore();
-    g.save();g.translate(x+s/2,y+s/2);g.strokeStyle='#ffc03a';g.lineWidth=5;g.beginPath();g.moveTo(-60,0);g.lineTo(-22,0);g.lineTo(-14,12);g.moveTo(60,0);g.lineTo(22,0);g.lineTo(14,12);g.stroke();g.restore()}
-  panelTex.needsUpdate=true;
-}
-// The radar: nose up, contacts to 3 km. Drawn on the HUD, or on the cockpit's panel, so the
-// canvas is a parameter.
-function drawRadar(hud,rX,rY,rR){
+// The cockpit's three displays and its attitude indicator, redrawn 20 times a second: they cost a
+// texture upload. Its two warning lamps blink every frame.
+let _mfdAt=-1;
+function drawDisplays(){
+  cockpitLight.uLamp.value.set(missileThreat>0&&gameTime%.3<.15?7:0,player.hp<30&&gameTime%.6<.3?5:0);
+  if(gameTime<_mfdAt+.05&&gameTime>=_mfdAt)return;_mfdAt=gameTime;const g=mfd,P=MFD_PX;
+  g.setTransform(1,0,0,1,0,0);g.fillStyle='#020605';g.fillRect(0,0,P*3,P);
+  // Each is laid out on 160 units square. The rows are 19 units high, which is 17 px in a window
+  // 625 px high and 20 px at 720p, the size the corner panels were playtested up to.
+  const page=i=>g.setTransform(P/160,0,0,P/160,i*P,0);
+  const marks=(n,of,x,y,w,h,c)=>{const step=w/Math.max(of,8);for(let i=0;i<of;i++){g.fillStyle=i<n?c:'#12302a';g.fillRect(x+i*step,y,step*.76,h)}};
+  const line=(l,v,y,c='#9ff')=>{g.font=`bold 19px ${HUD_FACE}`;g.textAlign='left';g.fillStyle='#4fb8a4';g.fillText(l,8,y);g.textAlign='right';g.fillStyle=c;g.fillText(v,152,y);g.textAlign='left'};
+  const bar=(y,r,c)=>{g.fillStyle='#0d211d';g.fillRect(8,y,144,10);g.fillStyle=c;g.fillRect(8,y,144*Math.max(0,Math.min(1,r)),10);g.lineWidth=1;g.strokeStyle='#2c7a68';g.strokeRect(8,y,144,10)};
+  page(0);
+  const m=player.missileAmmo,fl=player.flares,sk=seekerLine(),burn=player.throttle>.8;
+  line('MSL',m?`${m}/${plane.missiles}`:'EMPTY',21,m?'#ff9a3a':HUD_BAD);marks(m,plane.missiles,8,28,144,9,'#ff9a3a');
+  g.font=`bold 16px ${HUD_FACE}`;g.fillStyle=sk[1]===HUD_DIM?'#4a8f84':sk[1];g.fillText(sk[0].replace(/^(RIGHT BTN) TO/,'$1:'),8,55);
+  line('FLARES',fl?`${fl}/${plane.flares}`:'EMPTY',86,fl?'#ffe07a':HUD_BAD);marks(fl,plane.flares,8,93,144,9,'#ffe07a');
+  line('THR',`${Math.round(player.throttle*100)}%`,131,burn?HUD_WARN:HUD_OK);bar(138,player.throttle,burn?HUD_WARN:HUD_OK);g.fillStyle='#d6f6ff';g.fillRect(8+144*.8,136,1,14);   // where the burner lights
+  page(1);g.translate(80,80);drawRadar(g,0,0,75,1.5);
+  page(2);const hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft();
+  line('HULL',`${Math.round(hp*100)}%`,21,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);bar(28,hp,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);
+  if(mission)line('PHASE',`${Math.max(mission.phase,0)+1}/${mission.def.phases.length}`,62);else line('WAVE',`${waveNumber}`,62);
+  line('HOSTILE',`${left}`,84,left>0?'#ff9a3a':HUD_OK);line('KILLS',`${kills}`,106);line('SCORE',`${score}`,128);line('TIME',clockText(),150,'#8ac');
+  // The attitude indicator: the sky and the ground as the jet sits in them.
+  g.setTransform(1,0,0,1,64,P+64);_hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');const R=64,pp=_hudEuler.x*R/(Math.PI/4);
+  g.save();g.beginPath();g.rect(-64,-64,128,128);g.clip();g.rotate(-_hudEuler.z);g.fillStyle='#1d6fa8';g.fillRect(-150,-400,300,400+pp);g.fillStyle='#6b4a26';g.fillRect(-150,pp,300,400);
+  g.strokeStyle='#e8f4ff';g.lineWidth=3;g.beginPath();g.moveTo(-150,pp);g.lineTo(150,pp);for(const d of [-20,-10,10,20]){const y=pp-d*R/45;g.moveTo(-14,y);g.lineTo(14,y)}g.stroke();g.restore();
+  g.strokeStyle='#ffc03a';g.lineWidth=5;g.beginPath();g.moveTo(-42,0);g.lineTo(-16,0);g.lineTo(-10,8);g.moveTo(42,0);g.lineTo(16,0);g.lineTo(10,8);g.stroke();
+  mfdTex.needsUpdate=true}
+// Hull damage, a hit and load, each a wash over the whole view.
+function drawVignettes(w,h){const cx=w/2,cy=h/2;
+  if(player.hp<70){const i=1-player.hp/70;const g=hud.createRadialGradient(cx,cy,h*.25,cx,cy,h*.7);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(180,0,0,${i*.35})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}
+  if(hitFlash>0){hud.fillStyle=`rgba(255,100,50,${hitFlash*.3})`;hud.fillRect(0,0,w,h)}
+  if(gForce>3){const i=Math.min((gForce-3)/5,1);const g=hud.createRadialGradient(cx,cy,h*.2,cx,cy,h*.6);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(0,0,0,${i*.5})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}}
+// The radar: nose up, contacts to 3 km. Drawn on the HUD, or on the cockpit's middle display, so
+// the canvas is a parameter, and `k`, how much larger its marks and letters are there.
+function drawRadar(hud,rX,rY,rR,k=1){
   // Nose up, looking straight down: contacts are placed by the heading alone. They used to be
   // placed along the jet's own right and forward axes, so in a 90 degree bank, mid-turn, one
   // level with the jet and off to the side was drawn on the centre line.
@@ -5997,42 +6287,44 @@ function drawRadar(hud,rX,rY,rR){
   hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;
   for(let i=1;i<3;i++){hud.beginPath();hud.arc(rX,rY,rR*i/3,0,Math.PI*2);hud.stroke()}
   hud.beginPath();hud.moveTo(rX-rR,rY);hud.lineTo(rX+rR,rY);hud.moveTo(rX,rY-rR);hud.lineTo(rX,rY+rR);hud.stroke();
-  hud.fillStyle=HUD_DIM;hud.font=HF[10];hud.fillText('1',rX+3,rY+rR/3-3);hud.fillText('2 km',rX+3,rY+rR*2/3-3);
+  hud.fillStyle=HUD_DIM;hud.font=HF[k>1?16:10];hud.fillText('1',rX+3,rY+rR/3-3);hud.fillText('2 km',rX+3,rY+rR*2/3-3);
   // North is wherever it is from the nose: forward is up, right is (-fZ, fX).
-  hud.textAlign='center';hud.fillText('N',rX-fX*(rR-9),rY+fZ*(rR-9)+3.5);hud.textAlign='left';
-  hud.fillStyle=HUD_TXT;hud.beginPath();hud.moveTo(rX,rY-6);hud.lineTo(rX-4,rY+4);hud.lineTo(rX+4,rY+4);hud.closePath();hud.fill();
+  hud.textAlign='center';hud.fillText('N',rX-fX*(rR-9*k),rY+fZ*(rR-9*k)+3.5*k);hud.textAlign='left';
+  hud.fillStyle=HUD_TXT;hud.beginPath();hud.moveTo(rX,rY-6*k);hud.lineTo(rX-4*k,rY+4*k);hud.lineTo(rX+4*k,rY+4*k);hud.closePath();hud.fill();
   // Enemies: triangles pointing the way each is flying.
   for(const e of enemies){if(!e.alive)continue;const px=e.mesh.position.x-playerJet.position.x,pz=e.mesh.position.z-playerJet.position.z;
     if(px*px+pz*pz>radarRange*radarRange)continue;
     const ex=rX+(pz*fX-px*fZ)/radarRange*rR,ey=rY-(px*fX+pz*fZ)/radarRange*rR;
     _hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
     hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
-    hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5);hud.lineTo(-3.2,3.2);hud.lineTo(3.2,3.2);hud.closePath();hud.fill();hud.restore();
-    if(px*px+pz*pz<640000&&Math.sin(Date.now()*.008)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7,0,Math.PI*2);hud.stroke()}}
+    hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k);hud.lineTo(-3.2*k,3.2*k);hud.lineTo(3.2*k,3.2*k);hud.closePath();hud.fill();hud.restore();
+    if(px*px+pz*pz<640000&&Math.sin(Date.now()*.008)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7*k,0,Math.PI*2);hud.stroke()}}
   // The ship we are guarding: a square, on the rim when she is further off.
-  if(mission&&mission.ally&&mission.ally.alive){const p=mission.ally.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,k=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
-    hud.fillStyle=HUD_ALLY;hud.fillRect(rX+(pz*fX-px*fZ)*k-3.5,rY-(px*fX+pz*fZ)*k-3.5,7,7)}
+  if(mission&&mission.ally&&mission.ally.alive){const p=mission.ally.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,q=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
+    hud.fillStyle=HUD_ALLY;hud.fillRect(rX+(pz*fX-px*fZ)*q-3.5*k,rY-(px*fX+pz*fZ)*q-3.5*k,7*k,7*k)}
   // Missiles in flight: diamonds, grey once they have lost their target.
   for(const m of missilePool){if(!m.userData.active)continue;const px=m.position.x-playerJet.position.x,pz=m.position.z-playerJet.position.z;
     if(px*px+pz*pz>radarRange*radarRange)continue;
     const mx=rX+(pz*fX-px*fZ)/radarRange*rR,my=rY-(px*fX+pz*fZ)/radarRange*rR;
     hud.fillStyle=m.userData.tracking?'#ffe14d':'#8a8f94';hud.beginPath();
-    hud.moveTo(mx,my-3);hud.lineTo(mx+3,my);hud.lineTo(mx,my+3);hud.lineTo(mx-3,my);hud.closePath();hud.fill()}
+    hud.moveTo(mx,my-3*k);hud.lineTo(mx+3*k,my);hud.lineTo(mx,my+3*k);hud.lineTo(mx-3*k,my);hud.closePath();hud.fill()}
 }
 function drawHUD(){
   const w=hudCanvas.width,h=hudCanvas.height;hud.clearRect(0,0,w,h);
   if(!gameStarted||(gameOver&&deathCamTimer<=0))return;
-  const cx=w/2,cy=h/2;hud.shadowBlur=0;
-  if(player.hp<70){const i=1-player.hp/70;const g=hud.createRadialGradient(cx,cy,h*.25,cx,cy,h*.7);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(180,0,0,${i*.35})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}
-  if(hitFlash>0){hud.fillStyle=`rgba(255,100,50,${hitFlash*.3})`;hud.fillRect(0,0,w,h)}
-  if(gForce>3){const i=Math.min((gForce-3)/5,1);const g=hud.createRadialGradient(cx,cy,h*.2,cx,cy,h*.6);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(0,0,0,${i*.5})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}
+  // In the cockpit the washes go on last, over the HUD, so that they do not go onto its glass.
+  // There, the glass and the three displays have all that the chase view's tape, radar and corner
+  // panels show; whichever of them the head is turned away from, its overlay comes up instead.
+  // `dash`: the head is straight enough for the warnings and the banner to go round the glass.
+  const cx=w/2,cy=h/2,inside=inCockpit,glassOn=inside&&glassOutline(),mfds=inside?displaysInView():0,dash=mfds===7&&Math.abs(head.yaw)<.15&&Math.abs(head.pitch)<.1,gf=cy/cockpitTan(),
+    tape=!(glassOn&&glassBox[0]>-gf*.03&&glassBox[2]<w+gf*.03&&glassBox[1]>-gf*.03),beside=tape&&(mfds&1)>0;hud.shadowBlur=0;   // beside: the speed and altitude, when neither the glass nor the left panel has them
+  if(!inside)drawVignettes(w,h);
   if(gameOver)return;
 
   _hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');
   const pitch=_hudEuler.x,roll=_hudEuler.z;
   const hdg=Math.round(((Math.atan2(_fwd.x,-_fwd.z)*180/Math.PI)+360)%360);
-  // From the cockpit the attitude and the gun cross are on the combining glass (drawGlass).
-  const inside=settings.cockpit;
+  // The cockpit's own flight symbols are drawn below, with the rest of what goes on its glass.
   if(!inside&&!targetCam){
   const ahS=70;hud.save();hud.translate(cx,cy);hud.rotate(-roll);
   hud.beginPath();hud.rect(-ahS,-ahS,ahS*2,ahS*2);hud.clip();
@@ -6056,16 +6348,17 @@ function drawHUD(){
   // is worked out in world space, not from the marker being inside the ring on screen: red
   // means rounds fired now will hit, or be aimed by the assist, if the target holds its
   // velocity. The cue is cautious, so a shot with it unlit can still hit.
+  // In the cockpit these have the glass symbols' dark edge instead of a glow.
+  const line=()=>{if(inside)glassStroke();else hud.stroke()},text=(t,x,y)=>{if(inside)glassText(t,x,y);else hud.fillText(t,x,y)};
   const gs=gunSight(),nearest=pickedTarget()||findNearestEnemy(),overE=gs.cue&&gs.target===nearest;
   if(gs.box&&gs.lead){const lc=gs.cue?'#ff3333':gs.inRange?'#ffcc00':'rgba(255,204,0,.35)';
-    hud.strokeStyle=lc;hud.lineWidth=1;hud.setLineDash([3,4]);hud.beginPath();hud.moveTo(gs.box.x,gs.box.y);hud.lineTo(gs.lead.x,gs.lead.y);hud.stroke();hud.setLineDash([]);
-    hud.lineWidth=2;hud.shadowColor=lc;hud.shadowBlur=gs.inRange?6:0;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,6,0,Math.PI*2);hud.stroke();
+    hud.strokeStyle=lc;hud.lineWidth=1;hud.setLineDash([3,4]);hud.beginPath();hud.moveTo(gs.box.x,gs.box.y);hud.lineTo(gs.lead.x,gs.lead.y);line();hud.setLineDash([]);
+    hud.lineWidth=2;hud.shadowColor=lc;hud.shadowBlur=gs.inRange?6:0;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,6,0,Math.PI*2);line();
     hud.fillStyle=lc;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,1.5,0,Math.PI*2);hud.fill();hud.shadowBlur=0}
-  if(inside){drawGlass(gs,pitch);drawPanel()}
-  else if(gs.crossOn){ const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':'#00ffcc';
+  if(gs.crossOn){ const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':inside?GLASS_GREEN:'#00ffcc';
     hud.strokeStyle=cC;hud.lineWidth=gs.cue?2.5:1.5;hud.shadowColor=cC;hud.shadowBlur=gs.cue?10:6;
-    hud.beginPath();hud.arc(gx,gy,r,0,Math.PI*2);hud.stroke();
-    hud.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){hud.moveTo(gx+dx*(r+4),gy+dy*(r+4));hud.lineTo(gx+dx*(r+16),gy+dy*(r+16))}hud.stroke();
+    hud.beginPath();hud.arc(gx,gy,r,0,Math.PI*2);line();
+    hud.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){hud.moveTo(gx+dx*(r+4),gy+dy*(r+4));hud.lineTo(gx+dx*(r+16),gy+dy*(r+16))}line();
     hud.shadowBlur=0 }
   // With the camera turned off the nose: which way the nose is, at the edge of the picture.
   if(!gs.crossOn){hudBearing(_gunCrossAt,cx,cy);const a=_hb[HB_A],r=h*.40;
@@ -6083,26 +6376,30 @@ function drawHUD(){
   if(nearest&&nearest.alive){const sp=nearest.mesh.position.clone().project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;hud.strokeStyle=overE?'#ff0000':'#ff8800';hud.lineWidth=1.5;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=8;const dd=nearest.mesh.position.distanceTo(playerJet.position),ppm=h/2/Math.tan(camera.fov*Math.PI/360)/dd,s=Math.max(overE?20:26,Math.min(nearest.type.half*ppm*.8,h*.24));
       hud.beginPath();hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s+10,sy-s);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s-10,sy-s);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s-10,sy+s);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s+10,sy+s);
-      hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s,sy-s+10);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s,sy-s+10);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s,sy+s-10);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s,sy+s-10);hud.stroke();
-      hud.font=HF[12];hud.fillStyle=hud.strokeStyle;
+      hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s,sy-s+10);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s,sy-s+10);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s,sy+s-10);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s,sy+s-10);line();
+      hud.font=inside?HFB[13]:HF[12];hud.fillStyle=hud.strokeStyle;
       // The labels go on the side away from the lead marker, so they never cover it, and with no
       // marker (beyond GUN_RANGE), away from the lock diamond's own label, on its right.
       const left=gs.target===nearest&&(gs.lead?gs.lead.x>sx:lockTarget===nearest),lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
-      if(nearest.type!==ENEMY_TYPES.fighter)hud.fillText(nearest.type.name,lx,sy-19);hud.fillText(`${Math.round(dd)} m`,lx,sy-4);hud.fillText(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
+      if(nearest.type!==ENEMY_TYPES.fighter)text(nearest.type.name,lx,sy-19);text(`${Math.round(dd)} m`,lx,sy-4);text(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
 
   if(lockTarget&&lockTarget.alive){const sp=lockTarget.mesh.position.clone().project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;const sz=45*(1-lockProgress*.6);
       hud.strokeStyle=lockProgress>=1?'#ff0000':'#ffcc00';hud.lineWidth=2;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=12;
-      hud.beginPath();hud.moveTo(sx,sy-sz);hud.lineTo(sx+sz,sy);hud.lineTo(sx,sy+sz);hud.lineTo(sx-sz,sy);hud.closePath();hud.stroke();
-      hud.font=HF[12];hud.fillStyle=hud.strokeStyle;
-      hud.fillText(lockProgress>=1?'LOCKED':`LOCK ${Math.round(lockProgress*100)}%`,sx+sz+5,sy);hud.shadowBlur=0}}
+      hud.beginPath();hud.moveTo(sx,sy-sz);hud.lineTo(sx+sz,sy);hud.lineTo(sx,sy+sz);hud.lineTo(sx-sz,sy);hud.closePath();line();
+      hud.font=inside?HFB[13]:HF[12];hud.fillStyle=hud.strokeStyle;
+      // Beside the diamond, or in the cockpit under it, clear of the altitude on the glass.
+      const lt=lockProgress>=1?'LOCKED':`LOCK ${Math.round(lockProgress*100)}%`;if(inside){hud.textAlign='center';text(lt,sx,sy+sz+14);hud.textAlign='left'}else text(lt,sx+sz+5,sy);hud.shadowBlur=0}}
 
   // The warnings' text boxes stack below the centre, clear of the radar (whose top is h-190):
   // MISSILE (44 px) above the radar, and INCOMING (28 px) above MISSILE when both are up. The
   // direction indicators keep off them, off the warnings' arrows (worked out here, drawn with
   // their warnings below), off the wave banner (its title's baseline at cy-140 and its second
   // line's at cy-110; see bannerExtent) and off the kill notifications.
-  const yMsl=Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34):cy+58,K=_indKeep;let nk=0,incA=0,mslA=0;
+  // With the cockpit's panel in view there is no radar to clear, and they go on the glareshield,
+  // under the glass; the banner goes above the glass, and the kill notifications above it.
+  const yMsl=dash?Math.round(cy+.255*gf):Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34,dash?Math.round(cy+.19*gf)-Math.max(9,Math.round(.0175*gf))-30:yMsl):dash?yMsl:cy+58,   // clear of the seeker's line on the glass
+    bnY=dash?Math.max(40,cy-Math.round(.30*gf)-44):cy-140,knY=dash?Math.max(20,bnY-62):cy-80,K=_indKeep;let nk=0,incA=0,mslA=0;
   if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1;
     if(!(missileThreat>0)){hudBearing(threatPos,cx,cy);incA=_hb[HB_A];nk=indKeepArrow(nk,cx,cy,incA,55,43,6,1.5)}}
   if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
@@ -6115,25 +6412,28 @@ function drawHUD(){
   const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:mission?(bannerSub?1:0):waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
   if(bnOn&&nk<IND_KEEP_MAX){bannerExtent();const sub=bnSub,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
-    K[nk*4]=cx-bw;K[nk*4+1]=cy-140-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?cy-110+_bn.cd+3:sub===1?cy-110+_bn.ad+3:cy-140+_bn.td+3;nk++}
+    K[nk*4]=cx-bw;K[nk*4+1]=bnY-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?bnY+30+_bn.cd+3:sub===1?bnY+30+_bn.ad+3:bnY+_bn.td+3;nk++}
   if(mission&&nk<IND_KEEP_MAX){const o=objectiveBox(w,h),b=nk++*4;K[b]=o.x;K[b+1]=o.y;K[b+2]=o.x+o.w;K[b+3]=o.y+o.h}
+  const hk=hudPanelScale(w,h);
+  // The flight symbols end at the edge of the glass; the rest goes on past it (see hudToGlass).
+  if(glassOn){hud.save();glassPath();hud.clip();nk=drawGlass(nk,gf,hdg,pitch,gs);hud.restore()}
   // The heading tape (its box and the caret under it) and the radar's disc, 3 px clear all
   // round (everything the radar draws is inside it), both drawn after the indicators.
-  K[nk*4]=cx-151;K[nk*4+1]=7;K[nk*4+2]=cx+151;K[nk*4+3]=39;nk++;
-  K[nk*4]=cx-90;K[nk*4+1]=h-195;K[nk*4+2]=cx+90;K[nk*4+3]=h-15;nk++;
+  if(tape){const hw=beside?241:151;K[nk*4]=cx-hw;K[nk*4+1]=7;K[nk*4+2]=cx+hw;K[nk*4+3]=39;nk++}
+  if(!(mfds&2)){K[nk*4]=cx-90;K[nk*4+1]=h-195;K[nk*4+2]=cx+90;K[nk*4+3]=h-15;nk++}
   // The two corner panels, scaled by hk about their outer bottom corners (see there): drawn
   // after the indicators, and opaque enough in places (the bars, the text) to hide an arc.
-  const hk=hudPanelScale(w,h);
-  K[nk*4]=HUD_MX;K[nk*4+1]=h-HUD_MY-HUD_LH*hk;K[nk*4+2]=HUD_MX+HUD_PW*hk;K[nk*4+3]=h-HUD_MY;nk++;
-  K[nk*4]=w-HUD_MX-HUD_PW*hk;K[nk*4+1]=h-HUD_MY-HUD_RH*hk;K[nk*4+2]=w-HUD_MX;K[nk*4+3]=h-HUD_MY;nk++;
+  if(!(mfds&1)){K[nk*4]=HUD_MX;K[nk*4+1]=h-HUD_MY-HUD_LH*hk;K[nk*4+2]=HUD_MX+HUD_PW*hk;K[nk*4+3]=h-HUD_MY;nk++}
+  if(!(mfds&4)){K[nk*4]=w-HUD_MX-HUD_PW*hk;K[nk*4+1]=h-HUD_MY-HUD_RH*hk;K[nk*4+2]=w-HUD_MX;K[nk*4+3]=h-HUD_MY;nk++}
   // The texts drawn after them while they are up: HULL CRITICAL and PULL UP, which blink, and
   // the volume toast. Each by its ink, measured once (hudTextExt), and 2 px.
-  if(player.hp<30){hudTextExt(0);nk=indKeepText(nk,0,cx,60)}
-  if(playerJet.position.y<60){hudTextExt(4);nk=indKeepText(nk,4,cx,80)}
+  const hcY=dash?Math.round(cy-.165*gf):60,puY=hcY+20;                                // on the glass in the cockpit
+  if(player.hp<30){hudTextExt(0);nk=indKeepText(nk,0,cx,hcY)}
+  if(playerJet.position.y<60){hudTextExt(4);nk=indKeepText(nk,4,cx,puY)}
   if(performance.now()<audioToastUntil){hudTextExt(8);nk=indKeepText(nk,8,cx,58)}
   // Each kill notification on screen, a rectangle a line. When the slots run out, the rest
   // are folded into the last rectangle, which grows to cover them: none is left out.
-  for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,cy),
+  for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,knY),
       tx=kn.tw+2,sx=kn.sw+2,y0=y-kn.ta-2,y1=y+kn.td+2,s0=y+25-kn.sa-2,s1=y+25+kn.sd+2;
     if(s1<0)continue;
     if(nk+2<=IND_KEEP_MAX){K[nk*4]=cx-tx;K[nk*4+1]=y0;K[nk*4+2]=cx+tx;K[nk*4+3]=y1;nk++;
@@ -6141,6 +6441,7 @@ function drawHUD(){
     else{const o=(nk-1)*4,hw=Math.max(tx,sx);K[o]=Math.min(K[o],cx-hw);K[o+1]=Math.min(K[o+1],y0);K[o+2]=Math.max(K[o+2],cx+hw);K[o+3]=Math.max(K[o+3],s1)}}
   drawEnemyIndicators(gs,nearest,nk);
 
+  if(tape){
   // Heading tape: a tick every 10 degrees, a name every 30, and the heading itself in the middle.
   hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-150,8,300,24);
   hud.strokeStyle=HUD_DIM;hud.lineWidth=1;hud.fillStyle=HUD_DIM;hud.font=HF[12];hud.textAlign='center';hud.beginPath();
@@ -6151,18 +6452,16 @@ function drawHUD(){
   hud.stroke();
   hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(String(hdg%360).padStart(3,'0'),cx,26);hud.textAlign='left';
   hud.beginPath();hud.moveTo(cx,32);hud.lineTo(cx-4,38);hud.lineTo(cx+4,38);hud.closePath();hud.fill();
+  if(beside){hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-240,8,84,24);hud.fillRect(cx+156,8,84,24);hud.fillStyle=HUD_TXT;hud.textAlign='center';
+    hud.fillText(`${Math.round(player.velocity.length()*1.94384)} kt`,cx-198,26);hud.fillText(`${Math.round(playerJet.position.y)} m`,cx+198,26);hud.textAlign='left'}}
 
   // The two corner panels, scaled by hk (hudPanelScale) from their outer bottom corners, which
   // are their origins. No text in them is under 12 units: at 720p that is 16.5 px, the size a
   // playtest settled on.
-  hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
-  // In the cockpit the glass and the instrument panel have all of the left one but the seeker's
-  // line, so that is all it shows, until the head turns away from them.
-  const ahead=inside&&Math.abs(head.yaw)<.45&&Math.abs(head.pitch+HEAD_DOWN)<.35,lh=ahead?22:HUD_LH;
-  const empty=player.missileAmmo<=0,blink=rackEmptyFlash>0&&Math.floor(rackEmptyFlash*6)%2===0;
-  hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-lh,HUD_PW,lh);
+  if(!(mfds&1)){hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
+  const empty=player.missileAmmo<=0,sk=seekerLine();
+  hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-HUD_LH,HUD_PW,HUD_LH);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SKR',12,-8);
-  if(!ahead){
   hud.fillText('SPEED',12,-121);hud.fillText('ALTITUDE',102,-121);
   hud.fillText('THR',12,-59);hud.fillText('MSL',12,-42);hud.fillText('FLR',12,-25);
   hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;hud.beginPath();hud.moveTo(12,-76);hud.lineTo(178,-76);hud.stroke();
@@ -6181,38 +6480,31 @@ function drawHUD(){
   pips(hud,42,-51,108,9,player.missileAmmo,plane.missiles);
   pips(hud,42,-34,108,9,player.flares,plane.flares);
   hud.textAlign='right';hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(player.throttle*100)}%`,180,-59);
-  hud.fillStyle=empty?(blink?'transparent':HUD_BAD):HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-42);
+  hud.fillStyle=empty?sk[1]:HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-42);
   hud.fillStyle=player.flares>0?HUD_TXT:HUD_BAD;hud.fillText(`${player.flares}`,180,-25);
-  hud.textAlign='left'}
-  let sk=ctl.by==='mouse'?'RIGHT BTN TO LOCK':ctl.by==='pad'?'HOLD X TO LOCK':'HOLD F TO LOCK';hud.fillStyle=HUD_DIM;
-  if(empty){sk='NO MISSILES';hud.fillStyle=blink?'transparent':HUD_BAD}
-  else if(seekerState==='search'){sk='SEARCHING';hud.fillStyle=HUD_TXT}
-  else if(seekerState==='range'){sk='OUT OF RANGE';hud.fillStyle=HUD_WARN}
-  else if(seekerState==='locking'){sk=`LOCKING ${Math.round(lockProgress*100)}%`;hud.fillStyle=HUD_WARN}
-  else if(seekerState==='locked'){sk='LOCKED';hud.fillStyle=HUD_BAD}
-  hud.fillText(sk,42,-8);
-  hud.restore();
+  hud.textAlign='left';hud.fillStyle=sk[1];hud.fillText(sk[0],42,-8);
+  hud.restore()}
 
-  hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
+  if(!(mfds&4)){hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
   hud.fillStyle=HUD_SCRIM;hud.fillRect(-HUD_PW,-HUD_RH,HUD_PW,HUD_RH);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SCORE',-178,-65);hud.fillText('KILLS',-178,-49);hud.fillText('TIME',-178,-33);hud.fillText('HULL',-178,-10);
   hud.font=HFB[14];hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,-178,-86);
-  const remaining=mission?mission.queue.length+enemies.length:waveTotal-waveKilled,elapsed=Math.floor(gameTime),hpR=Math.max(player.hp/MAX_PLAYER_HP,0);
+  const remaining=hostilesLeft(),hpR=Math.max(player.hp/MAX_PLAYER_HP,0);
   hud.font=HF[12];hud.textAlign='right';
   if(mission?mission.state==='fight':waveState==='active'){hud.fillStyle=remaining>0?HUD_WARN:HUD_OK;hud.fillText(`${remaining} LEFT`,-10,-86)}
   hud.fillStyle=HUD_TXT;hud.fillText(`${score}`,-10,-65);hud.fillText(`${kills}`,-10,-49);
-  hud.fillText(`${String(Math.floor(elapsed/60)).padStart(2,'0')}:${String(elapsed%60).padStart(2,'0')}`,-10,-33);
+  hud.fillText(clockText(),-10,-33);
   hud.fillText(`${Math.round(hpR*100)}%`,-10,-10);hud.textAlign='left';
   hud.fillStyle=HUD_FAINT;hud.fillRect(-143,-19,90,8);
   hud.fillStyle=hpR>.5?HUD_OK:hpR>.25?HUD_WARN:HUD_BAD;hud.fillRect(-143,-19,90*hpR,8);
-  hud.restore();
+  hud.restore()}
 
+  // The radar, bottom centre; in the cockpit it is the panel's middle screen.
+  if(!(mfds&2))drawRadar(hud,cx,h-105,85);
   if(mission)drawObjective(w,h);
-  // The radar, bottom centre; in the cockpit it is the panel's middle screen instead.
-  if(!settings.cockpit)drawRadar(hud,cx,h-105,85);
 
-  if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,60);hud.textAlign='left'}
-  if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[1],cx,80);hud.textAlign='left'}
+  if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,hcY);hud.textAlign='left'}
+  if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[1],cx,puY);hud.textAlign='left'}
   // The two warnings' text boxes, at yInc and yMsl (worked out above, before the indicators).
   if(incomingThreat){
     hud.fillStyle='rgba(0,0,0,.5)';hud.fillRect(cx-65,yInc,130,28);
@@ -6238,7 +6530,7 @@ function drawHUD(){
     hud.beginPath();hud.moveTo(0,-78);hud.lineTo(-9,-62);hud.lineTo(9,-62);hud.closePath();hud.fill();hud.restore()}
 
   for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i];const ratio=kn.timer/kn.maxTimer;
-    const alpha=ratio<.3?ratio/.3:1;const yOff=killNoteY(i,ratio,cy);
+    const alpha=ratio<.3?ratio/.3:1;const yOff=killNoteY(i,ratio,knY);
     hud.save();hud.globalAlpha=alpha;hud.font=HFB[22];hud.fillStyle='#ff4444';
     hud.shadowColor='#ff0000';hud.shadowBlur=15;hud.textAlign='center';hud.fillText(kn.text,cx,yOff);
     // The score, and what the kill put back in the rack (each kill adds 2, up to 12).
@@ -6250,16 +6542,17 @@ function drawHUD(){
   if(bnOn){const wa=Math.min(waveDisplayTimer/.3,1);
     hud.save();hud.globalAlpha=wa;hud.textAlign='center';
     hud.font=HFB[36];hud.fillStyle=HUD_TXT;hud.shadowColor='rgba(0,40,60,.8)';hud.shadowBlur=8;
-    hud.fillText(waveDisplayText,cx,cy-140);
+    hud.fillText(waveDisplayText,cx,bnY);
     if(bnSub===1){hud.font=HF[14];hud.fillStyle=HUD_WARN;
-      hud.fillText(_bn.at,cx,cy-110)}
+      hud.fillText(_bn.at,cx,bnY+30)}
     if(bnSub===2){hud.font=HF[16];hud.fillStyle=HUD_OK;
-      hud.fillText(WAVE_CLEARED_TXT,cx,cy-110)}
+      hud.fillText(WAVE_CLEARED_TXT,cx,bnY+30)}
     hud.restore();hud.textAlign='left';hud.shadowBlur=0}
 
   if(performance.now()<audioToastUntil){
     hud.font=HUD_LATE_FONT[2];hud.fillStyle=snd.muted?HUD_WARN:HUD_TXT;hud.textAlign='center';hud.fillText(hudToastText(),cx,58);hud.textAlign='left'}
   drawIndicatorsOnTop();
+  if(inside){if(glassOn)hudToGlass();drawDisplays();drawVignettes(w,h)}
 }
 
 /* ═══════════════════ GAME STATE ═══════════════════ */
@@ -6298,7 +6591,7 @@ function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.h
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
   waveDisplayText='WAVE 1';waveDisplayTimer=3;
-  chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=head.g=head.side=0;ctl.by='keys';
+  chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=0;ctl.by='keys';
   deathCamTimer=0;killNotifications.length=0;resetContrails();player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
@@ -6683,6 +6976,7 @@ else {
   camera.layers.enable(FX_LAYER);    // no march to sit behind: draw them with everything else
   composer.insertPass(new TexturePass(sceneRT.texture), 1);    // nor a composite to bring the scene in
 }
+composer.insertPass(glassPass, USE_VOLUMETRIC_CLOUDS ? 3 : 2);
 
 /* ═══════════════════ WATER REFLECTION ═══════════════════ */
 // The sea reflected an analytic sky dome and nothing else, so a hill beside a bay left no

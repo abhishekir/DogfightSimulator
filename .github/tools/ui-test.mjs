@@ -290,7 +290,8 @@ async function menus() {
   // Small and plain, and without taking the pointer, which slows a headless browser about four times.
   const g = await openGame({ viewport: { width: 320, height: 180 }, transform: h => splice(splice(splice(h, 'function lockMouse() {', 'function lockMouse() { return;'), "graphics: 'auto'", "graphics: 'fast'"), 'function checkGameOver(){',
     'window.__m={set(w,s){waveNumber=w;score=s},get(){return{flying:gameStarted&&!paused&&!gameOver,paused,gameStarted,mission:mission&&mission.def.id,level:settings.difficulty,sens:settings.sens,cockpit:inCockpit,' +
-    'canopy:playerJet.userData.canopy.length>0&&playerJet.userData.canopy.every(m=>m.visible),best:progress.best,wave:progress.wave,plane:plane.name}},ids:()=>MISSIONS.map(m=>m.id),take:id=>{settings.aircraft=id}};function checkGameOver(){') });
+    'canopy:playerJet.userData.canopy.length>0&&playerJet.userData.canopy.every(m=>m.visible),best:progress.best,wave:progress.wave,plane:plane.name,over:gameOver&&document.getElementById("game-over").style.display!=="none",' +
+    'drawn:(()=>{let n=0;playerJet.traverseVisible(m=>{if(m.isMesh)n++});return n})()}},die(){player.hp=0},ids:()=>MISSIONS.map(m=>m.id),take:id=>{settings.aircraft=id}};function checkGameOver(){') });
   const p = g.page, get = () => p.evaluate(() => window.__m.get());
   const until = async (test, ms = 15000) => { let s; for (const t = Date.now(); Date.now() - t < ms; await p.waitForTimeout(150)) if (test(s = await get())) return s; return false; };
   // The button that has the keyboard's place, as the page would say which it is.
@@ -343,5 +344,12 @@ async function menus() {
   await survive(1, 0); await until(s => s.cockpit); await key('Escape'); await until(s => s.paused); await p.click(`#pause [data-set="aircraft"][data-to='"${next}"']`); await p.click('#pause [data-go="menu"]'); await until(s => !s.gameStarted);
   const a = await get(); await p.click(`#blocker [data-set="aircraft"][data-to='"${mine}"']`); const b = await get();
   check('and both aircraft, after changing to another', a.canopy && b.canopy && a.plane !== b.plane, [a.plane, a.canopy, b.plane, b.canopy]);
+  // The one shot down is hidden while its wreck falls: it has to be there again when it is picked
+  // after another, which was chosen in the flight it was lost in.
+  await survive(1, 0); await key('Escape'); await until(s => s.paused); await p.click(`#pause [data-set="aircraft"][data-to='"${next}"']`); await key('Escape'); await until(s => s.flying);
+  await p.evaluate(() => window.__m.die()); const lost = await until(s => s.over, 60000);
+  await p.click('#game-over [data-go="menu"]'); await until(s => !s.gameStarted); const other = await get();
+  await p.click(`#blocker [data-set="aircraft"][data-to='"${mine}"']`); const again = await get();
+  check('so is the one just shot down, picked again after another', lost && other.plane === a.plane && again.plane === b.plane && other.drawn === a.drawn && again.drawn === b.drawn, [other.plane, other.drawn, a.drawn, again.plane, again.drawn, b.drawn]);
   await g.close(); return [...g.errors.entries()];
 }

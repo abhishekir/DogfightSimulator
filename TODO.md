@@ -1929,7 +1929,8 @@ anything flies, and a dead engine gives as much thrust as a live one.
 - **Pieces.** `breakUp` cuts each model once, along the lines its `breaks` give, ragged by
   `RAG`. Losing a part hides those triangles and shows a torn end with its spars, and the
   piece that falls (`throwPart`, from `partPool`) is the same triangles with the same
-  scars.
+  scars. The torn ends are in every model from the start, hidden, so whatever walks a
+  model's meshes has to skip those that are not `visible`: the menu's pictures once did not.
 - **What each stage costs** is in `breaks.losses` for the player's aircraft and in
   `stages` where an enemy is built: one part from each group, the one nearest the hits, on
   the side that has taken the most. A missile that costs no stage still knocks something

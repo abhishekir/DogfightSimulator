@@ -18,6 +18,7 @@
  *    enemy burns from one too, and from its breaks;
  *  - repaired, restarted, or flown again by the next of its type, it must look exactly like new;
  *  - when it blows up, what flies out is what was left of it;
+ *  - the player's picture on the menu shows it whole;
  *  - nothing may be left to compile when the shooting starts.
  * With the frigate comes the friendly one of a mission: a strike marks it, costs it parts and
  * sets it smoking, and the one that sinks it leaves it burning.
@@ -36,7 +37,7 @@ const transform = html => {
   html = straightTargets(stepper(html));
   html = splice(html, '<script type="module">', '<script type="module">\n' + SEED);
   html = splice(html, 'function updateCamera(dt){', 'function updateCamera(dt){if(window.__cam){window.__cam(camera);camera.updateProjectionMatrix();return}');
-  return splice(html, 'window.__g = {', `window.__x={get jetHurt(){return jetHurt},spawnEnemy,killEnemy,spawnBullet,spawnMissile,hitAlly,hulks,resetParticlePool,renderer,debrisPool,partPool,nozzleDeadMat,scene,sea:WATER_LEVEL,
+  return splice(html, 'window.__g = {', `window.__x={get jetHurt(){return jetHurt},spawnEnemy,killEnemy,spawnBullet,spawnMissile,hitAlly,hulks,resetParticlePool,renderer,debrisPool,partPool,nozzleDeadMat,scene,hangar,drawAircraft,sea:WATER_LEVEL,
     noWaves(){waveState='intermission';waveTimer=1e9},endWave(){waveState='active';waveKilled=0;waveTotal=1}};window.__g = {`);
 };
 
@@ -45,6 +46,9 @@ const run = async who => {
   await p.waitForFunction(() => window.__g, null, { timeout: 90000 });
   const r = await p.evaluate(async ([who, W, H, player]) => {
     const G = window.__g, T = G.THREE, X = window.__x, J = G.jet, out = {}, ship = who === 'frigate';
+    // Its card on the menu: the torn ends waiting out of sight on a whole model are not in the picture.
+    if (player) { const air = X.hangar[who], now = X.drawAircraft(air), ends = []; air.traverse(m => { if (m.userData.stub) ends.push([m, m.parent]); });
+      for (const [m] of ends) m.removeFromParent(); out.picture = { ends: ends.length, same: now === X.drawAircraft(air) }; for (const [m, on] of ends) on.add(m); }
     G.snd.init = () => {}; if (player) G.settings.aircraft = who; G.start(); document.getElementById('hud').style.display = 'none'; X.noWaves();
     const gl = X.renderer.domElement, v3 = (...a) => new T.Vector3(...a);
     // The craft under test, held straight and level here; anything else out of the way. A ship lies
@@ -218,6 +222,7 @@ for (const who of KINDS) { const r = results[who], player = PLAYERS.includes(who
   check('a missile it survives always knocks something off', r.missiles.length > 5 && r.missiles.every(m => m[1] > 0 && m[2] > 0), r.missiles.map(m => m.join('/')).join(' '));
   check(player ? 'the engine on the side that was hit dies and burns, below 45 HP' : ship ? 'a dying one burns where its parts were' : 'a dying one burns from its breaks and from one engine, which has gone dark',
     r.engine.every(q => q.early === 0 && q.flames > 20 && (ship ? q.atBreaks > .5 : q.dark && (q.of < 2 || q.on === (q.side === 'R' ? 1 : -1)) && (player ? q.atNozzle > .95 : q.atNozzle > .2 && q.atBreaks > .4))), r.engine);
+  if (player) check('its picture on the menu shows none of the torn ends', r.picture.ends > 0 && r.picture.same, r.picture);
   if (player) check('repairs take scars and restore parts as the hit points come back', r.repairs.every(([hp, scars]) => scars <= 100 - hp + .1) && r.repairs.at(-1)[2] === 0 && r.repairs.every((q, k) => !k || q[2] <= r.repairs[k-1][2]), r.repairs);
   else check('the next of its type flew the same model', r.sameModel);
   check('as new afterwards', r.asNew.wrecked > 1000 && Object.entries(r.asNew).every(([k, v]) => k === 'wrecked' || v < 40), r.asNew);

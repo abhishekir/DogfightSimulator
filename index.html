@@ -4011,7 +4011,8 @@ const SPAWN_QUAT=(()=>{let best=0,lowest=Infinity;
 // The jet the game flies is this group; the airframe inside it is whichever aircraft was chosen
 // (takeAircraft). The lamps stay with the group: a light that came and went would have every
 // material in the world compiled again.
-// jetHurt is the damage of the one it is.
+// jetHurt is the damage of the one it is. It comes out of the hangar whole and in sight, however it was
+// last left: endGame hides the one that is shot down, and another may be taken before it is again.
 let plane=AIRCRAFT.f22,jetHurt=null;
 const hangar=Object.fromEntries(Object.entries(AIRCRAFT).map(([id,a])=>[id,a.build(a)])),playerJet=new THREE.Group(),navLights=[0xff0000,0x00ff00].map(c=>new THREE.PointLight(c,2,30));
 navLights.forEach((l,i)=>l.userData.part=i?'tipR':'tipL');
@@ -4023,7 +4024,7 @@ function takeAircraft(id){
   plane=AIRCRAFT[id];const air=hangar[id];playerJet.userData.air=air;playerJet.add(air);
   Object.assign(playerJet.userData,air.userData);
   navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)});
-  jetHurt=air.hurt;jetHurt.reset()}
+  jetHurt=air.hurt;jetHurt.reset();jetHurt.model.visible=true}
 takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
 const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:plane.missiles,
@@ -6983,7 +6984,7 @@ function resetPool(pool){for(const item of pool){item.userData.active=false;item
 function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
-  playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);jetHurt.model.visible=true;
+  playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);
   rebuildWorldAround(playerJet.position.x,playerJet.position.z);
   score=0;kills=0;gameTime=0;gameOver=false;paused=false;camInit=false;screenShake=0;hitFlash=0;gForce=1;fovPulse=0;
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
@@ -7015,7 +7016,7 @@ const MEDALS=['','BRONZE','SILVER','GOLD'],medal=n=>n?`<i class="medal m${n}"></
 // us, the farthest first, shaded by which way it faces.
 function drawAircraft(air){const W=300,H=150,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d'),v=_v3(0,0,0),turn=new THREE.Matrix4().makeRotationX(.85).multiply(new THREE.Matrix4().makeRotationY(-2.25)),faces=[];
   air.updateMatrixWorld(true);const back=air.matrixWorld.clone().invert(),at=new THREE.Matrix4(),light=_v3(-.75,.45,.55).normalize();let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
-  air.traverse(m=>{if(!m.isMesh||m.userData.fx||m.geometry===_lampGeo)return;const p=m.geometry.attributes.position,ix=m.geometry.index,s=[];at.multiplyMatrices(turn,back).multiply(m.matrixWorld);
+  air.traverse(m=>{if(!m.isMesh||!m.visible||m.userData.fx||m.geometry===_lampGeo)return;const p=m.geometry.attributes.position,ix=m.geometry.index,s=[];at.multiplyMatrices(turn,back).multiply(m.matrixWorld);
     for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(at);s.push([v.x,v.y,v.z]);x0=Math.min(x0,v.x);x1=Math.max(x1,v.x);y0=Math.min(y0,v.y);y1=Math.max(y1,v.y)}
     const [R,G,B,K]=m.material===canopyGlassMat?[255,190,80,.5]:m.material===plateMat||m.material===darkMat||m.material===intakeDuctMat?[120,150,165,.35]:[190,226,240,1];
     for(let i=0;i<ix.count;i+=3){const a=s[ix.getX(i)],b=s[ix.getX(i+1)],d=s[ix.getX(i+2)],nx=(b[1]-a[1])*(d[2]-a[2])-(b[2]-a[2])*(d[1]-a[1]),ny=(b[2]-a[2])*(d[0]-a[0])-(b[0]-a[0])*(d[2]-a[2]),nz=(b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]),l=Math.hypot(nx,ny,nz);

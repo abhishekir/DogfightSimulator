@@ -93,8 +93,10 @@ const shapes = await p.evaluate(() => {
     // Every triangle, in the airframe's own metres: x aft of the nose, y right, z up.
     const metres = m => { at.multiplyMatrices(back, m.matrixWorld); const q = m.geometry.attributes.position, a = []; for (let i = 0; i < q.count; i++) { v.fromBufferAttribute(q, i).applyMatrix4(at); a.push([v.z / A.AIR_M + def.cg, v.x / A.AIR_M, v.y / A.AIR_M]); } return a; };
     air.traverse(m => {
-      if (!m.isMesh || m.userData.fx || m.geometry === A.lamp) return;
-      const P = metres(m), ix = m.geometry.index.array; r.draws++; r.tris += ix.length / 3;
+      // What battle damage has cut loose is a mesh inside the one it was cut from, and closed only with
+      // it; the torn end that shows once it has gone (a stub) is no part of the shape.
+      if (!m.isMesh || m.userData.fx || m.userData.stub || m.geometry === A.lamp) return; r.draws++; if (m.parent.isMesh) return;
+      const P = [], ix = []; m.traverse(c => { if (!c.isMesh || c.userData.stub) return; const n = P.length; P.push(...metres(c)); for (const i of c.geometry.index.array) ix.push(n + i); }); r.tris += ix.length / 3;
       for (let i = 0; i < ix.length; i += 3) tris.push([P[ix[i]], P[ix[i + 1]], P[ix[i + 2]]]);
       if (A.inward.includes(m.material)) return;
       // Parts are the pieces joined by touching vertices. The volume each encloses, about its middle.

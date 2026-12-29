@@ -34,7 +34,7 @@ const game = await openGame({ viewport: { width: 1280, height: 720 }, transform:
   return splice(html, 'window.__g = {', `window.__x = {
     // Segments of contrail not yet spent.
     trails() { let n = 0; const d = contrailData.array; for (let i = 0; i < Math.min(contrailLaid, CONTRAIL_SEGMENTS); i++) { const o = i * 18; if (contrailNow - d[o + 11] < Math.max(d[o + 7], d[o + 15])) n++; } return n; },
-    spawnExplosion, emitters, spawnEnemy, killEnemy, spawnBullet, contrailMesh, debrisPool, wreckPool,
+    spawnExplosion, emitters, spawnEnemy, killEnemy, spawnBullet, contrailMesh, debrisPool, partPool,
     camReset() { camInit = false } };\nwindow.__g = {`);
 } });
 const p = game.page;
@@ -122,10 +122,10 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
     X.place(sea[0], 300, sea[1] + 400, 0); X.run(300); const I = X.emitters.impact; X.spawnExplosion(new T.Vector3(sea[0], 0, sea[1]), 18, I);
     r.white = G.particles.filter(q => q.emitter === I && q.type === 'smoke' && q.color.b > .8).length;
     X.place(0, 1500, 0, 2); const e = X.foe(0, 0, 400, .5, 240, 1); X.killEnemy(e, 100);
-    r.pieces = [...X.debrisPool, ...X.wreckPool].filter(d => d.userData.active).length; X.run(10);
+    r.pieces = [...X.debrisPool, ...X.partPool].filter(d => d.userData.active).length; X.run(10);
     r.burning = G.particles.filter(q => q.heat > .2).length;
     for (let i = 0; i < 1200; i++) { X.clear(); G.player.hp = 100; G.jet.position.y = 1500; G.frame(1 / 60, false); }
-    r.left = { pieces: [...X.debrisPool, ...X.wreckPool].filter(d => d.userData.active).length, particles: G.particles.filter(q => [E, X.emitters.debris].includes(q.emitter)).length };
+    r.left = { pieces: [...X.debrisPool, ...X.partPool].filter(d => d.userData.active).length, particles: G.particles.filter(q => [E, X.emitters.debris].includes(q.emitter)).length };
     return r; });
   check('an explosion is the same size after 1 s at 30 and 60 fps (within 10%)', Math.abs(r.at30.spread / r.at60.spread - 1) < .1, [r.at60, r.at30]);
   check('and is carried along by what blew up', r.moving.drift > 60 && r.moving.drift < 200 && r.at60.drift < 30, r.moving);

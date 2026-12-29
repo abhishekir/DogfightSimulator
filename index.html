@@ -3110,12 +3110,13 @@ const _nozzleLinerGeo=new THREE.CylinderGeometry(.60,.43,2.0,20,1,true);_nozzleL
 const _nozzleCoreGeo=new THREE.CircleGeometry(.48,24);   // +Z normal, i.e. facing aft
 // glowMat is a parameter because it is written every frame from the player's throttle: shared
 // with the enemies, every hostile exhaust in the sky pulsed in time with the player's engine.
-function buildNozzle(glowMat = nozzleGlowMat, linerMat = nozzleLinerMat){
+// `engine` is which of the aircraft's it is, for when it dies (Hurt.stopEngine).
+function buildNozzle(glowMat = nozzleGlowMat, linerMat = nozzleLinerMat, engine = 0){
   const grp=new THREE.Group();
   grp.add(new THREE.Mesh(_nozzleCanGeo,nozzleMatBase));
   const liner=new THREE.Mesh(_nozzleLinerGeo,linerMat);liner.position.z=.08;grp.add(liner);
   const core=new THREE.Mesh(_nozzleCoreGeo,glowMat);core.position.z=-.35;grp.add(core);
-  grp.userData.core=core;return grp;
+  core.userData.engine=liner.userData.engine=engine;return grp;
 }
 /* ═══════════════════ AFTERBURNER ═══════════════════ */
 // The plume is a volume, not a surface: each pixel of its bounding cylinder integrates the
@@ -3173,6 +3174,300 @@ const plumeMat = new THREE.ShaderMaterial({
       gl_FragColor.a *= fxCloudFront().a;
     }`
 });
+/* ═══════════════════ BATTLE DAMAGE ═══════════════════ */
+// Damage shows where it was done, on the player's aircraft, the enemies' and the ships alike:
+//  - scars: the skin's shader blackens the paint round each place that was struck, with a hole in
+//    the middle that glows until it cools (`scarred`, `scarsAt`). They are points in the craft's
+//    own axes, so one hit marks whatever skin is near it, on one side only;
+//  - breaks: `breakUp` cuts each model along ragged lines into the parts that can come off it.
+//    Losing one hides those triangles, closes the stub with a torn end, and the piece that falls
+//    (`throwPart`) is the same triangles;
+//  - `Hurt` keeps one craft's scars, lost parts and dead engine. Nothing here changes how
+//    anything flies.
+// Everything is in craft units: the model's own, x right, y up, z aft, or UNIT of them for a ship.
+const MAX_BREAKS=4,MAX_HITS=9,MAX_SCARS=MAX_BREAKS+MAX_HITS;
+const scarNoise=(()=>{const S=128,lump=tileableFBM(S,3,4,1201),crumb=tileableFBM(S,2,24,1202),data=new Uint8Array(S*S*4);
+  for(let i=0;i<S*S;i++){data[i*4]=255*THREE.MathUtils.smoothstep(lump[i],.25,.75);data[i*4+1]=255*THREE.MathUtils.smoothstep(crumb[i],.2,.8);data[i*4+3]=255}
+  const t=new THREE.DataTexture(data,S,S,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
+  t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true;return t})();
+// One craft's scars: where and how big (xyz, radius), and how hot and how long, as half a length
+// fore and aft, for a break, which runs the width of what broke. uChar burns the whole of it.
+const newScars=()=>({uScars:{value:Array.from({length:MAX_SCARS},()=>new THREE.Vector4())},uScarMore:{value:Array.from({length:MAX_SCARS},()=>new THREE.Vector2())},uScarCount:{value:0},uChar:{value:0}});
+const SCAR_GLSL=`
+  uniform vec4 uScars[${MAX_SCARS}];uniform vec2 uScarMore[${MAX_SCARS}];uniform int uScarCount;uniform float uChar;uniform sampler2D uScarNoise;varying vec4 vCraft;
+  // Soot, hole, the torn metal round the hole, and how hot its edge is.
+  vec4 scarsAt(vec3 p){
+    vec4 s=vec4(0.);
+    if(uScarCount==0&&uChar<=0.)return s;
+    vec2 q=p.xz+p.y*vec2(.7,.4);
+    float lump=texture2D(uScarNoise,q*.055).r,crumb=texture2D(uScarNoise,q*.16).g;
+    s.x=uChar*smoothstep(.95-uChar,1.35-uChar,lump+.25*crumb);
+    for(int i=0;i<${MAX_SCARS};i++){
+      if(i>=uScarCount)break;
+      vec3 d=p-uScars[i].xyz;float r=uScars[i].w,len=uScarMore[i].y;
+      d.z=sign(d.z)*max(abs(d.z)-len,0.);
+      float hole=length(d)/(r*(len>0.?.42:.34))*(.45+1.1*crumb);   // 1 at the hole's edge
+      d.z*=d.z>0.?.40:1.15;                                        // the slipstream smears it aft
+      float soot=length(d)/r*(.55+.9*lump);
+      s.x=max(s.x,1.-smoothstep(.35,1.05,soot));
+      s.y=max(s.y,1.-smoothstep(.82,1.08,hole));
+      s.z=max(s.z,(1.-smoothstep(1.1,1.75,hole))*smoothstep(.45,.62,crumb)*(len>0.?0.:1.));
+      s.w=max(s.w,uScarMore[i].x*exp(-pow((hole-1.)/.13,2.))*smoothstep(.3,.75,lump));
+    }
+    return s;
+  }`;
+function scarShader(shader,renderer){
+  THREE.Material.prototype.onBeforeCompile.call(this,shader,renderer);
+  Object.assign(shader.uniforms,this.scars,{uScarNoise:{value:scarNoise}});
+  const add=(where,code,stage='fragmentShader')=>{shader[stage]=shader[stage].replace(`#include <${where}>`,`#include <${where}>\n${code}`)};
+  // craftPos: where the vertex is on the craft, and in w how rough its paint is.
+  add('common','attribute vec4 craftPos;varying vec4 vCraft;','vertexShader');add('begin_vertex','vCraft=craftPos;','vertexShader');
+  add('common',SCAR_GLSL);
+  add('color_fragment',`vec4 scar=scarsAt(vCraft.xyz);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.50,.40,.33),smoothstep(0.,.45,scar.x));      // blistered, then black
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.011,.010),smoothstep(.25,.9,scar.x)*.94);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.20,.20,.21),scar.z*.7);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.004),scar.y);`);
+  add('metalnessmap_fragment','roughnessFactor=mix(roughnessFactor*vCraft.w,.95,max(scar.x*(1.-scar.z),scar.y));metalnessFactor*=1.-max(scar.x,scar.y);');
+  add('emissivemap_fragment','totalEmissiveRadiance+=vec3(1.7,.42,.05)*scar.w;');
+}
+// Makes a material one that shows `scars`. clone() carries neither across, hence skinFrom.
+function scarred(material,scars=newScars()){material.scars=scars;material.onBeforeCompile=scarShader;return material}
+const skinFrom=(material,scars)=>scarred(material.clone(),scars);
+// The skins of what is not the player's, which have no picture: the paint is at each vertex, so
+// one mesh wears all of a craft's colours. A ship is built of flat plates.
+const craftSkin=scarred(airframeMaterial(0xffffff,{vertexColors:true,roughness:1}));
+const shipSkin=scarred(new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,metalness:.2,envMapIntensity:.6,flatShading:true}));
+const paint=(color,rough)=>({isPaint:true,color:new THREE.Color(color),rough});
+
+// Several geometries as one, each moved by its matrix.
+function joinGeometry(items){
+  const names=Object.keys(items[0].g.attributes),size={},data={},idx=[],v=new THREE.Vector3(),N=new THREE.Matrix3();let base=0;
+  for(const k of names){size[k]=items[0].g.attributes[k].itemSize;data[k]=[]}
+  for(const {g,m} of items){const n=g.attributes.position.count,flip=m.determinant()<0;N.getNormalMatrix(m);
+    for(const k of names){const a=g.attributes[k];
+      if(k==='position'||k==='normal')for(let i=0;i<n;i++){v.fromBufferAttribute(a,i);if(k==='position')v.applyMatrix4(m);else v.applyMatrix3(N).normalize();data[k].push(v.x,v.y,v.z)}
+      else for(let i=0;i<n*size[k];i++)data[k].push(a.array[i])}
+    const x=g.index.array;for(let i=0;i<x.length;i+=3)idx.push(base+x[i],base+x[i+(flip?2:1)],base+x[i+(flip?1:2)]);
+    base+=n}
+  return geometryFrom(data,size,idx)}
+function geometryFrom(data,size,idx){const g=new THREE.BufferGeometry();
+  for(const k in data)g.setAttribute(k,new THREE.Float32BufferAttribute(data[k],size[k]));g.setIndex(idx);return g}
+// Puts everything on a model that is painted (`paint`) into one mesh in `skin`, and into one of its
+// own for each name in userData.apart: the parts that come off as they were made. Returns those.
+function coat(model,skin){
+  model.updateMatrixWorld(true);const back=model.matrixWorld.clone().invert(),groups=new Map(),apart={};
+  model.traverse(m=>{if(!m.isMesh||!m.material.isPaint)return;const k=m.userData.apart||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(m)});
+  for(const [k,list] of groups){
+    const mesh=new THREE.Mesh(joinGeometry(list.map(m=>{const g=new THREE.BufferGeometry(),n=m.geometry.attributes.position.count,{color:c,rough}=m.material,color=new Float32Array(n*3);
+      for(let i=0;i<n;i++)color.set([c.r,c.g,c.b],i*3);for(const a of ['position','normal','uv'])g.setAttribute(a,m.geometry.attributes[a]);
+      g.setAttribute('color',new THREE.BufferAttribute(color,3));g.setAttribute('rough',new THREE.BufferAttribute(new Float32Array(n).fill(rough),1));g.setIndex(m.geometry.index);
+      return{g,m:back.clone().multiply(m.matrixWorld)}})),skin);
+    for(const m of list)m.removeFromParent();model.add(mesh);if(k)apart[k]=mesh}
+  return apart}
+// Cuts a geometry in two along f = 0, f being given a point in craft units: what is on the
+// negative side, the rest, and the cut itself as pairs of points on it.
+function splitGeometry(g,f){
+  const at=g.attributes,names=Object.keys(at),P=at.craftPos,v=[];let below=false,above=false;
+  for(let i=0;i<P.count;i++){v[i]=f(P.getX(i),P.getY(i),P.getZ(i));if(v[i]<0)below=true;else above=true}
+  if(!above)return[g,null,[]];if(!below)return[null,g,[]];
+  const size={},data={},mids=new Map();for(const k of names){size[k]=at[k].itemSize;data[k]=Array.from(at[k].array)}
+  const mid=(a,b)=>{const key=Math.min(a,b)*P.count+Math.max(a,b);let i=mids.get(key);
+    if(i===undefined){i=data.position.length/3;const t=v[a]/(v[a]-v[b]);mids.set(key,i);
+      for(const k of names){const n=size[k],d=data[k];for(let j=0;j<n;j++)d.push(d[a*n+j]+(d[b*n+j]-d[a*n+j])*t)}}
+    return i};
+  const half=[[],[]],edge=[],x=g.index.array,point=i=>new THREE.Vector3().fromArray(data.craftPos,i*4);
+  for(let i=0;i<x.length;i+=3){let a=x[i],b=x[i+1],c=x[i+2];const A=v[a]<0,B=v[b]<0,C=v[c]<0;
+    if(A===B&&B===C){half[A?0:1].push(a,b,c);continue}
+    if(A===C)[a,b,c]=[b,c,a];else if(A===B)[a,b,c]=[c,a,b];       // a is now the one on its own
+    const p=mid(a,b),q=mid(a,c),own=v[a]<0?0:1;half[own].push(a,p,q);half[1-own].push(p,b,c,p,c,q);edge.push([point(p),point(q)])}
+  return[...half.map(idx=>{const to=new Map(),out={},keep=[];for(const k of names)out[k]=[];   // only the vertices it uses
+    for(const i of idx){let j=to.get(i);if(j===undefined){j=to.size;to.set(i,j);for(const k of names)for(let q=0;q<size[k];q++)out[k].push(data[k][i*size[k]+q])}keep.push(j)}
+    return geometryFrom(out,size,keep)}),edge]}
+// Closes a cut: a dark hollow `deep` into what is left, and `spars` stumps standing out of it.
+// `out` points away from what it closes. Two-sided, as it may be seen through the break. A cut
+// across a wing or a fin runs fore and aft and closes on a line; one across the body, on a point.
+const TORN={color:[.012,.011,.010],get uv1(){return[12/PAINT_W,1-12/PAINT_H]}};   // the paint of a torn end: none
+function tornEnd(edge,out,deep,spars,names){
+  const pts=edge.flat(),n=pts.length,mz=pts.reduce((s,p)=>s+p.z,0)/n;let zz=0,xz=0,yz=0,mx=0,my=0;
+  for(const p of pts){mx+=p.x/n;my+=p.y/n;zz+=(p.z-mz)**2;xz+=p.x*(p.z-mz);yz+=p.y*(p.z-mz)}
+  const across=Math.abs(out.z)>.5,line=(z,d)=>(across?new THREE.Vector3(mx,my,mz):new THREE.Vector3(mx+xz/zz*(z-mz),my+yz/zz*(z-mz),z)).addScaledVector(out,d),pos=[],nrm=[];
+  const tri=(a,b,c)=>{const k=new THREE.Vector3().crossVectors(b.clone().sub(a),c.clone().sub(a)).normalize();if(k.dot(out)<0)k.negate();
+    for(const p of [a,b,c,a,c,b]){pos.push(p.x,p.y,p.z);nrm.push(k.x,k.y,k.z)}};
+  for(const [p,q] of edge){const a=line(p.z,-deep),b=line(q.z,-deep);tri(p,q,b);if(!across)tri(p,b,a)}
+  const z0=Math.min(...pts.map(p=>p.z)),z1=Math.max(...pts.map(p=>p.z)),box=new THREE.BoxGeometry(1,1,1).toNonIndexed().attributes.position;
+  for(let i=0;i<spars;i++){const z=z0+(z1-z0)*(i+.8)/(spars+.6),len=[1.3,1.9,.9][i%3],at=new THREE.Matrix4().compose(line(z,len*.5-deep),
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1,0,0),out.clone().setZ(out.z+(i-1)*.22).normalize()),new THREE.Vector3(len,.1,.22));
+    const c=Array.from({length:box.count},(_,k)=>new THREE.Vector3().fromBufferAttribute(box,k).applyMatrix4(at));for(let k=0;k<c.length;k+=3)tri(c[k],c[k+1],c[k+2])}
+  const data={},size={position:3,normal:3,craftPos:4,uv:2,uv1:2,color:3},count=pos.length/3;
+  for(const k of names)data[k]=k==='position'?pos:k==='normal'?nrm:Array.from({length:count*size[k]},(_,i)=>k==='craftPos'?(i%4===3?1:pos[(i>>2)*3+i%4]):TORN[k]?TORN[k][i%size[k]]:0);
+  return{geometry:geometryFrom(data,size,Array.from({length:count},(_,i)=>i)),at:new THREE.Vector3(mx,my,mz),half:(z1-z0)/2}}
+
+// Cuts a model into what can come off it. Each break is {name, side, f or whole, on, out, inside,
+// spars}: the part is what lies on the positive side of f (of the meshes `on`, if given), or the
+// meshes `whole`; `inside` names a part that this one is the end of, which has to come before it;
+// `mark` is the hole that a whole part leaves behind. Meshes are tagged with the part they belong to
+// (userData.part) or whose stump they are (userData.stub), and a clone keeps the tags. `wreck` is
+// where the body comes apart when it blows up: ahead of the first z is its nose, behind the second
+// its tail. Returns the parts, each with the geometry that falls, and points all over the skin.
+function breakUp(model,breaks,wreck,unit=1){
+  model.updateMatrixWorld(true);
+  const back=new THREE.Matrix4().makeScale(1/unit,1/unit,1/unit).multiply(model.matrixWorld.clone().invert()),place=new Map(),entire=new Map(),held={body:[]},parts={},none=new THREE.Matrix4();
+  model.traverse(m=>{if(!m.isMesh||!m.material.scars)return;
+    const M=back.clone().multiply(m.matrixWorld),g=new THREE.BufferGeometry(),a=m.geometry.attributes,n=a.position.count,p=new Float32Array(n*4),v=new THREE.Vector3();
+    for(let i=0;i<n;i++){v.fromBufferAttribute(a.position,i).applyMatrix4(M);p.set([v.x,v.y,v.z,a.rough?a.rough.getX(i):1],i*4)}
+    for(const k in a)if(k!=='rough')g.setAttribute(k,a[k]);g.setIndex(m.geometry.index);g.setAttribute('craftPos',new THREE.BufferAttribute(p,4));
+    m.geometry=g;entire.set(m,g);place.set(m,M);held.body.push(m)});
+  const names=Object.keys(held.body[0].geometry.attributes);
+  for(const b of breaks){const got=held[b.name]=[],items=[];let end=null;
+    for(const m of [...(b.whole||b.on||held[b.inside||'body'])]){
+      const from=held[b.inside||'body'],M=place.get(m),take=()=>{from.splice(from.indexOf(m),1);got.push(m)};
+      if(b.whole){take();items.push({g:entire.get(m),m:M});continue}
+      const [inner,outer,edge]=splitGeometry(m.geometry,b.f);if(!outer)continue;if(!inner){take();continue}
+      m.geometry=inner;const o=new THREE.Mesh(outer,m.material);m.add(o);place.set(o,M);got.push(o);
+      const stub=tornEnd(edge,b.out,.35,b.spars||0,names),far=tornEnd(edge,b.out.clone().negate(),.35,0,names);
+      if(!end||stub.half>end.half)end=stub;
+      const s=new THREE.Mesh(stub.geometry.applyMatrix4(M.clone().invert()),m.material);s.userData.stub=b.name;s.visible=false;m.add(s);
+      for(const q of [o,s]){q.castShadow=m.castShadow;q.receiveShadow=m.receiveShadow}
+      items.push({g:far.geometry,m:none})}
+    parts[b.name]={side:b.side||0,inside:b.inside,torn:end?{at:end.at,half:end.half}:b.mark||null,caps:items,cut:!b.whole,look:null}}
+  for(const name in parts){const P=parts[name],inner=held[name].map(m=>({g:m.geometry,m:place.get(m)}));
+    for(const m of held[name]){m.userData.part=name;P.look=m.material}
+    if(!P.cut)inner.length=0;                                         // a whole mesh, as it was before anything was cut from it
+    const nested=Object.keys(parts).filter(k=>parts[k].inside===name),all=[...inner,...nested.flatMap(k=>held[k].map(m=>({g:m.geometry,m:place.get(m)})))];
+    P.piece=piece([...inner,...P.caps]);P.whole=nested.length?piece([...all,...P.caps]):P.piece;P.at=P.piece.boundingBox.getCenter(new THREE.Vector3());delete P.caps}
+  if(wreck)for(const [name,s,z0] of [['nose',-1,wreck[0]],['tail',1,wreck[1]]]){const items=[],out=new THREE.Vector3(0,0,-s);let look=null;
+    for(const m of held.body){const [,outer,edge]=splitGeometry(m.geometry,(x,y,z)=>s*(z-z0)+RAG(x*2+y,name.length+s));if(!outer)continue;look=m.material;
+      items.push({g:outer,m:place.get(m)});if(edge.length)items.push({g:tornEnd(edge,out,.6,0,names).geometry,m:none})}
+    const g=piece(items);parts[name]={side:0,torn:null,look,piece:g,whole:g,at:g.boundingBox.getCenter(new THREE.Vector3()),wreck:true,engine:s>0}}
+  // Each piece turns about its own middle.
+  for(const name in parts){const P=parts[name];for(const g of new Set([P.piece,P.whole])){g.translate(-P.at.x,-P.at.y,-P.at.z);g.computeBoundingSphere()}}
+  return{parts,hull:pointsOver([...place].map(([m,M])=>({g:m.geometry,m:M,part:m.userData.part||null})))}}
+// What is thrown out of the fireball: its nose and its tail, its wings, its fins and its tail surfaces.
+const bigParts=parts=>Object.keys(parts).filter(k=>parts[k].wreck||/^(wing|fin|stab|canard)/.test(k));
+const piece=items=>{const g=joinGeometry(items);g.computeBoundingBox();return g};
+// Where an aircraft of the usual shape breaks, in craft units: `wing` and `tip` out along the span,
+// up to `clear` aft, short of a tail behind it; `fin` up it, on each of `twin` or on the one; `tail`
+// out along the tail surfaces, which are the meshes tails[1] and tails[-1]. `whole` has what comes
+// off as it was made, by name and then by side. The names end in R or L.
+function wingBreaks({wing,tip,clear=Infinity,fin,twin,tail},whole={},tails){const all=[];
+  for(const [d,n,k] of [[1,'R',0],[-1,'L',1]]){const out=new THREE.Vector3(d,0,0),side=d;
+    all.push({name:'wing'+n,side,out,spars:3,f:(x,y,z)=>z>clear?-1:d*x-wing+RAG(z,k)},{name:'tip'+n,side,out,spars:2,inside:'wing'+n,f:(x,y,z)=>z>clear?-1:d*x-tip+RAG(z,k+3)});
+    if(fin&&twin)all.push({name:'fin'+n,side,out:new THREE.Vector3(0,1,0),f:(x,y,z)=>d*x<.9?-1:y-fin+RAG(z,k+5)});
+    if(tail)all.push({name:'stab'+n,side,out,on:tails[d],f:(x,y,z)=>d*x-tail+RAG(z,k+7)});
+    for(const name in whole)all.push({name:name+n,side,whole:whole[name][d]})}
+  if(fin&&!twin)all.push({name:'fin',out:new THREE.Vector3(0,1,0),f:(x,y,z)=>y-fin+RAG(z,5)});
+  return all}
+// Points spread evenly over a skin, HULL_POINTS or more to the square unit, with the way each faces
+// and the part it is on.
+const HULL_POINTS=4;
+function pointsOver(items){
+  const tris=[],A=new THREE.Vector3(),B=new THREE.Vector3(),C=new THREE.Vector3();let area=0;
+  for(const {g,m,part} of items){const p=g.attributes.craftPos,x=g.index.array;for(let i=0;i<x.length;i+=3){A.fromBufferAttribute(p,x[i]);B.fromBufferAttribute(p,x[i+1]);C.fromBufferAttribute(p,x[i+2]);
+    const c=A.clone().add(B).add(C).divideScalar(3),n=B.clone().sub(A).cross(C.clone().sub(A)),a=n.length()/2;if(a<1e-6)continue;
+    if(m.determinant()<0)n.negate();area+=a;tris.push({to:area,c,n:n.divideScalar(2*a),part,k:[A.clone(),B.clone(),C.clone()]})}}
+  const count=Math.max(2000,Math.ceil(area*HULL_POINTS));
+  let t=0;return Array.from({length:count},(_,i)=>{const want=(i+.5)/count*area;while(tris[t].to<want)t++;const q=tris[t];
+    let u=hurtRnd(),v=hurtRnd();if(u+v>1){u=1-u;v=1-v}
+    return{at:q.k[0].clone().multiplyScalar(1-u-v).addScaledVector(q.k[1],u).addScaledVector(q.k[2],v),n:q.n,part:q.part}})}
+// Its own random numbers, so that being hit does not shift the ones the game flies by.
+let hurtSeed=20261224;
+function hurtRnd(){hurtSeed=(hurtSeed*1664525+1013904223)>>>0;return hurtSeed/4294967296}
+const RAG=(z,k)=>.34*(Math.sin(z*1.9+k)*.6+Math.sin(z*4.7+k*2.3)*.4);   // how far a tear wanders, along the chord
+
+// As its hit points fall to each of these fractions of what it had, a craft goes through three
+// stages after fresh: hit, crippled and dying. The player's aircraft loses parts at all three; an
+// enemy's scars alone say it has been hit.
+const DAMAGE_STAGES=[.75,.5,.25];
+const damageStage=f=>f>DAMAGE_STAGES[0]?0:f>DAMAGE_STAGES[1]?1:f>DAMAGE_STAGES[2]?2:3;
+// One craft's damage. `model` is what breakUp cut, `shape` what it returned plus:
+//   stages   for each stage, the groups of parts it costs, one part from each group: the one
+//            nearest the hits, on the side that has taken the most of them
+//   loose    what else a missile can knock off
+//   big      what flies out of the fireball when it blows up
+//   engines  where its nozzles are
+// `body` is what the game moves, `scale` what a craft unit is in metres there, and `also` things
+// that belong to parts but not to the model.
+const SCAR_COOL=1.3,_hurtQ=new THREE.Quaternion(),_hurtFrom=new THREE.Vector3(),_hurtDir=new THREE.Vector3(),_hurtOff=new THREE.Vector3();
+const nozzleDeadMat=new THREE.MeshBasicMaterial({color:0x050404,side:THREE.DoubleSide});
+const scarRadius=hp=>Math.min(.56*Math.sqrt(hp),3.2);
+class Hurt{
+  constructor(model,shape,scars,scale,also=[]){Object.assign(this,{model,shape,uniforms:scars,scale,body:model});
+    this.tagged=[];this.hot=[];const look=o=>{const u=o.userData;if(u.part||u.stub)this.tagged.push(o);if(u.engine!==undefined)this.hot.push({mesh:o,live:o.material,engine:u.engine})};
+    model.traverse(look);also.forEach(look);this.reset()}
+  reset(side=1){this.hits=[];this.breaks=[];this.lost=new Map();this.knocked=new Map();this.side=0;this.lean=side;this.stage=0;this.blown=false;this.stopEngine(-1);this.uniforms.uChar.value=0;this.show();this.write()}
+  // Parts and stumps to match `lost`. A light goes out rather than out of sight, because the
+  // number of them is compiled into every lit shader.
+  show(){for(const o of this.tagged){const p=o.userData.part;
+    if(p){if(o.isLight)o.intensity=this.lost.has(p)?0:2;else o.visible=!this.lost.has(p)}
+    else{const s=o.userData.stub;o.visible=this.lost.has(s)&&!this.lost.has(this.shape.parts[s].inside)}}}
+  // Puts out engine k (-1 for none): its turbine and the glow in its pipe go dark.
+  stopEngine(k){this.engineOut=k;for(const h of this.hot)h.mesh.material=h.engine===k?nozzleDeadMat:h.live}
+  // The one that a dying craft loses: the outermost on the side that was hit.
+  get nearEngine(){let best=-1,far=-Infinity;const s=this.side||this.struckSide;this.shape.engines.forEach((p,i)=>{if(p.x*s>far){far=p.x*s;best=i}});return best}
+  // Where a blow lands: the first of the skin that the line it came along passes, or, as hits are
+  // a sphere and many a round flies wide of the metal, the nearest to it. `pos` is where it was
+  // caught and `vel` its velocity past the craft. Returns that place in the world.
+  hit(pos,vel,hp,out=new THREE.Vector3()){
+    _hurtQ.copy(this.body.quaternion).invert();
+    _hurtFrom.copy(pos).sub(this.body.position).applyQuaternion(_hurtQ).divideScalar(this.scale);_hurtDir.copy(vel).applyQuaternion(_hurtQ).normalize();
+    let best=null,least=Infinity;
+    for(const p of this.shape.hull){if(p.part&&this.lost.has(p.part))continue;
+      _hurtOff.copy(p.at).sub(_hurtFrom);const along=_hurtOff.dot(_hurtDir),off=Math.sqrt(Math.max(_hurtOff.lengthSq()-along*along,0));
+      const score=5*Math.max(off-.35,0)+.3*along+3*Math.max(p.n.dot(_hurtDir),0)+hurtRnd()*.5;if(score<least){least=score;best=p}}
+    this.mark(best.at,hp);return this.place(best.at,out)}
+  // A point of the craft, in the world.
+  place(at,out){return out.copy(at).multiplyScalar(this.scale).applyQuaternion(this.body.quaternion).add(this.body.position)}
+  // A scar there, or a nearby one made bigger.
+  mark(at,hp){let near=null,d=Infinity;for(const s of this.hits){const q=s.at.distanceTo(at);if(q<d){d=q;near=s}}
+    if(near&&(d<.6*scarRadius(near.hp)||this.hits.length>=MAX_HITS)){near.at.lerp(at,hp/(near.hp+hp)*(d<3?1:.15));near.hp+=hp;near.heat=1}
+    else this.hits.push({at:at.clone(),hp,r:scarRadius(hp)*.6,heat:1});this.write()}
+  get struckSide(){let x=0;for(const s of this.hits)x+=s.hp*THREE.MathUtils.clamp(s.at.x,-3,3);return Math.abs(x)>.5?Math.sign(x):this.lean}
+  // The stage it is at now. Returns the parts that have just come off, as [name, with its end on].
+  // A missile (`blown`) that did not cost it a stage still knocks something off.
+  setStage(stage,down){const off=[];if(stage>this.stage){if(!this.side)this.side=this.struckSide;
+      for(let k=stage;k>this.stage;k--)for(const group of this.shape.stages[k]){const name=this.nearest(group,k);if(name)off.push([name,this.lose(name,k)])}}
+    else if(stage<this.stage)for(const [p,k] of [...this.lost])if(k>stage)this.lost.delete(p);
+    if(this.blown&&!off.length){const name=this.pick(this.shape.loose)||this.pick(this.shape.stages.flat(2));if(name){if(!this.side)this.side=this.struckSide;off.push([name,this.lose(name,0)]);this.knocked.set(name,down)}}
+    if(off.length||stage!==this.stage){this.stage=stage;this.torn()}
+    this.blown=false;return off}
+  // A break for each part that is gone, unless what it was the end of has gone too.
+  torn(){if(!this.lost.size)this.side=0;const parts=this.shape.parts,was=this.breaks;this.breaks=[];
+    for(const p of this.lost.keys())if(parts[p].torn&&!this.lost.has(parts[p].inside)&&this.breaks.length<MAX_BREAKS)
+      this.breaks.push(was.find(b=>b.part===p)||{part:p,at:parts[p].torn.at,half:parts[p].torn.half,r:1.5,heat:1});
+    this.breaks.sort((a,b)=>b.half-a.half);this.show();this.write()}
+  named(g){return this.shape.parts[g]?g:g+((this.side||this.struckSide)>0?'R':'L')}
+  // The part of a group to lose at stage k; none if a missile has had one already, or none is left.
+  nearest(group,k){const best=this.pick(group);
+    for(const g of group){const name=this.named(g),was=this.lost.get(name);if(was===0||was>k&&!best){this.lost.set(name,Math.min(k,was));return null}}return best}
+  pick(group){let best=null,most=-1;
+    for(const g of group){const name=this.named(g);if(this.lost.has(name))continue;
+      let near=0;for(const s of this.hits)near+=s.hp/(4+s.at.distanceToSquared(this.shape.parts[name].at));if(near>most){most=near;best=name}}
+    return best}
+  lose(name,k){let whole=true;this.lost.set(name,k);const parts=this.shape.parts;
+    for(const p in parts)if(parts[p].inside===name){if(this.lost.has(p))whole=false;else this.lost.set(p,k)}
+    return whole}
+  // Where it smokes from: its dead engine, if that is where its kind does (`engine`), its biggest
+  // break or the worst of its scars; `spread` over all of them by turns, `i` counting the puffs. Null
+  // with none of those.
+  source({engine,spread},i){const b=this.breaks,s=this.hits;if(engine&&this.engineOut>=0)return this.shape.engines[this.engineOut];
+    if(b.length)return b[spread?i%b.length:0].at;if(!s.length)return null;return(spread?s[i%s.length]:s.reduce((a,q)=>q.hp>a.hp?q:a)).at}
+  // Once a frame. `down` is how many hit points it has lost: after a repair the scars stand for
+  // fewer than they did, and the oldest go first, and what a missile knocked off is put back.
+  // `burning` keeps the breaks alight.
+  update(dt,down,burning){if(!this.hits.length&&!this.breaks.length&&!this.lost.size)return;
+    if(this.knocked.size){let back=false;for(const [p,at] of [...this.knocked])if(down<at-.01){this.knocked.delete(p);back=this.lost.delete(p);for(const q in this.shape.parts)if(this.shape.parts[q].inside===p)this.lost.delete(q)}if(back)this.torn()}
+    let over=this.hits.reduce((s,h)=>s+h.hp,0)-down;for(const s of this.hits){if(over<=.01)break;const q=Math.min(s.hp,over);s.hp-=q;over-=q}
+    const cool=Math.exp(-dt/SCAR_COOL),k=smoothT(6,dt);
+    for(const s of this.hits){s.heat*=cool;s.r+=(scarRadius(s.hp)-s.r)*k}
+    this.hits=this.hits.filter(s=>s.r>.08);
+    for(const b of this.breaks)b.heat=burning?.75+.25*Math.sin(gameTime*11+b.at.z*3)*Math.sin(gameTime*5.3):b.heat*cool;
+    this.write()}
+  write(){const U=this.uniforms;let n=0;
+    for(const s of [...this.breaks,...this.hits]){U.uScars.value[n].set(s.at.x,s.at.y,s.at.z,s.r);U.uScarMore.value[n].set(s.heat,s.half||0);n++}
+    U.uScarCount.value=n}
+}
+
 /* ═══════════════════ FACETS, PANELS AND HINGES ═══════════════════ */
 // The player's aircraft are stealth shapes: flat facets meeting at sharp chines, wings cut into
 // moving panels. Everything from here to AIRCRAFT is written in metres of the real aircraft:
@@ -3331,7 +3626,7 @@ function paintAirframe(A,base,draw){
   // Weathering, multiplied over everything: a slow mottle, and streaks running aft.
   g.globalCompositeOperation='multiply';
   for(const [tile,w,h] of PAINT_WEATHER){const p=g.createPattern(tile,'repeat');p.setTransform(new DOMMatrix().scale(w,h));g.fillStyle=p;g.fillRect(0,0,PAINT_W,PAINT_H)}
-  g.globalCompositeOperation='source-over';if(under){g.fillStyle='#22262b';g.fillRect(0,0,28,28)}   // GAP
+  g.globalCompositeOperation='source-over';g.fillStyle='#22262b';g.fillRect(0,0,28,28);   // GAP, and torn ends (TORN)
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.channel=1;t.anisotropy=renderer.capabilities.getMaxAnisotropy();t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;return t}
 // Zigzag between two points [x, y], `n` teeth `d` deep: how a stealth aircraft's doors and panels end.
 function sawtooth([x0,y0],[x1,y1],n,d){const L=Math.hypot(x1-x0,y1-y0)||1,nx=-(y1-y0)/L*d,ny=(x1-x0)/L*d,out=[[x0,y0]];
@@ -3370,26 +3665,32 @@ function flatNozzle(A,x,y,{w=.56,h=.40,len=1.2,side=true,z=0,glow=nozzleGlowMat,
   // Seen from above the flaps end in a point, as every edge on the aircraft does.
   const plan=[[-w,0],[w,0],[w,len*.74],[0,len],[-w,len*.74]],t=.05;
   const node=new THREE.Group();node.position.copy(A.at(x,y,z));group.add(node);
-  const local=(X,Y,Z)=>new THREE.Vector3(Y*AIR_M,Z*AIR_M,X*AIR_M),flaps=[];
+  const local=(X,Y,Z)=>new THREE.Vector3(Y*AIR_M,Z*AIR_M,X*AIR_M),flaps=[],hots=[pm,face];
   for(const s of [1,-1]){const f=new THREE.Group();f.position.copy(local(0,0,s*h));node.add(f);
     const outer=X=>s*t*(1-X/len*.8),inner=()=>0;
     f.add(new THREE.Mesh(s>0?plateOf(local,plan,outer,inner):plateOf(local,plan,inner,outer),plateMat));
     const hot=plateOf(local,plan.map(([a,b])=>[a*.97,b*.97]),s>0?()=>-.004:()=>.012,s>0?()=>-.012:()=>.004);{const uv=hot.attributes.uv,p=hot.attributes.position;for(let i=0;i<p.count;i++)uv.setXY(i,.5,.66+.34*p.getZ(i)/(len*AIR_M))}
-    f.add(new THREE.Mesh(hot,liner));flaps.push([f,s])}
+    f.add(new THREE.Mesh(hot,liner));flaps.push([f,s]);hots.push(f.children[1])}
   // The walls either side, fixed to the body.
   if(side)for(const s of [-1,1]){const wall=plateOf(A.at,[[-h*1.02,x-.05],[h*1.02,x-.05],[h*.74,x+len*.62],[0,x+len*.9],[-h*.74,x+len*.62]],()=>.03,()=>-.03);
     // Drawn flat, then stood on its edge beside the pipe.
     wall.applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI/2)).translate((y+s*(w+.03))*AIR_M,z*AIR_M,0);const m=new THREE.Mesh(wall,plateMat);group.add(m)}
-  return{node,flaps,at:A.at(x+.15,y,z),w:w*AIR_M,h:h*AIR_M}}
+  return{node,flaps,hots,at:A.at(x+.15,y,z),w:w*AIR_M,h:h*AIR_M}}
 const _lampGeo=new THREE.SphereGeometry(.07,8,6),lampMats=[0xff0000,0x00ff00,0xffffff].map(color=>new THREE.MeshBasicMaterial({color}));
 // Canopy glass: gold-tinted, and opaque, so that the chase camera never has to sort through it.
 const canopyGlassMat=new THREE.MeshStandardMaterial({color:0x7a6440,metalness:1,roughness:.045,envMapIntensity:2.2});
 // The last of an airframe: its parts joined, the canopy (which comes off for the cockpit view), the
-// plumes set in the nozzles, and the lamps.
+// plumes set in the nozzles, the lamps, and what can be shot off it (breakUp), from the aircraft's row.
 function outfit(A,canopy,nozzles,tail){const G=A.finish(),c=new THREE.Mesh(canopy,canopyGlassMat);c.castShadow=c.receiveShadow=true;G.add(c);G.userData.canopy=[c];
   G.userData.nozzles=nozzles;
   G.userData.plumes=nozzles.map(n=>{const m=asEffect(new THREE.Mesh(_plumeGeo,plumeMat));m.position.copy(n.at);m.userData.wide=n.w*1.55;m.userData.high=n.h*1.75;m.userData.fx=true;m.visible=false;G.add(m);return m})
-  for(const [i,p] of [[0,_v3(-A.def.tip.x,A.def.tip.y,A.def.tip.z)],[1,A.def.tip],[2,tail]]){const m=new THREE.Mesh(_lampGeo,lampMats[i]);m.position.copy(p);G.add(m)}
+  nozzles.forEach((n,i)=>n.hots.forEach(m=>m.userData.engine=i));
+  const {wing,tip,clear,fin,tail:tailCut,whole,losses,loose,wreck}=A.def.breaks,aft=x=>(x-A.def.cg)*AIR_M;
+  for(const [i,p,part] of [[0,_v3(-A.def.tip.x,A.def.tip.y,A.def.tip.z),'tipL'],[1,A.def.tip,'tipR'],[2,tail,fin&&'finR']]){const m=new THREE.Mesh(_lampGeo,lampMats[i]);m.position.copy(p);if(part)m.userData.part=part;G.add(m)}
+  const moving=(name,side)=>A.surfaces.filter(s=>s.name===name&&s.side===side).map(s=>s.node.children[0]),sides=name=>({1:moving(name,1),[-1]:moving(name,-1)});
+  const cuts={wing:wing*AIR_M,tip:tip*AIR_M,clear:clear&&aft(clear),fin:fin&&fin*AIR_M,twin:true,tail:tailCut&&tailCut*AIR_M},stages=[[],...losses];
+  const shape={...breakUp(G,wingBreaks(cuts,Object.fromEntries(whole.map(n=>[n,sides(n)])),sides('stab')),wreck.map(aft)),stages,loose,engines:nozzles.map(n=>n.at)};
+  shape.big=bigParts(shape.parts);G.shape=shape;                                      // not in userData, which clone() puts through JSON
   return G}
 /* ═══════════════════ F-22 ═══════════════════ */
 // Its outlines were measured off the US Air Force's three-view drawing of the F-22A (public
@@ -3472,7 +3773,7 @@ function paintF22(A){
     text('SS',14.6,1.5,.52,'#3b4146');text('022',14.65,1.14,.24,'#3b4146');
     soot((7.2+14)*F22_M,(9.1+14)*F22_M,1.9*F22_M,.55)})}
 function buildF22(def){
-  const F=airframe(def),{at,put,hinged}=F,skin=airframeMaterial(0xffffff,{map:paintF22(F),roughness:.50,metalness:.10,envMapIntensity:1.1});skin.normalScale.set(.4,.4);
+  const F=airframe(def),{at,put,hinged}=F,skin=scarred(airframeMaterial(0xffffff,{map:paintF22(F),roughness:.50,metalness:.10,envMapIntensity:1.1}));skin.normalScale.set(.4,.4);
   const sk=new Skin(),duct=new Skin(),range=(a,b,n)=>Array.from({length:n+1},(_,i)=>a+(b-a)*i/n),NOZZLE_Z=8.85;
   // Curves through [z, value] points: smooth, or straight between them for outlines with corners.
   const through=pts=>smoothCurve(pts.map(p=>p[0]),pts.map(p=>p[1])),straight=pts=>z=>lineAt(pts,z);
@@ -3586,7 +3887,7 @@ function buildJ36(def){
     for(const y of [4.32,6.12,8.02])line([[7.7+1.37*(y-2.6),y],[18.5-.32*(y-2.95),y]],'#333a3c',.022,.45);
     for(const [a,b,c,d] of [[11.6,2.9,17.2,7.8],[13.8,2.9,17.8,6.3],[16.0,2.9,18.3,4.7]])line([[a,b],[c,d]],'#333a3c',.022,.4);
     line([[2.85,0],[3.1,.5],[3.6,.8],[6.4,.95],[7.0,.7]],'#1c2022',.035,.8)});
-  const skin=airframeMaterial(0xffffff,{map,roughness:.52,metalness:.10,envMapIntensity:1.1});skin.normalScale.set(.45,.45);
+  const skin=scarred(airframeMaterial(0xffffff,{map,roughness:.52,metalness:.10,envMapIntensity:1.1}));skin.normalScale.set(.45,.45);
   put(hull(at,[
     [0,  [0,-.10],[.02,-.102],[.04,-.12],[.034,-.125],[.02,-.138],[0,-.14]],
     [.3, [0,0],[.10,-.02],[.22,-.12],[.184,-.147],[.10,-.21],[0,-.225]],
@@ -3635,7 +3936,7 @@ function buildF47(def){
     for(const y of [3.0,4.32,5.72])line([[7.9+1.17*(y-1.85),y],[15.8-.37*(y-2.25),y]],'#3a4046',.02,.45);
     for(const [a,b,c,d] of [[10.6,2.3,14.2,6.6],[12.6,2.3,14.9,5.0]])line([[a,b],[c,d]],'#3a4046',.02,.4);
     line([[2.45,0],[2.75,.42],[3.2,.64],[5.8,.70],[6.7,.5],[7.2,.25]],'#23272a',.03,.8)});
-  const skin=airframeMaterial(0xffffff,{map,roughness:.46,metalness:.10,envMapIntensity:1.1});skin.normalScale.set(.4,.4);
+  const skin=scarred(airframeMaterial(0xffffff,{map,roughness:.46,metalness:.10,envMapIntensity:1.1}));skin.normalScale.set(.4,.4);
   put(hull(at,[
     [0,  [0,-.10],[.20,-.10],[.40,-.12],[.20,-.14],[0,-.14]],
     [.5, [0,.04],[.30,.01],[.71,-.12],[.30,-.25],[0,-.275]],
@@ -3674,16 +3975,27 @@ function buildF47(def){
 // of the canopy. The rest are world metres and rates: the missile rail, the chase camera and what it
 // looks at, the handling, the stores, and the share of a hit's damage it takes. Guns, and what counts
 // as a hit, are the same for all: the gunsight's numbers rest on them.
+// `breaks` is where it comes apart (wingBreaks), in metres of the real one: a wing and its tip so far
+// out, up to `clear` aft of the nose; a fin so far up; a tail surface so far out; the hinged
+// surfaces that come off `whole`, none of them all beyond the wing's break; and `wreck`, how far
+// aft its nose ends and its tail begins when it blows up. `losses` is what each stage of damage
+// costs, one part from each group, and `loose` what else a missile can knock off (Hurt).
 const AIRCRAFT={
   f22:{name:'F-22',about:'Good at everything.',build:buildF22,length:18.92,half:6.78,cg:10.7,under:true,fins:[12.7,17.4,0,3.2],nozzles:[.693,-.693],
     tip:_v3(9.86,-.03,3.4),eye:_v3(0,1.672,-9.483),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
-    roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,harm:1},
+    roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,harm:1,
+    breaks:{wing:4.10,tip:5.31,clear:16,fin:1.87,tail:3.36,whole:['flaperon','rudder'],wreck:[6.4,13.2],
+      losses:[[['flaperon','rudder','stab']],[['tip']],[['wing'],['fin']]],loose:['flaperon','rudder','stab','tip']}},
   j36:{name:'J-36',about:'Fastest, with the most missiles. Slow to turn.',build:buildJ36,length:21.65,half:10,cg:13.0,nozzles:[1.13,0,-1.13],
     tip:_v3(14.52,.17,5.0),eye:_v3(0,1.407,-11.745),rail:_v3(2,-3.6,-2),camera:_v3(0,12.5,56),look:_v3(0,3.5,-32),
-    roll:150*RAD,pitch:50*RAD,yaw:26*RAD,speed:500,missiles:16,flares:10,harm:.9},
+    roll:150*RAD,pitch:50*RAD,yaw:26*RAD,speed:500,missiles:16,flares:10,harm:.9,
+    breaks:{wing:6.35,tip:8.05,whole:['elevator','elevon'],wreck:[7.2,15.2],
+      losses:[[['elevator','elevon']],[['tip']],[['wing'],['elevon','elevator']]],loose:['elevator','elevon','tip']}},
   f47:{name:'F-47',about:'Turns quickest. A thin skin.',build:buildF47,length:18.35,half:7.3,cg:10.6,nozzles:[.62,-.62],
     tip:_v3(10.62,1.25,5.4),eye:_v3(0,1.305,-8.845),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
-    roll:240*RAD,pitch:66*RAD,yaw:36*RAD,speed:470,missiles:8,flares:8,harm:1.25}
+    roll:240*RAD,pitch:66*RAD,yaw:36*RAD,speed:470,missiles:8,flares:8,harm:1.25,
+    breaks:{wing:4.55,tip:5.85,whole:['elevon','canard'],wreck:[6.3,12.4],
+      losses:[[['elevon','canard']],[['tip']],[['wing'],['canard','elevon']]],loose:['elevon','canard','tip']}}
 };
 // The spawn: 350 m over the sea at the origin, pointed along whichever of 24 headings has the
 // lowest ground in the next SPAWN_CLEAR_RANGE (about 18 s of flight), ties going to the one
@@ -3699,15 +4011,19 @@ const SPAWN_QUAT=(()=>{let best=0,lowest=Infinity;
 // The jet the game flies is this group; the airframe inside it is whichever aircraft was chosen
 // (takeAircraft). The lamps stay with the group: a light that came and went would have every
 // material in the world compiled again.
-let plane=AIRCRAFT.f22;
+// jetHurt is the damage of the one it is.
+let plane=AIRCRAFT.f22,jetHurt=null;
 const hangar=Object.fromEntries(Object.entries(AIRCRAFT).map(([id,a])=>[id,a.build(a)])),playerJet=new THREE.Group(),navLights=[0xff0000,0x00ff00].map(c=>new THREE.PointLight(c,2,30));
+navLights.forEach((l,i)=>l.userData.part=i?'tipR':'tipL');
+for(const air of Object.values(hangar)){const {shape}=air,h=air.hurt=new Hurt(air,shape,shape.parts.wingR.look.scars,JET_SCALE,navLights);h.body=playerJet}
 playerJet.scale.setScalar(JET_SCALE);
 function takeAircraft(id){
   if(!Object.hasOwn(AIRCRAFT,id))id='f22';
   if(playerJet.userData.air)playerJet.remove(playerJet.userData.air);
   plane=AIRCRAFT[id];const air=hangar[id];playerJet.userData.air=air;playerJet.add(air);
   Object.assign(playerJet.userData,air.userData);
-  navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)})}
+  navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)});
+  jetHurt=air.hurt;jetHurt.reset()}
 takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
 const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:plane.missiles,
@@ -3989,15 +4305,20 @@ renderer.setRenderTarget(sceneRT);renderer.compile(cockpitScene,cockpitCam);rend
 renderer.initTexture(cockpitMesh.material.uniforms.uPanel.value);
 
 /* ═══════════════════ ENEMY JET ═══════════════════ */
-const eBMat=airframeMaterial(0x74413a,{roughness:.56});
-const eDMat=airframeMaterial(0x3c2420,{roughness:.63});
-const eWMat=airframeMaterial(0x63382f,{roughness:.53});
-// Enemies do not modulate their throttle, so their turbine faces are a fixed heat.
-const eGlowMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xff5a1a).multiplyScalar(3),map:turbineTex});
+// Enemies do not modulate their throttle, so their turbine faces and pipes are a fixed heat.
+const eGlowMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xff5a1a).multiplyScalar(3),map:turbineTex}),eLinerMat=nozzleLinerMat.clone();eLinerMat.emissive.setRGB(.55,.13,.03);
 const enemyCanopyMat = new THREE.MeshStandardMaterial({ color: 0x6a4a44, metalness: 1, roughness: .05, envMapIntensity: 2.6 });
-let enemyWreckGeos = null;   // the wing and the fin, for the wreckage (DEBRIS POOL)
-function createEnemyJet(){
-  const j=new THREE.Group();
+// Everything here is built the same way: parts in plain paint (`paint`), which finishCraft puts into
+// one skin and cuts into what can come off it. It returns the craft's shape (Hurt), with `breaks`
+// given the parts named in userData.apart, `unit` metres to a craft unit, and drawn at `scale`.
+function finishCraft(j,scale,{breaks,wreck,unit=1,skin=craftSkin,...shape}){
+  const apart=coat(j,skin);j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});
+  const cut=breakUp(j,breaks(apart),wreck,unit);j.scale.setScalar(scale);return{model:j,skin,scale:scale*unit,big:bigParts(cut.parts),...cut,...shape}}
+// What an enemy aircraft loses at each stage, and what it leaves the fireball in.
+const pairOf=(apart,name)=>({1:[apart[name+'R']],[-1]:[apart[name+'L']]});
+const jetLosses=foil=>({stages:[[],[],[['tip'],[foil]],[['wing'],['fin']]],loose:[foil,'tip']});
+function createEnemyJet({body=[0x74413a,.56],wing:wingPaint=[0x63382f,.53],accent}={}){
+  const j=new THREE.Group(),eBMat=paint(...body),eDMat=paint(0x3c2420,.63),eWMat=paint(...wingPaint),eFMat=accent?paint(...accent):eBMat,eCMat=accent?eFMat:eWMat;
 
   // Deliberately a different shape from the player's: a single-engine tailless delta with
   // canards, so the two read apart instantly in a turning fight even as silhouettes.
@@ -4041,8 +4362,9 @@ function createEnemyJet(){
     [3.80, -5.1, 1.7, .045, 0],
     [4.50, -4.7, 1.1, .040, 0]
   ], 'x', 12);
-  const cL = new THREE.Mesh(canard, eWMat); cL.position.y = .34; cL.rotation.z = -.06; j.add(cL);
-  const cR = new THREE.Mesh(canard, eWMat); cR.scale.x = -1; cR.position.y = .34; cR.rotation.z = .06; j.add(cR);
+  const cL = new THREE.Mesh(canard, eCMat); cL.position.y = .34; cL.rotation.z = -.06; j.add(cL);
+  const cR = new THREE.Mesh(canard, eCMat); cR.scale.x = -1; cR.position.y = .34; cR.rotation.z = .06; j.add(cR);
+  cL.userData.apart = 'canardR'; cR.userData.apart = 'canardL';
 
   // Single tall fin.
   const fin = loftAerofoil([
@@ -4052,8 +4374,7 @@ function createEnemyJet(){
     [4.50, 7.4, 2.0, .046, 0],
     [5.20, 8.0, 1.3, .038, 0]
   ], 'y', 18);
-  const fn = new THREE.Mesh(fin, eBMat); fn.position.y = .62; j.add(fn);
-  enemyWreckGeos = [wing, fin];
+  const fn = new THREE.Mesh(fin, eFMat); fn.position.y = .62; j.add(fn);
   const finFillet = loftFuselage([
     [ 4.2, 0.10, 0.05, 0, 2.4],
     [ 5.6, 0.30, 0.20, 0, 2.9],
@@ -4109,56 +4430,52 @@ function createEnemyJet(){
   eShroudGeo.rotateX(Math.PI / 2);
   const esh = new THREE.Mesh(eShroudGeo, eBMat); esh.position.set(0, .03, 10.6); j.add(esh);
   const eRim = new THREE.Mesh(new THREE.RingGeometry(.73, 1.00, 20), eDMat); eRim.position.set(0, .03, 11.5); j.add(eRim);
-  const eLinerMat = nozzleLinerMat.clone(); eLinerMat.emissive.setRGB(.55, .13, .03);
   const nz = buildNozzle(eGlowMat, eLinerMat); nz.position.set(0, .03, 11.1); nz.scale.setScalar(1.10);
   j.add(nz);
-  j.userData.nozzleGlow = nz.userData.core;
-
-  j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});
-  j.scale.set(2,2,2);return j;
+  return finishCraft(j,2,{breaks:apart=>wingBreaks({wing:4.2,tip:7,fin:3.1},{canard:pairOf(apart,'canard')}),wreck:[-2,3.4],engines:[_v3(0,.03,12.2)],...jetLosses('canard')});
 }
-const enemyJetTemplate=createEnemyJet();
 
 /* ═══════════════════ OTHER AIRCRAFT AND SHIPS ═══════════════════ */
 // The interceptor: a long slab-sided twin with big square inlets, small high-set swept wings and
 // two upright fins. Everything about it that shows at a distance is unlike the fighter's delta.
-function finishCraft(j,scale){j.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true}});j.scale.setScalar(scale);return j}
 function createInterceptor(){
-  const j=new THREE.Group(),body=airframeMaterial(0x4d5a60,{roughness:.5}),wing=airframeMaterial(0x3f4a50,{roughness:.52}),nose=airframeMaterial(0x1d2225,{roughness:.6});
+  const j=new THREE.Group(),body=paint(0x4d5a60,.5),wing=paint(0x3f4a50,.52),nose=paint(0x1d2225,.6);
   const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o};
   add(loftFuselage([[-11.6,.40,.38,.02,2.2],[-10,.66,.60,.04,2.3],[-8,.86,.80,.08,2.5],[-5.6,.98,.94,.10,2.8],[-3,1.05,1.0,.06,3.2],[1,1.3,1.02,0,4],[6,1.5,.98,0,4.4],[10,1.55,.90,0,4.4],[11.4,1.5,.84,0,4.2]],28,true),body);
   add(loftFuselage([[-14,.03,.03,0,2],[-12.9,.22,.21,.01,2],[-11.55,.41,.39,.02,2.2]],24),nose);
   for(const s of [-1,1]){
-    // Inlets: square, raked, half the length of the aircraft.
-    const box=add(loftFuselage([[-4.4,.62,.78,0,6],[-4.1,.70,.86,0,6],[0,.74,.88,0,6],[5,.66,.80,0,5]],20),body,s*1.42,-.12,0);
-    add(loftFuselage([[-4.38,.60,.76,0,6],[-3.2,.52,.66,0,6],[-1,.40,.5,0,4]],20),intakeDuctMat,s*1.42,-.12,0);
+    // Inlets: square, raked, half the length of the aircraft, and faired into its side.
+    const box=add(loftFuselage([[-4.4,.62,.78,0,6],[-4.1,.70,.86,0,6],[0,.74,.88,0,6],[5,.66,.80,0,5],[7.4,.05,.10,0,3]],20),body,s*1.42,-.12,0);
+    add(loftFuselage([[-4.38,.60,.76,0,6],[-3.2,.52,.66,0,6],[-1,.40,.5,0,4],[-.6,.02,.02,0,2]],20),intakeDuctMat,s*1.42,-.12,0);
     const w=add(loftAerofoil([[1.2,-1.6,8.2,.060,.10],[2.4,-.8,7.2,.052,.08],[5.0,1.4,4.9,.045,.0],[7.6,3.6,2.9,.040,-.12],[8.2,4.2,2.2,.036,-.16]],'x'),wing,0,.52,0);w.scale.x=s;
-    const t=add(loftAerofoil([[1.3,7.6,4.2,.060,0],[2.8,8.7,3.2,.050,0],[4.6,10.1,1.9,.042,0]],'x',12),wing,0,-.1,0);t.scale.x=s;
-    const f=add(loftAerofoil([[.10,5.2,5.4,.070,0],[1.8,6.8,4.0,.058,0],[3.4,8.4,2.7,.048,0],[4.1,9.1,2.0,.042,0]],'y',16),wing,s*1.15,.75,0);f.rotation.z=s*-.10;
-    const n=buildNozzle(eGlowMat);n.position.set(s*.78,0,11.9);n.scale.setScalar(1.12);j.add(n);
+    const t=add(loftAerofoil([[1.3,7.6,4.2,.060,0],[2.8,8.7,3.2,.050,0],[4.6,10.1,1.9,.042,0]],'x',12),wing,0,-.1,0);t.scale.x=s;t.userData.apart='stab'+(s>0?'R':'L');
+    const f=add(loftAerofoil([[-.2,4.9,5.7,.070,0],[1.8,6.8,4.0,.058,0],[3.4,8.4,2.7,.048,0],[4.1,9.1,2.0,.042,0]],'y',16),wing,s*1.15,.75,0);f.rotation.z=s*-.10;
+    const n=buildNozzle(eGlowMat,eLinerMat,s>0?0:1);n.position.set(s*.78,0,11.9);n.scale.setScalar(1.12);j.add(n);
     const sh=new THREE.CylinderGeometry(.92,.90,1.7,20,1,true);sh.rotateX(Math.PI/2);add(sh,body,s*.78,0,11.4)}
   add(loftFuselage([[-8.2,.05,.03,0,2.2],[-7.4,.42,.26,.04,2.4],[-6.2,.50,.36,.06,2.6],[-4.8,.42,.24,.04,2.6],[-4.2,.26,.08,0,2.4]],16,true),enemyCanopyMat,0,.92,0);
   add(loftFuselage([[-5,.5,.12,0,2.8],[-2,.62,.24,0,3],[4,.6,.2,0,3],[9,.4,.08,0,2.8]],14,true),body,0,.98,0);
-  return finishCraft(j,2)}
+  return finishCraft(j,2,{breaks:apart=>wingBreaks({wing:4.4,tip:6.3,clear:7.3,fin:2.7,twin:true},{stab:pairOf(apart,'stab')}),wreck:[-3,4.2],engines:[_v3(.78,0,13),_v3(-.78,0,13)],...jetLosses('stab')})}
 // The bomber: a long slender swing-wing with four engines slung in pairs. It is drawn to the
 // aircraft's scale here, which is about 2.5 times life: 110 m.
 function createBomber(){
-  const j=new THREE.Group(),body=airframeMaterial(0x5a554c,{roughness:.6}),wing=airframeMaterial(0x4a463f,{roughness:.6});
+  const j=new THREE.Group(),body=paint(0x5a554c,.6),wing=paint(0x4a463f,.6);
   const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o};
   add(loftFuselage([[-17,.03,.03,-.1,2],[-16,.30,.28,-.08,2],[-14,.66,.62,0,2.1],[-11,.92,.92,.08,2.2],[-7,1.02,1.02,.10,2.3],[-2,1.10,1.02,.05,2.5],[4,1.08,.96,.05,2.5],[9,.88,.80,.14,2.3],[13,.52,.50,.26,2.1],[15.4,.18,.18,.34,2]],30,true),body);
   for(const s of [-1,1]){
     const w=add(loftAerofoil([[.6,-8.6,17.5,.055,-.05],[2.2,-6.0,14.0,.062,-.04],[3.8,-2.2,8.4,.075,0],[8,.9,5.6,.062,.05],[12.5,4.2,3.6,.052,.12],[15.4,6.3,2.2,.045,.18]],'x'),wing,0,-.05,0);w.scale.x=s;
-    const t=add(loftAerofoil([[.1,10.4,3.8,.055,0],[2.4,11.6,2.8,.048,0],[5.0,13.0,1.6,.042,0]],'x',12),wing,0,1.9,0);t.scale.x=s;
+    const t=add(loftAerofoil([[.1,10.4,3.8,.055,0],[2.4,11.6,2.8,.048,0],[5.0,13.0,1.6,.042,0]],'x',12),wing,0,1.9,0);t.scale.x=s;t.userData.apart='stab'+(s>0?'R':'L');
     add(loftFuselage([[-1.8,.98,.62,0,5],[-1.4,1.06,.70,0,5],[4,1.06,.70,0,4.6],[7.2,.98,.60,0,4]],22),body,s*2.75,-.92,0);
     add(loftFuselage([[-1.78,.96,.60,0,5],[-.6,.86,.52,0,5],[1.4,.6,.36,0,4]],22),intakeDuctMat,s*2.75,-.92,0);
-    for(const e of [-.5,.5]){const n=buildNozzle(eGlowMat);n.position.set(s*2.75+e,-.92,7.4);n.scale.setScalar(.62);j.add(n)}}
+    for(const e of [-.5,.5]){const n=buildNozzle(eGlowMat,eLinerMat,(s>0?2:0)+(e>0?1:0));n.position.set(s*2.75+e,-.92,7.4);n.scale.setScalar(.62);j.add(n)}}
   add(loftAerofoil([[.2,8.0,6.6,.070,0],[1.9,9.6,4.8,.060,0],[3.8,11.3,3.3,.050,0],[5.2,12.6,2.2,.042,0]],'y',18),wing,0,.45,0);
   add(loftFuselage([[-14.2,.05,.03,0,2.2],[-13.4,.40,.20,0,2.6],[-12.2,.46,.24,.02,2.8],[-11,.30,.10,0,2.6]],14,true),enemyCanopyMat,0,.72,0);
-  return finishCraft(j,3.4)}
-// A frigate, bow toward -z, waterline at y = 0. Flat-shaded, as a ship is built: plates.
-const shipPlate=(color,rough=.7)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:.2,envMapIntensity:.6,flatShading:true});
+  return finishCraft(j,3.4,{breaks:apart=>wingBreaks({wing:8.2,tip:12,clear:9.6,fin:3.2},{stab:pairOf(apart,'stab')}),wreck:[-7,6],engines:[-3.25,-2.25,2.25,3.25].map(x=>_v3(x,-.92,8.1)),...jetLosses('stab')})}
+// A frigate, bow toward -z, waterline at y = 0. It is so much bigger than an aircraft that its craft
+// unit is SHIP_UNIT metres, which makes its scars and its tears that much bigger too. What comes off
+// it: a radome or a launcher, then the mast, then the gun and the funnel.
+const SHIP_UNIT=2.5;
 function createFrigate(hull,deck,trim){
-  const j=new THREE.Group(),mh=shipPlate(hull),md=shipPlate(deck,.85),mt=shipPlate(trim),dark=shipPlate(0x15181b,.5);
+  const j=new THREE.Group(),mh=paint(hull,.7),md=paint(deck,.85),mt=paint(trim,.7),dark=paint(0x15181b,.5),apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
   const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
   // Hull: half-width at the deck and at the keel, and the deck's height, at each station.
   const S=[[-96,.3,.2,15],[-88,3.4,.8,13.6],[-74,7.4,2.6,12],[-52,10.6,6,10.6],[-20,12,9,9.6],[40,12,9.6,9.2],[78,11.2,8.8,9.2],[92,10.4,7.6,9.2]];
@@ -4168,21 +4485,31 @@ function createFrigate(hull,deck,trim){
   const slope=add(new THREE.CylinderGeometry(6.4,9,14,4),mh,0,32,-8);slope.rotation.y=Math.PI/4;                      // the mast's pyramid
   for(let k=0;k<4;k++){const a=k*Math.PI/2,p=box(dark,6,6,.5,Math.sin(a)*5.7,31.5,-8+Math.cos(a)*5.7);p.rotation.y=a}      // its radar faces
   add(new THREE.CylinderGeometry(.5,1,16,8),mt,0,46,-8);box(mt,9,.6,.6,0,48,-8);box(mt,6,.5,.5,0,44,-8);
-  const fun=box(mh,9,10,13,0,22,14);fun.rotation.x=-.08;box(dark,7,1.2,10,0,27.4,14.4);                              // funnel
-  const gun=add(new THREE.CylinderGeometry(3,4,4.4,8),mh,0,13.4,-60);gun.rotation.y=.39;const br=add(new THREE.CylinderGeometry(.35,.45,11,8),mt,0,14.2,-69);br.rotation.x=Math.PI/2-.12;
+  const fun=box(mh,9,10,13,0,22,14);fun.rotation.x=-.08;apart('funnel',fun,box(dark,7,1.2,10,0,27.4,14.4));                              // funnel
+  const gun=add(new THREE.CylinderGeometry(3,4,4.4,8),mh,0,13.4,-60);gun.rotation.y=.39;const br=add(new THREE.CylinderGeometry(.35,.45,11,8),mt,0,14.2,-69);br.rotation.x=Math.PI/2-.12;apart('gun',gun,br);
   box(mt,9,1.6,13,0,11.4,-42);for(let a=0;a<4;a++)for(let b=0;b<2;b++)box(dark,1.8,.3,2.3,-3+2*a,12.3,-45+5*b);           // launch cells
-  for(const s of [-1,1]){const l=box(mt,2.4,2.4,9,s*6,19.4,26);l.rotation.y=s*.5;add(new THREE.SphereGeometry(2.1,12,8),mt,s*6.6,20.4,-4)}
-  return finishCraft(j,1)}
-// A template is built the first time its type is wanted, and at load for any the first mission
-// needs; `clone` shares its geometry and materials.
-const craftTemplates={},CRAFT={
-  fighter:()=>enemyJetTemplate,interceptor:createInterceptor,bomber:createBomber,
+  for(const s of [-1,1]){const n=s>0?'R':'L',l=box(mt,2.4,2.4,9,s*6,19.4,26);l.rotation.y=s*.5;apart('launcher'+n,l);apart('dome'+n,add(new THREE.SphereGeometry(2.1,12,8),mt,s*6.6,20.4,-4))}
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],stages:[[],[['dome','launcher']],[['mast']],[['gun'],['funnel']]],loose:['dome','launcher','mast','gun','funnel'],big:['mast','gun','funnel','launcherR','launcherL','domeR','domeL'],
+    breaks:p=>[{name:'mast',out:_v3(0,1,0),spars:1,f:(x,y,z)=>y-16.4+.25*RAG(x*4+z*4,2)},{name:'gun',whole:[p.gun],mark:burnt(0,11.6,-60,1)},{name:'funnel',whole:[p.funnel],mark:burnt(0,17.2,14,1.6)},
+      ...[1,-1].flatMap(d=>{const n=d>0?'R':'L';return[{name:'launcher'+n,side:d,whole:[p['launcher'+n]],mark:burnt(d*6,18.4,26,.8)},{name:'dome'+n,side:d,whole:[p['dome'+n]],mark:burnt(d*6.6,17.6,-4,.3)}]})]})}
+// A shape is built and cut up the first time its type is wanted (readyCraft, before a flight), and each
+// craft flies a clone of it, which shares its geometry but wears a skin of its own to be scarred on.
+// A clone goes to the next of its type once the body it was in has left the scene.
+const craftShapes={},craftHurts={},CRAFT={
+  fighter:()=>createEnemyJet(),interceptor:createInterceptor,bomber:createBomber,
   frigate:()=>createFrigate(0x5b5f58,0x3f423d,0x6d6a5e),ally:()=>createFrigate(0x76838e,0x525c64,0xa2adb6),
   // The ace flies the fighter's airframe in black, with a gold fin and canards.
-  ace:()=>{const j=enemyJetTemplate.clone(),paint=new Map([[eBMat,airframeMaterial(0x17191c,{roughness:.42})],[eWMat,airframeMaterial(0x1f2226,{roughness:.42})]]),gold=airframeMaterial(0xd79a1e,{roughness:.4});
-    j.traverse(o=>{if(!o.isMesh)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox,accent=o.material===eWMat&&b.max.x<5||o.material===eBMat&&b.max.y>4;
-      o.material=accent?gold:paint.get(o.material)||o.material});return j}};
-function craft(name){return (craftTemplates[name]||(craftTemplates[name]=CRAFT[name]())).clone()}
+  ace:()=>createEnemyJet({body:[0x17191c,.42],wing:[0x1f2226,.42],accent:[0xd79a1e,.4]})};
+const shapeOf=name=>craftShapes[name]||(craftShapes[name]=CRAFT[name]());
+// What the game moves is a group that stays the same object for the craft's life, because sounds,
+// missiles and the HUD hold it; the model in it is only lent. `hurt` is its damage.
+function craft(name){
+  const shape=shapeOf(name),list=craftHurts[name]||(craftHurts[name]=[]);let h=list.find(h=>h.body===h.model||!h.body.parent);
+  if(!h){const model=shape.model.clone(),scars=newScars(),skin=skinFrom(shape.skin,scars);
+    model.traverse(m=>{if(m.isMesh&&m.material.scars)m.material=skin});h=new Hurt(model,shape,scars,shape.scale);list.push(h)}
+  const body=new THREE.Group();body.add(h.model);h.body=body;h.reset(hurtRnd()<.5?1:-1);body.hurt=h;return body}
+function readyCraft(names){for(const n of new Set(names))shapeOf(n)}
 
 /* ═══════════════════ OBJECT POOLS ═══════════════════ */
 // The cannon is modelled on the M61 rotary cannon fighters carry: about 6,000 rounds a
@@ -4441,7 +4768,7 @@ asEffect(smokeParticleBatch.mesh,FX_SMOKE);asEffect(fireParticleBatch.mesh);
 // does not draw it out. `streakT` draws it out by that many seconds of its own velocity;
 // `streak` by a fixed length. The rest are how it changes over its life (updateParticles).
 for(let i=0;i<MAX_PARTICLES;i++)freeParticles.push({position:new THREE.Vector3(),velocity:new THREE.Vector3(),carry:new THREE.Vector3(),streak:new THREE.Vector3(),color:new THREE.Color(),
-  opacity:0,scale:1,hashSeed:0,life:0,maxLife:1,size:1,type:'fire',isTrail:false,emitter:null,camD2:0,
+  opacity:0,scale:1,hashSeed:0,life:0,maxLife:1,size:1,type:'fire',isTrail:false,emitter:null,from:null,camD2:0,
   drag:0,lift:0,grow:0,alpha:1,hold:1,fadeIn:0,erode:0,heat:0,heat0:0,burn:1,wear:0,streakT:0});
 // The reserve alone is not enough: cannon hit sparks and one explosion can use it up, and the
 // next kill then came out thin. So a request that is not a trail and finds the pool empty takes
@@ -4458,7 +4785,7 @@ function spawnP(emitter,pos,vel,life,color,size,type='fire'){emitter.requested++
   const smoke=type==='smoke';
   p.position.copy(pos);p.velocity.copy(vel);p.life=life;p.maxLife=life;p.size=size;p.type=type;
   p.color.set(color);p.scale=size;p.hashSeed=Math.random()*6.2832;p.isTrail=isTrail;p.emitter=emitter;
-  p.carry.set(0,0,0);p.streak.set(0,0,0);p.streakT=0;p.heat=p.heat0=0;p.burn=1;p.erode=0;p.wear=smoke?.5:0;p.hold=1;p.fadeIn=0;
+  p.from=null;p.carry.set(0,0,0);p.streak.set(0,0,0);p.streakT=0;p.heat=p.heat0=0;p.burn=1;p.erode=0;p.wear=smoke?.5:0;p.hold=1;p.fadeIn=0;
   p.drag=smoke?1.2:3.7;p.lift=smoke?15:0;p.grow=smoke?2:-.7;p.alpha=p.opacity=smoke?.4:1;
   if(isTrail)activeTrailParticles++;activeParticles.push(p);return p}
 function releaseParticle(index){const p=activeParticles[index],last=activeParticles.pop();if(index<activeParticles.length)activeParticles[index]=last;
@@ -4469,7 +4796,7 @@ function writeParticleBatch(batch,particles){
   batch.mesh.count=particles.length;
   for(let i=0;i<particles.length;i++){const p=particles[i];
     particleMatrix.makeScale(p.scale,p.scale,p.scale).setPosition(p.position);batch.mesh.setMatrixAt(i,particleMatrix);
-    batch.colors.setXYZ(i,p.color.r,p.color.g,p.color.b);batch.opacities.setX(i,p.opacity);batch.hashSeeds.setX(i,p.hashSeed);
+    batch.colors.setXYZ(i,p.color.r,p.color.g,p.color.b);batch.opacities.setX(i,p.from?p.opacity*puffAside(p):p.opacity);batch.hashSeeds.setX(i,p.hashSeed);
     if(p.streakT>0)p.streak.copy(p.velocity).multiplyScalar(p.streakT);
     batch.streaks.setXYZ(i,p.streak.x,p.streak.y,p.streak.z);batch.looks.setXY(i,p.heat,p.erode)}
   if(particles.length){batch.mesh.instanceMatrix.needsUpdate=true;
@@ -4482,6 +4809,14 @@ function writeParticleBatch(batch,particles){
 // reshuffled the order, which is what made trails flicker. Fire is additive, so its order
 // does not matter and it is left alone.
 const farToNear=(a,b)=>b.camD2-a.camD2;
+// A damaged craft's trail is made to be seen from 1 km, and in a chase it would hide the craft from
+// whoever is shooting at it. So a puff lying between the camera and the craft that left it (`from`)
+// is not drawn over it: the test is how far the puff passes from its middle, seen from here.
+const _puffRay=new THREE.Vector3(),_puffAt=new THREE.Vector3();
+function puffAside(p){if(!p.from.alive)return 1;
+  _puffRay.copy(p.from.mesh.position).sub(camera.position);const far=_puffRay.length();_puffRay.divideScalar(far||1);
+  const near=_puffAt.copy(p.position).sub(camera.position).dot(_puffRay);if(near<=1||near>=far)return 1;
+  const k=far/near,off=Math.sqrt(Math.max(p.camD2-near*near,0))*k,r=p.scale*k;return THREE.MathUtils.smoothstep(off,.6*r,r+16)}
 function syncParticleBatches(){
   smokeRenderParticles.length=0;fireRenderParticles.length=0;
   for(const p of activeParticles){if(p.type==='smoke')smokeRenderParticles.push(p);
@@ -4495,10 +4830,11 @@ function resetParticlePool(){while(activeParticles.length){const p=activeParticl
   activeTrailParticles=0;smokeParticleBatch.mesh.count=0;fireParticleBatch.mesh.count=0}
 
 /* ═══════════════════ DEBRIS POOL ═══════════════════ */
-// What comes off an aircraft that blows up. MAX_DEBRIS torn plates of skin, and WRECK_SETS sets
-// of the enemy's own parts - nose, both wings, tail with its fin - so that what falls out of
-// the fireball is recognisably the aircraft that went into it. Some pieces burn as they fall.
-const MAX_DEBRIS=30,WRECK_SETS=3,debrisPool=[],wreckPool=[];
+// What comes off an aircraft. MAX_DEBRIS torn plates of skin, and MAX_PARTS that can be any of the
+// parts the models are cut into (breakUp): one that is shot off, or, when an aircraft blows up,
+// its nose, wings, tail and fins, so that what falls out of the fireball is the aircraft that went
+// into it, scars and all. Some pieces burn as they fall.
+const MAX_DEBRIS=30,MAX_PARTS=30,debrisPool=[],partPool=[];
 // A plate with a torn outline, creased across the middle: a fan of triangles about its centre,
 // with a second set facing the other way.
 function tornPlate(seed){let rng=seed;const rnd=()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296};
@@ -4511,22 +4847,21 @@ function tornPlate(seed){let rng=seed;const rnd=()=>{rng=(rng*1664525+1013904223
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos.concat(pos),3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv.concat(uv),2));g.setIndex(idx);g.computeVertexNormals();return g}
 const debrisGeos=[11,23,37,58].map(tornPlate);
-// Burnt versions of the skins they come from.
-const burntSkin=airframeMaterial(0x2a201c,{roughness:.8}),burntWing=airframeMaterial(0x3a241e,{roughness:.7}),burntGrey=airframeMaterial(0x4a4d50,{roughness:.7});
-function addPiece(pool,mesh){mesh.visible=false;mesh.userData={active:false,vel:new THREE.Vector3(),rotVel:new THREE.Vector3(),life:0,burn:0,smokeT:0,drag:.4,bounce:true};
+// Burnt versions of the skins the plates come from.
+const burntSkin=airframeMaterial(0x2a201c,{roughness:.8}),burntGrey=airframeMaterial(0x4a4d50,{roughness:.7});
+function addPiece(pool,mesh){mesh.visible=false;mesh.userData={active:false,vel:new THREE.Vector3(),rotVel:new THREE.Vector3(),life:0,burn:0,smokeT:0,drag:.4,fall:50,part:false,big:false,engine:false};
   scene.add(mesh);pool.push(mesh)}
 for(let i=0;i<MAX_DEBRIS;i++)addPiece(debrisPool,new THREE.Mesh(debrisGeos[i%debrisGeos.length],burntSkin));
-// The parts are cut from the same sections as createEnemyJet's fuselage; the wing and fin are its own.
-const wreckGeos=(()=>{const [wing,fin]=enemyWreckGeos;
-  const nose=loftFuselage([[-11.5,.03,.03,0,2],[-9.4,.5,.46,0,2.1],[-6,.98,.86,.06,2.5],[-4.2,1.14,.96,.08,2.7],[-2,1.3,1,.05,2.9],[-1.2,1.0,.6,.1,2.9]],16,true);
-  const tail=loftFuselage([[2.2,.9,.5,.1,3],[3,1.44,1,-.02,3],[5.6,1.36,.96,0,2.8],[8,1.26,.96,.02,2.6],[11.2,1,.9,.03,2.4]],16,true);
-  return{nose,tail,wing,fin}})();
-for(let s=0;s<WRECK_SETS;s++){
-  const nose=new THREE.Mesh(wreckGeos.nose,burntSkin),wL=new THREE.Mesh(wreckGeos.wing,burntWing),wR=wL.clone(),tail=new THREE.Mesh(wreckGeos.tail,burntSkin);
-  const fin=new THREE.Mesh(wreckGeos.fin,burntSkin);fin.position.y=.62;tail.add(fin);wR.scale.x=-1;
-  // Each turns about its own middle rather than the aircraft's.
-  for(const [m,x,z] of [[nose,0,-6],[wL,5,1],[wR,-5,1],[tail,0,7]]){const piece=new THREE.Group();m.position.set(-x,0,-z);piece.add(m);
-    piece.scale.setScalar(2);addPiece(wreckPool,piece);piece.userData.at=new THREE.Vector3(x*2,0,z*2);piece.userData.engine=m===tail}}
+for(let i=0;i<MAX_PARTS;i++)addPiece(partPool,new THREE.Mesh(debrisGeos[0],burntSkin));
+// Each kind of skin has FALLEN_SKINS more for what falls to wear, by turns, so that a part keeps its
+// scars while the aircraft it came off gets more.
+const FALLEN_SKINS=12,fallenSkins=new Map();
+function fallenSkin(look){let f=fallenSkins.get(look);if(!f)fallenSkins.set(look,f={skins:Array.from({length:FALLEN_SKINS},()=>skinFrom(look,newScars())),next:0});
+  return f.skins[f.next++%FALLEN_SKINS]}
+// All of them made and compiled now, or the first good burst of a fight would stop to do it.
+{const all=new THREE.Group(),{piece}=shapeOf('fighter').parts.wingR,wear=m=>all.add(new THREE.Mesh(piece,m));
+  for(const look of [craftSkin,shipSkin,...Object.values(hangar).map(a=>a.shape.parts.wingR.look)]){fallenSkin(look);fallenSkins.get(look).skins.forEach(wear)}
+  [nozzleDeadMat,burntSkin,burntGrey,enemyCanopyMat,eLinerMat,eGlowMat].forEach(wear);renderer.setRenderTarget(sceneRT);renderer.compile(all,camera,scene);renderer.setRenderTarget(null)}
 const _dbgV=new THREE.Vector3(),NO_CARRY=new THREE.Vector3(),DEBRIS_SMOKE_RATE=12;
 function throwPiece(d,carry,spread,life,burn){const u=d.userData;
   randomDirection(u.vel).multiplyScalar(spread*(.35+Math.random()*.65));u.vel.y+=spread*.3;u.vel.add(carry);
@@ -4534,13 +4869,29 @@ function throwPiece(d,carry,spread,life,burn){const u=d.userData;
 function spawnDebris(pos,count,carry=NO_CARRY,skin=burntSkin){for(let i=0;i<count;i++)for(const d of debrisPool)if(!d.userData.active){
   d.position.copy(pos);randomDirection(d.rotation);d.scale.setScalar(1+Math.random()*2.2);d.material=skin;
   throwPiece(d,carry,130,2+Math.random()*2.5,i%2?0:.6+Math.random());break}}
-// The aircraft comes apart: the first free set of parts leaves from where each one was on it.
-function spawnWreck(e){for(let s=0;s<WRECK_SETS;s++){const set=wreckPool.slice(s*4,s*4+4);if(set.some(d=>d.userData.active))continue;
-  for(const d of set){const u=d.userData;d.position.copy(u.at).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);d.quaternion.copy(e.mesh.quaternion);
-    throwPiece(d,e.velocity,45,14,u.engine?14:Math.random()<.4?2.5:0);u.rotVel.multiplyScalar(.6);u.drag=.25}return}}
+// A part of an aircraft comes off: the very triangles that are missing from it afterwards, from
+// where they were. It leaves at the aircraft's own velocity, thrown outwards at `push` m/s, and the
+// air stops it, so it falls behind what it came off. `whole` is with its own end still on it.
+const _partOut=new THREE.Vector3(),PART_COOL=2.6;
+function throwPart(h,name,whole,vel,{push=16,life=9,drag=.9,fall=40,burn=1.5,char=0}={}){
+  const d=partPool.find(d=>!d.userData.active);if(!d)return null;const P=h.shape.parts[name],u=d.userData;
+  d.material=fallenSkin(P.look);const S=d.material.scars,from=h.uniforms,n=from.uScarCount.value;S.uScarCount.value=n;S.uChar.value=char;
+  for(let i=0;i<n;i++){S.uScars.value[i].copy(from.uScars.value[i]);S.uScarMore.value[i].copy(from.uScarMore.value[i])}
+  d.geometry=whole?P.whole:P.piece;d.scale.setScalar(h.scale);d.quaternion.copy(h.body.quaternion);h.place(P.at,d.position);
+  _partOut.set(P.side||hurtRnd()-.5,.5+hurtRnd()*.5,.2).normalize().applyQuaternion(d.quaternion);
+  u.vel.copy(vel).addScaledVector(_partOut,push*(.7+.6*hurtRnd()));u.rotVel.set(2+hurtRnd()*4,(hurtRnd()-.5)*4,-(P.side||1)*(2+hurtRnd()*5));
+  u.part=u.active=d.visible=true;u.big=d.geometry.boundingSphere.radius*h.scale>5;u.engine=!!P.engine;u.life=life;u.drag=drag;u.fall=fall;u.burn=burn;u.smokeT=0;return d}
+// It comes apart: every big part it still has, away from its middle. The one with the engine in it
+// burns all the way down.
+function burstApart(h,vel){const parts=h.shape.parts;
+  for(const name of h.shape.big){if(h.lost.has(name))continue;
+    const d=throwPart(h,name,h.lose(name,3),vel,{push:0,life:14,drag:.25,fall:50,burn:parts[name].engine?14:hurtRnd()<.4?2.5:0,char:.55+.3*hurtRnd()});if(!d)continue;
+    _partOut.copy(parts[name].at).normalize().applyQuaternion(h.body.quaternion);const u=d.userData;
+    randomDirection(_dbgV);u.vel.addScaledVector(_partOut,18+hurtRnd()*18).addScaledVector(_dbgV,12+hurtRnd()*12);u.vel.y+=13;randomDirection(u.rotVel).multiplyScalar(1.2+hurtRnd()*4)}
+  h.torn()}
 
 function randomDirection(out){const z=Math.random()*2-1,a=Math.random()*Math.PI*2,r=Math.sqrt(1-z*z);return out.set(r*Math.cos(a),r*Math.sin(a),z)}
-const _xDir=new THREE.Vector3(),_xPos=new THREE.Vector3(),_xStill=new THREE.Vector3(),SOOT=0x35302c;
+const _xDir=new THREE.Vector3(),_xPos=new THREE.Vector3(),_xSide=new THREE.Vector3(),_xStill=new THREE.Vector3(),SOOT=0x35302c;
 // An explosion of `count` (55 an aircraft, 18 a missile on a hillside), about R metres across
 // when it has spread. A flash and a glow; burning puffs thrown outwards that drag stops and
 // that cool into the cloud of soot they leave; sparks; and wreckage from anything big. `carry`
@@ -4594,18 +4945,30 @@ function emitHit(pos,from,carry){let p;
 // thin pale streak (fuel, coolant) and becomes a broad black one, with flame at its root for
 // the last third, so how close an enemy is to going down can be read from a kilometre away.
 // Puffs leave at a steady rate and are drawn out along the path to meet each other, however
-// fast the aircraft. `a.woundT` is the aircraft's own clock for it. The chase camera flies
-// through the player's, 46 m behind the tail, so those are smaller, closer together, and gone
-// soon after they pass it.
-const WOUND_ENEMY={rate:15,size:1,life:1,aft:18},WOUND_BIG={rate:15,size:2,life:1.3,aft:24},WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
-function emitWound(a,mesh,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
-  a.woundT=(a.woundT||0)+dt*look.rate;const h=(hurt-.1)/.9;let p;
-  while(a.woundT>=1){a.woundT-=1;
-    _xPos.set((Math.random()-.5)*2,.5+Math.random(),look.aft).applyQuaternion(mesh.quaternion).add(mesh.position).addScaledVector(vel,-a.woundT/look.rate);
-    randomDirection(_xDir).multiplyScalar(2+4*h);
-    if(p=spawnP(emitters.wound,_xPos,_xDir,(.9+2.6*h)*look.life,0xffffff,(1.3+2.7*h)*look.size*(.85+Math.random()*.3),'smoke')){
-      p.color.lerpColors(_woundPale,_woundBlack,Math.min(1,h*1.35));p.carry.copy(vel).multiplyScalar(.12);p.drag=1.5;p.lift=2+4*h;p.grow=2.4;p.alpha=.28+.62*h;p.hold=1.5;p.wear=.7;
-      p.streak.copy(vel).multiplyScalar(1.8/look.rate);if(h>.62){p.heat0=.7+(h-.62)*1.6;p.burn=(.1+.12*(h-.62)/.38)/look.life}}}}
+// fast the aircraft. `a.woundT` is the aircraft's own clock for it. They leave from where it is hurt
+// (Hurt.source), or, if nothing has marked it, `aft` metres behind its middle, and `drift` carries
+// them out past the broken wing: so a dying enemy's smoke stands beside it in a tail chase and not in
+// front. An enemy's are big enough to tell the stages apart at 1 km. The chase camera flies through the
+// player's, 46 m behind the tail, so those are smaller, closer together, and gone soon after they
+// pass it.
+const WOUND_ENEMY={rate:15,size:2.4,life:1,aft:18,drift:46,alpha:.4,swell:4},WOUND_BIG={rate:15,size:3.4,life:1.3,aft:24,drift:60,alpha:.4,swell:4},WOUND_SHIP={...WOUND_BIG,drift:0,spread:true},
+  WOUND_PLAYER={rate:36,size:.4,life:.3,aft:21,drift:0,alpha:.28,swell:0,engine:true},_woundPale=new THREE.Color(0xb4b6b8),_woundBlack=new THREE.Color(0x24201d);
+function emitWound(a,h,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
+  a.woundT=(a.woundT||0)+dt*look.rate;const k=(hurt-.1)/.9;let p;
+  while(a.woundT>=1){a.woundT-=1;const from=h.source(look,a.puffs=(a.puffs||0)+1);
+    if(from)h.place(from,_xPos);else _xPos.set((Math.random()-.5)*2,.5+Math.random(),look.aft).applyQuaternion(h.body.quaternion).add(h.body.position);
+    _xPos.addScaledVector(vel,-a.woundT/look.rate);randomDirection(_xDir).multiplyScalar(2+4*k);
+    if(from&&look.drift)_xDir.addScaledVector(_xSide.set(Math.sign(from.x),0,0).applyQuaternion(h.body.quaternion),look.drift*k);
+    if(p=spawnP(emitters.wound,_xPos,_xDir,(.9+2.6*k)*look.life,0xffffff,(1.3+2.7*k+look.swell*Math.max(0,k-.6))*look.size*(.85+Math.random()*.3),'smoke')){
+      p.color.lerpColors(_woundPale,_woundBlack,Math.min(1,k*1.35));p.carry.copy(vel).multiplyScalar(.12);p.drag=1.5;p.lift=2+4*k;p.grow=2.4;p.alpha=look.alpha+(.9-look.alpha)*k;p.hold=1.5;p.wear=.7;p.from=a===player?null:a;
+      p.streak.copy(vel).multiplyScalar(1.8/look.rate);if(k>.62){p.heat0=.7+(k-.62)*1.6;p.burn=(.1+.12*(k-.62)/.38)/look.life}}}}
+// Flame from `at` on it, `rate` tongues a second about `size` metres across, streaming back.
+const FLAME_COLORS=[0xff7a18,0xffb040,0xff5a10];
+function emitFlame(a,h,at,vel,rate,size,dt){let p;
+  for(a.flameT=(a.flameT||0)+dt*rate;a.flameT>=1;a.flameT--){
+    h.place(at,_xPos).addScaledVector(vel,-dt*Math.random());randomDirection(_xDir).multiplyScalar(7);
+    if(p=spawnP(emitters.wound,_xPos,_xDir,.12+Math.random()*.2,FLAME_COLORS[Math.floor(Math.random()*3)],size*(.6+Math.random()*.8))){
+      p.carry.copy(vel);p.drag=1.2;p.color.multiplyScalar(1.6)}}}
 
 const speedLines=[];for(let i=0;i<80;i++){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));const m=fxCloudAware(new THREE.LineBasicMaterial({color:0xaaddff,transparent:true,opacity:.3,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));const l=asEffect(new THREE.Line(g,m));l.visible=false;l.userData={active:false,life:0};scene.add(l);speedLines.push(l)}
 
@@ -4726,7 +5089,7 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
   const hp=40+type.hp+(wc.hpBonus||0);
   // Spawn pointing at the player, wings level, so the first thing it does is not a turn.
   _eLook.lookAt(m.position,playerJet.position,_axisY);m.quaternion.setFromRotationMatrix(_eLook);
-  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:newContrail(),
+  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,hurt:m.hurt,alive:true,woundT:0,contrail:newContrail(),
     aggression,skill,baseSpeed,currentSpeed:baseSpeed,speedCmd:baseSpeed,rollRate:0,
     turnMax:ENEMY_TURN_MAX*Math.min((.7+.25*skill)*type.turn,.985),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill)*type.roll,
     flares:type.flares,flareCooldown:0,flareReact:0,
@@ -5152,7 +5515,7 @@ function updatePlayer(dt){
   const tvAngle=THREE.MathUtils.clamp(-player.pitchRate*0.5,-.35,.35);
   // The flaps of each nozzle turn together to vector the jet, and open out for the burner.
   for(const n of playerJet.userData.nozzles){n.node.rotation.x=tvAngle;for(const [f,s] of n.flaps)f.rotation.x=s*(.24-.17*burn)}
-  for(const m of playerJet.userData.plumes){m.visible=lit;m.rotation.x=tvAngle;m.scale.set(m.userData.wide,m.userData.high,(3.2+7.8*burn)*flick)}
+  for(const [i,m] of playerJet.userData.plumes.entries()){m.visible=lit&&i!==jetHurt.engineOut;m.rotation.x=tvAngle;m.scale.set(m.userData.wide,m.userData.high,(3.2+7.8*burn)*flick)}
   // The control surfaces follow the stick faster than the jet answers them, and droop or spread as
   // it pulls or slows.
   {const k=smoothT(14,dt),s=player.stick||(player.stick={pitch:0,roll:0,yaw:0,pull:0,brake:0});
@@ -5227,11 +5590,9 @@ function updatePlayer(dt){
     ar[0]=off.x;ar[1]=off.y;ar[2]=off.z;ar[3]=end.x;ar[4]=end.y;ar[5]=end.z;sl.geometry.attributes.position.needsUpdate=true;
     sl.userData.active=true;sl.userData.life=.12+Math.random()*.1;sl.material.opacity=.25*player.throttle;sl.visible=true;break}
 
-  // Damage smoke, then fire, thickening from 70 hp down.
-  WOUND_PLAYER.aft=(plane.length-plane.cg)*AIR_M*JET_SCALE-4;emitWound(player,playerJet,player.velocity,(70-player.hp)/70,dt,WOUND_PLAYER);
   // Vapour off the wingtips above 3 g, thickening to 7: puffs 30 a second, each drawn out to the next.
   if(gForce>3){player.vapourT=(player.vapourT||0)+dt*30;const pull=Math.min((gForce-3)/4,1);
-    while(player.vapourT>=1){player.vapourT-=1;for(const side of [-1,1]){
+    while(player.vapourT>=1){player.vapourT-=1;for(const side of [-1,1]){if(jetHurt.lost.has(side>0?'tipR':'tipL'))continue;
       _tmpV1.copy(plane.tip).multiplyScalar(JET_SCALE);_tmpV1.x*=side;_tmpV1.applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(player.velocity,-player.vapourT/30);
       const p=spawnP(emitters.vapour,_tmpV1,_xStill,.3+.5*pull,0xf4f6fa,.35+.35*pull,'smoke');
       if(p){p.alpha=.25+.45*pull;p.lift=0;p.grow=2.5;p.streak.copy(player.velocity).multiplyScalar(2/30)}}}}
@@ -5411,7 +5772,7 @@ function startMission(def){
   mission={def,phase:-1,state:'intro',t:3.2,time:0,queue:[],delay:0,ally:null,lost:0,rearm:0};
   playerJet.position.y=900;player.prevPosition.copy(playerJet.position);
   player.throttle=.6;player.velocity.set(0,0,-commandedSpeed()).applyQuaternion(playerJet.quaternion);
-  if(def.ally){const p=findSea(0,0,500),m=craft('ally');placeShip(m,p);scene.add(m);mission.ally={mesh:m,alive:true,hp:100,name:def.ally,woundT:0,velocity:new THREE.Vector3()}}
+  if(def.ally){const p=findSea(0,0,500),m=craft('ally');placeShip(m,p);scene.add(m);mission.ally={mesh:m,hurt:m.hurt,alive:true,hp:100,hpMax:100,name:def.ally,woundT:0,velocity:new THREE.Vector3()}}
   say(def.name,def.phases[0].say,3.2)}
 // The banner: a title and a line under it.
 let bannerSub='';
@@ -5442,7 +5803,7 @@ function runMission(dt){
   // player with nothing but the gun for as long as it lasts: an all but empty rack gets a missile
   // back every REARM seconds.
   if(player.missileAmmo<2){if((m.rearm+=dt)>=REARM){m.rearm=0;player.missileAmmo++}}else m.rearm=0;
-  if(m.ally){if(m.ally.alive&&insideShip(m.ally.mesh))player.hp=0;m.ally.mesh.position.y=WATER_LEVEL+.35*Math.sin(gameTime*.7);if(m.ally.alive)emitWound(m.ally,m.ally.mesh,NO_CARRY,(100-m.ally.hp)/100,dt,WOUND_BIG)}
+  if(m.ally){if(m.ally.alive&&insideShip(m.ally.mesh))player.hp=0;m.ally.mesh.position.y=WATER_LEVEL+.35*Math.sin(gameTime*.7)}
   if(m.state==='fight'){
     if(m.queue.length&&(m.delay-=dt)<=0&&missionSpawn(m.queue[0])){m.queue.shift();m.delay=.35}
     if(!m.queue.length&&!enemies.length&&!missilePool.some(k=>k.userData.active&&k.userData.isEnemy&&k.userData.tracking&&k.userData.target===m.ally&&m.ally)){
@@ -5454,7 +5815,7 @@ function runMission(dt){
     nextPhase()}
 }
 // A bomber's missile has reached the ship.
-function hitAlly(at){const s=mission.ally;s.hp-=40;spawnExplosion(at,60,emitters.explosion);snd.explosion(at,1.2);shakeFrom(at,1);
+function hitAlly(at,vel){const s=mission.ally;s.hp-=40;s.hurt.hit(at,vel,40);s.hurt.blown=true;spawnExplosion(at,60,emitters.explosion);snd.explosion(at,1.2);shakeFrom(at,1);
   if(s.hp>0){say(`${s.name} IS HIT`,s.hp>40?'SHE CAN TAKE ONE MORE':'THE NEXT ONE WILL SINK HER',2.6);return}
   s.hp=0;s.alive=false;blowUp(s.mesh,NO_CARRY,80,4);sinkShip(s.mesh);endGame('lost')}
 // How the mission came out, 1 to 3.
@@ -5490,7 +5851,7 @@ function updateEnemies(dt){
         e.flareCooldown=FLARE_ENEMY_INTERVAL}}
 
     // A bomber and a ship have their own business (flyBomber, sailShip), not a dogfight's.
-    if(type.act){type.act(e,dt,dist,toPN);emitWound(e,e.mesh,e.velocity,1-e.hp/e.hpMax,dt,WOUND_BIG);
+    if(type.act){type.act(e,dt,dist,toPN);
       if(e.left){e.alive=false;scene.remove(e.mesh);enemies.splice(i,1)}continue}
 
     // Hits during cooldown remain queued for the next available evade.
@@ -5593,10 +5954,9 @@ function updateEnemies(dt){
     }
 
     flyEnemy(e,_eTarget,dt,turnRate);
-    emitWound(e,e.mesh,e.velocity,1-e.hp/e.hpMax,dt,WOUND_ENEMY);
-    // Exhaust trail
-    if(Math.random()<.3){const ep=e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(16));
-      spawnP(emitters.enemyExhaust,ep,_eFwd.clone().multiplyScalar(-15),.2+Math.random()*.3,0xff6600,.3+Math.random()*.6)}
+    // Exhaust, out of whichever of its engines still runs.
+    if(Math.random()<.3){const n=e.hurt.shape.engines,i=Math.floor(Math.random()*n.length),ep=e.hurt.place(n[i],new THREE.Vector3());
+      if(i!==e.hurt.engineOut)spawnP(emitters.enemyExhaust,ep,_eFwd.clone().multiplyScalar(-15),.2+Math.random()*.3,0xff6600,.3+Math.random()*.6)}
     if(dist>2800&&e.state!=='inbound')transitionEnemy(e,'inbound')}
   // How fast each one is moving this frame, which the gunsight leads by.
   if(dt>0)for(const e of enemies)if(e.alive)e.velocity.subVectors(e.mesh.position,e.prevPosition).divideScalar(dt);
@@ -5657,18 +6017,49 @@ function later(t,f){timers.push({t,f})}
 function runTimers(dt){for(let i=timers.length-1;i>=0;i--)if((timers[i].t-=dt)<=0){const f=timers[i].f;timers.splice(i,1);f()}}
 // A ship that has been sunk settles by the stern, burning, for HULK_TIME.
 const hulks=[],HULK_TIME=26;
-function sinkShip(mesh){hulks.push({mesh,t:0,woundT:0,vel:new THREE.Vector3()})}
+function sinkShip(mesh){const {hurt}=mesh;for(const [name,whole] of hurt.setStage(3,0))throwPart(hurt,name,whole,NO_CARRY,{push:26});burstApart(hurt,NO_CARRY);hulks.push({mesh,hurt,t:0,woundT:0,alive:false,vel:new THREE.Vector3()})}
 function updateHulks(dt){for(let i=hulks.length-1;i>=0;i--){const k=hulks[i];k.t+=dt;const u=k.t/HULK_TIME;
   k.mesh.position.y=WATER_LEVEL-46*u*u;k.mesh.rotateX(.012*dt*(1+u));k.mesh.rotateZ(.008*dt);
-  if(u<.75)emitWound(k,k.mesh,k.vel,1,dt,WOUND_BIG);
+  k.hurt.uniforms.uChar.value=Math.min(1.6*u,.75);k.hurt.update(dt,Infinity,true);
+  if(u<.75)emitWound(k,k.hurt,k.vel,1,dt,WOUND_SHIP);
   if(u>=1){scene.remove(k.mesh);hulks.splice(i,1)}}}
 // The blasts that go through anything big, one after another along its length.
 function blowUp(mesh,vel,half,n){const at=mesh.position.clone(),q=mesh.quaternion.clone(),v=vel.clone();
   for(let i=1;i<=n;i++)later(i*.28,()=>{const p=new THREE.Vector3((Math.random()-.5)*14,6,(Math.random()-.5)*2*half).applyQuaternion(q).add(at).addScaledVector(v,i*.28);
     spawnExplosion(p,40,emitters.explosion,v);snd.explosion(p,.9);shakeFrom(p,1)})}
 
+// What each craft shows of what has happened to it since the last frame, once everything that can hurt
+// it has run: its skin, what comes off it, and what it trails, from a thin pale streak to a black
+// one with flame at the breaks and out of a dead engine. Under 20 pixels across at 1 km, an
+// aircraft is too small to show a missing wing, so from there it is the trail that says how badly
+// it is hurt. `f` is the share of its hit points it has left, `down` how many have gone.
+const FLAME_BIG=2.4;
+function showDamage(a,h,vel,f,down,dt,look){
+  const stage=damageStage(f),was=h.stage,k=h.scale/2;
+  for(const [name,whole] of h.setStage(stage,down))throwPart(h,name,whole,vel,stage>1?{burn:2.5}:{});
+  if(stage>was)spawnDebris(h.body.position,stage>2?2:1,vel,a===player?burntGrey:burntSkin);
+  h.update(dt,down,stage>2);
+  if(a===player)return;
+  const out=stage>2?h.engineOut<0?h.nearEngine:h.engineOut:-1;if(out!==h.engineOut)h.stopEngine(out);
+  emitWound(a,h,vel,1-f,dt,look);
+  // The flame at the engine is smaller, being right in front of the aircraft in a tail chase.
+  if(stage>2){const b=h.breaks,n=b.length+(out>=0?1:0);if(n){const i=a.flames=((a.flames||0)+1)%n;emitFlame(a,h,i<b.length?b[i].at:h.shape.engines[out],vel,50,(i<b.length?5:2)*(look===WOUND_ENEMY?1:FLAME_BIG),dt)}}}
+// The player's. The smoke starts below 70 HP, out of its scars. At ENGINE_DEAD_HP the engine on the
+// side that has taken the most dies, for the look of it alone (the jet flies as before): its nozzle
+// and its plume go dark, and smoke pours and flame streams from it, more of it the fewer are left.
+const ENGINE_DEAD_HP=45,_deadAt=new THREE.Vector3(),_deadVel=new THREE.Vector3();
+function updateDamage(dt){
+  for(const e of enemies)if(e.alive)showDamage(e,e.hurt,e.velocity,e.hp/e.hpMax,e.hpMax-e.hp,dt,e.type.ship?WOUND_SHIP:e.type.big?WOUND_BIG:WOUND_ENEMY);
+  const s=mission&&mission.ally;if(s&&s.alive)showDamage(s,s.hurt,NO_CARRY,s.hp/s.hpMax,s.hpMax-s.hp,dt,WOUND_SHIP);
+  const h=jetHurt,hp=player.hp,q=playerJet.quaternion;
+  if(player.onGround&&hp>0)h.hit(_deadAt.set((Math.random()-.5)*8,-6,(Math.random()-.5)*20).applyQuaternion(q).add(playerJet.position),_deadVel.set(0,1,0).applyQuaternion(q),250*dt);
+  showDamage(player,h,player.velocity,hp/MAX_PLAYER_HP,MAX_PLAYER_HP-hp,dt,WOUND_PLAYER);
+  const out=hp>ENGINE_DEAD_HP?-1:h.engineOut<0?h.nearEngine:h.engineOut;if(out!==h.engineOut)h.stopEngine(out);
+  WOUND_PLAYER.aft=(plane.length-plane.cg)*AIR_M*JET_SCALE-4;emitWound(player,h,player.velocity,(70-hp)/70,dt,WOUND_PLAYER);
+  if(out>=0&&hp>0){const blaze=1-hp/ENGINE_DEAD_HP;emitFlame(player,h,h.shape.engines[out],player.velocity,30+60*blaze,1.6*(.6+blaze),dt)}}
+
 function killEnemy(e,sv){e.alive=false;const big=e.type.big;spawnExplosion(e.mesh.position,big?95:sv>100?55:45,emitters.explosion,e.velocity);
-  if(big)blowUp(e.mesh,e.type.ship?NO_CARRY:e.velocity,e.type.half,3);if(!e.type.ship)spawnWreck(e);else sinkShip(e.mesh);sv=Math.round(sv*e.type.worth*DIFF().worth);
+  if(big)blowUp(e.mesh,e.type.ship?NO_CARRY:e.velocity,e.type.half,3);if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);sv=Math.round(sv*e.type.worth*DIFF().worth);
   shakeFrom(e.mesh.position,1);
   snd.explosion(e.mesh.position);snd.hitMarker();
   if(!e.type.ship)scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
@@ -5692,13 +6083,14 @@ function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)cont
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
-  if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){player.hp-=5*DIFF().dmg*plane.harm;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
-    emitHit(_rndA.lerpVectors(playerJet.position,b.position,.5),b.userData.vel,player.velocity);snd.airframeHit();
+  if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){const hp=5*DIFF().dmg*plane.harm;player.hp-=hp;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
+    emitHit(jetHurt.hit(b.position,_rndB.subVectors(b.userData.vel,player.velocity),hp,_rndA),b.userData.vel,player.velocity);snd.airframeHit();
     screenShake=.5;hitFlash=.15}}
   else{for(const e of enemies){if(!e.alive)continue;if(touches(e,b.position)){
-    e.hp-=GUN_DAMAGE;e.wasHit=true;
-    // Rounds count as hits anywhere within GUN_HIT_RADIUS; the sparks go halfway in, on the airframe.
-    if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA.lerpVectors(e.mesh.position,b.position,.5),b.userData.vel,e.velocity);
+    // Rounds count as hits anywhere within GUN_HIT_RADIUS; the scar and the sparks go where it met
+    // the skin, or passed nearest to it.
+    e.hp-=GUN_DAMAGE;e.wasHit=true;e.hurt.hit(b.position,_rndB.subVectors(b.userData.vel,e.velocity),GUN_DAMAGE,_rndA);
+    if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA,b.userData.vel,e.velocity);
     b.userData.active=false;b.visible=false;snd.hitMarker();snd.roundHit('metal',b.position,e.velocity,e);
     if(e.hp<=0)killEnemy(e,100);break}}}
   if(b.userData.active&&b.position.y<getGroundHeight(b.position.x,b.position.z)){if(b.visible)landRound(b,dt);b.userData.active=false;b.visible=false}}}
@@ -5733,13 +6125,13 @@ function updateMissiles(dt){
     for(const e of enemies){if(!e.alive)continue;const hitTime=movingSphereHitTime(_missileStepStart,m.position,e.prevPosition,e.mesh.position,e.type.blast);
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
-      hitEnemy.hp-=50;hitEnemy.wasHit=true;u.active=false;m.visible=false;
+      hitEnemy.hp-=50;hitEnemy.wasHit=true;hitEnemy.hurt.hit(m.position,_rndB.subVectors(u.vel,hitEnemy.velocity),50);hitEnemy.hurt.blown=true;u.active=false;m.visible=false;
       if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
-  if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){if(m.position.distanceTo(u.target.mesh.position)<45){u.active=false;m.visible=false;hitAlly(m.position)}}
+  if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){if(m.position.distanceTo(u.target.mesh.position)<45){u.active=false;m.visible=false;hitAlly(m.position,u.vel)}}
   else if(u.active&&u.isEnemy){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
     m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);
-    player.hp-=30*DIFF().dmg*plane.harm;rumble(350,1,.7);m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
+    const hp=30*DIFF().dmg*plane.harm;player.hp-=hp;jetHurt.hit(m.position,_rndB.subVectors(u.vel,player.velocity),hp);jetHurt.blown=true;rumble(350,1,.7);m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
   }
   if(u.active&&terrainHitTime<Infinity){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,terrainHitTime);
     u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5);shakeFrom(m.position,.6)}
@@ -5757,19 +6149,20 @@ function updateParticles(dt){for(let i=activeParticles.length-1;i>=0;i--){const 
   p.scale=p.size*(1+p.grow*(p.type==='smoke'?1-r*r:u));p.erode=p.wear*u;
   p.heat=p.heat0>0?p.heat0*Math.max(0,1-u/p.burn):0}}
 
-function updateDebris(dt){for(const pool of [debrisPool,wreckPool])for(const d of pool){const u=d.userData;if(!u.active)continue;u.life-=dt;
+function updateDebris(dt){for(const pool of [debrisPool,partPool])for(const d of pool){const u=d.userData;if(!u.active)continue;u.life-=dt;
   if(u.life<=0){u.active=false;d.visible=false;continue}
-  u.vel.multiplyScalar(Math.exp(-u.drag*dt));u.vel.y-=50*dt;d.position.addScaledVector(u.vel,dt);
+  u.vel.multiplyScalar(Math.exp(-u.drag*dt));u.vel.y-=u.fall*dt;
+  if(u.part&&u.burn<=0)for(const m of d.material.scars.uScarMore.value)m.x*=Math.exp(-dt/PART_COOL);d.position.addScaledVector(u.vel,dt);
   d.rotation.x+=u.rotVel.x*dt;d.rotation.y+=u.rotVel.y*dt;d.rotation.z+=u.rotVel.z*dt;
   if(u.burn>0){u.burn-=dt;u.smokeT+=dt*DEBRIS_SMOKE_RATE;
-    while(u.smokeT>=1){u.smokeT-=1;const big=pool===wreckPool?1:.5,p=spawnP(emitters.debris,_dbgV.copy(d.position).addScaledVector(u.vel,-u.smokeT/DEBRIS_SMOKE_RATE),_xStill,(1.1+Math.random()*.9)*(.6+.8*big),SOOT,(1.9+Math.random())*big*1.5,'smoke');
+    while(u.smokeT>=1){u.smokeT-=1;const big=u.big?1:.5,p=spawnP(emitters.debris,_dbgV.copy(d.position).addScaledVector(u.vel,-u.smokeT/DEBRIS_SMOKE_RATE),_xStill,(1.1+Math.random()*.9)*(.6+.8*big),SOOT,(1.9+Math.random())*big*1.5,'smoke');
       if(p){p.carry.copy(u.vel).multiplyScalar(.1);p.lift=4;p.grow=2;p.alpha=.75;p.hold=1.4;p.wear=.8;p.heat0=1.1;p.burn=.22;p.streak.copy(u.vel).multiplyScalar(1.8/DEBRIS_SMOKE_RATE)}}}
   const h=getGroundHeight(d.position.x,d.position.z);
-  if(d.position.y<h){d.position.y=h;const wreck=pool===wreckPool,water=h<=WATER_LEVEL;
+  if(d.position.y<h){d.position.y=h;const wreck=u.part,water=h<=WATER_LEVEL;
     // The piece with the engine in it goes up when it lands; anything else throws up earth or
     // spray. Water takes it; on land a plate bounces once or twice and lies there.
     if(wreck&&u.engine){spawnExplosion(d.position,14,emitters.impact);snd.explosion(d.position,.4)}
-    else if(u.vel.y<-15)groundBurst(d.position,wreck?14:5,emitters.debris);
+    else if(u.vel.y<-15)groundBurst(d.position,u.big?14:5,emitters.debris);
     if(wreck||water){u.active=false;d.visible=false;continue}
     u.vel.y*=-.3;u.vel.x*=.6;u.vel.z*=.6;u.rotVel.multiplyScalar(.5);u.burn=0}}}
 
@@ -5801,7 +6194,7 @@ function updateContrails(dt){
   contrailNow+=dt;cMat.uniforms.uNow.value=contrailNow;
   trailBehind(playerContrail,playerJet,WOUND_PLAYER.aft,false);
   // One on fire makes black smoke and no contrail, so the two do not run side by side.
-  for(const e of enemies)if(e.alive&&!e.type.ship)trailBehind(e.contrail,e.mesh,trailAft(e),e.hp<=e.hpMax*.25);
+  for(const e of enemies)if(e.alive&&!e.type.ship)trailBehind(e.contrail,e.mesh,trailAft(e),e.hurt.stage>2);
   const n=contrailLaid-contrailSent;if(!n)return;
   contrailData.clearUpdateRanges();contrailData.needsUpdate=true;
   cGeo.instanceCount=Math.min(contrailLaid,CONTRAIL_SEGMENTS);
@@ -6570,7 +6963,9 @@ function endGame(kind){
   if(kind!=='dead')return;
   rumble(600,1,1);
   spawnExplosion(playerJet.position,60,emitters.explosion,_tmpV1.copy(player.velocity).multiplyScalar(player.onGround?.1:.5));
-  spawnDebris(playerJet.position,8,_tmpV1,burntGrey);snd.explosion(playerJet.position,2);playerJet.visible=false}
+  spawnDebris(playerJet.position,8,_tmpV1,burntGrey);burstApart(jetHurt,_tmpV1);snd.explosion(playerJet.position,2);
+  jetHurt.model.visible=false}                       // and not playerJet: its lamps are out, but they have to be counted
+
 function checkGameOver(){if(mission&&mission.state==='won')player.hp=Math.max(player.hp,1);else if(player.hp<=0)endGame('dead')}
 function endCamera(dt){
   const u=(3-deathCamTimer)/3,R=endKind==='lost'?420:endKind==='won'?95:60+u*40,up=endKind==='lost'?130:20+u*15;
@@ -6585,7 +6980,7 @@ function resetPool(pool){for(const item of pool){item.userData.active=false;item
 function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
-  playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);playerJet.visible=true;
+  playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);jetHurt.model.visible=true;
   rebuildWorldAround(playerJet.position.x,playerJet.position.z);
   score=0;kills=0;gameTime=0;gameOver=false;paused=false;camInit=false;screenShake=0;hitFlash=0;gForce=1;fovPulse=0;
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
@@ -6596,12 +6991,13 @@ function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.h
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
   if(mission&&mission.ally)scene.remove(mission.ally.mesh);mission=null;endKind='dead';bannerSub='';
-  resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(wreckPool);
+  resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(partPool);
   document.getElementById('game-over').style.display='none';
   document.getElementById('pause').style.display='none';
   clock=new THREE.Clock()}
 
-function startGame(){try{snd.init()}finally{resetGame();if(selected>=0)startMission(MISSIONS[selected]);lockMouse()}}
+function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','ace']);
+  if(m)startMission(m);lockMouse()}}
 
 /* ═══════════════════ SCREENS ═══════════════════ */
 // The start, pause and end screens. A click anywhere on one does the obvious thing (launch,
@@ -7099,7 +7495,7 @@ function animate(){requestAnimationFrame(animate);
   if (paused) { updateWorldAnchors(clock.getElapsedTime()); drawHUD(); composer.render(); return; }
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
   if(gameStarted&&!gameOver){
-    watchFrameRate(dt);gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateFlares(dt);
+    watchFrameRate(dt);gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateDamage(dt);updateFlares(dt);
     updateParticles(dt);updateDebris(dt);updateSpeedLines(dt);updateContrails(dt);
     updateKillNotifications(dt);updateThreatDetection();updateCamera(dt);
     updateTerrain(playerJet.position.x,playerJet.position.z);updateClouds(playerJet.position.x,playerJet.position.z,dt);

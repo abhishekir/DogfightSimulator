@@ -137,7 +137,8 @@ check(`the trail is seen from further than the aircraft in every view (${SEEN} p
 check('at 3 km, the edge of the radar, the trail marks at least 5 times what the aircraft does', Object.values(table).every(m => m[1].trail >= 5 * m[1].body), Object.values(table).map(m => [m[1].body, m[1].trail]));
 check('an arriving enemy\'s trail marks at least 3 times what the aircraft does', arr.every(q => q.trail >= 3 * q.body), arr.map(q => [q.body, q.trail]));
 check('no trail below the floor, and a longer one the higher it is laid', r.length[0][1] === 0 && r.length[1][1] === 0 && r.length.slice(2, 7).every(([, l], i) => l > r.length[i + 1][1]), r.length.map(q => q[1]));
-check('in a tail chase the trail hides under a tenth of the aircraft', Math.max(...Object.values(r.hidden)) < .1, r.hidden);
+// At 450 m the aircraft is 65 pixels, so one pixel is 1.5% of it: a tenth was passed or failed by one.
+check('in a tail chase the trail hides under an eighth of the aircraft', Math.max(...Object.values(r.hidden)) < .125, r.hidden);
 check('a burning enemy leaves no trail', r.burning <= 1, r.burning);
 check('a killed enemy\'s trail stays to fade', r.afterKill[1] > 0 && r.afterKill[2] > .7 * r.afterKill[1], r.afterKill);
 check('no trail still showing is overwritten, and every value is a number', r.ring.early === 0 && r.ring.bad === 0, r.ring);

@@ -490,10 +490,10 @@ for (const [k, [got, want]] of Object.entries(m.doppler)) check(`Doppler ${k} ma
 console.log('\nenemy engines');
 const ev = m.enemyVoices;
 check('an enemy 100 m off, seen from its tail quarter, is about as loud as the engine (-6..+6)', within(rel('enemy, 100 m off its tail quarter'), -6, 6), rel('enemy, 100 m off its tail quarter'));
-// It opens fire inside 500 m. A third-octave band within 5 dB of the masker's is a rough
+// It opens fire inside 500 m. A third-octave band within 4 dB of the masker's is a rough
 // threshold for a tone in noise; HRTF placement against the dry engine only helps.
-check('a head-on enemy is heard over the engine and wind from 1 km, twice the range it fires at (a third-octave band within 5 dB of theirs)',
-      m.enemyAudible[1000].bestBandVsEngine > -5, m.enemyAudible);
+check('a head-on enemy is heard over the engine and wind from 1 km, twice the range it fires at (a third-octave band within 4 dB of theirs)',
+      m.enemyAudible[1000].bestBandVsEngine > -4, m.enemyAudible);
 check('a head-on pass sweeps the stereo field: centred while ahead, over 3 dB left as it passes on the left',
       Math.abs(m.enemyPass.lrAhead) < 1.5 && m.enemyPass.lrAtPass > 3, m.enemyPass);
 check('and its whine drops by over an octave and a half as it passes (Doppler, an octave either way at most)',

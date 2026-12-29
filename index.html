@@ -4251,44 +4251,85 @@ function emitWound(a,mesh,vel,hurt,dt,look){if(hurt<=.1){a.woundT=0;return}
 const speedLines=[];for(let i=0;i<80;i++){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));const m=fxCloudAware(new THREE.LineBasicMaterial({color:0xaaddff,transparent:true,opacity:.3,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));const l=asEffect(new THREE.Line(g,m));l.visible=false;l.userData={active:false,life:0};scene.add(l);speedLines.push(l)}
 
 /* ═══════════════════ CONTRAILS ═══════════════════ */
-// One ribbon per aircraft, the player's and every enemy's, all in one mesh. How long a trail
-// lasts grows with the height it was laid at: nothing below CONTRAIL_FLOOR, about 5 s at
-// 2,000 m and CONTRAIL_LIFE from CONTRAIL_FULL up, where an enemy's trail is a kilometre or
-// more of white line that shows well before the aircraft drawing it does. (Real ones need
-// 8 km or so; the fight is down here.) An aircraft shot down leaves its trail to fade.
-const CONTRAIL_FLOOR=900,CONTRAIL_FULL=3400,CONTRAIL_LIFE=12,CONTRAIL_PTS=120,CONTRAIL_STEP=.11,MAX_CONTRAILS=16;
-const contrails=Array.from({length:MAX_CONTRAILS},()=>({owner:null,n:0,since:0,x:new Float32Array(CONTRAIL_PTS),y:new Float32Array(CONTRAIL_PTS),z:new Float32Array(CONTRAIL_PTS),
-  age:new Float32Array(CONTRAIL_PTS),life:new Float32Array(CONTRAIL_PTS)}));
-const CONTRAIL_VERTS=MAX_CONTRAILS*(CONTRAIL_PTS+2)*2,cGeo=new THREE.BufferGeometry();
-const cAttr=(name,n)=>{const a=new THREE.BufferAttribute(new Float32Array(CONTRAIL_VERTS*n),n);a.setUsage(THREE.DynamicDrawUsage);cGeo.setAttribute(name,a);return a};
-const cPos=cAttr('position',3),cTan=cAttr('aTangent',3),cLook=cAttr('aLook',3);   // aLook: side (-1 or 1), width in metres, opacity
-{const idx=[];for(let i=0;i+3<CONTRAIL_VERTS;i+=2)idx.push(i,i+1,i+2,i+2,i+1,i+3);cGeo.setIndex(idx)}
+// Every aircraft high enough leaves one, and how long it lasts grows with height: none below
+// CONTRAIL_FLOOR, about 6 s at 2,000 m, 12 s from CONTRAIL_FULL and twice that at CONTRAIL_TOP,
+// so that an enemy shows by its trail well before the aircraft drawing it does. (Real ones need
+// 8 km or so; the fight is down here.)
+// They are one ring of straight segments shared by all: laying one overwrites the oldest, and
+// each carries the time it was laid and how long it lasts, so the shader ages it, a trail
+// outlives the aircraft that left it, and only the new segments go to the GPU.
+const CONTRAIL_FLOOR=900,CONTRAIL_FULL=3400,CONTRAIL_TOP=6500,CONTRAIL_LIFE=12,CONTRAIL_STEP=.16,CONTRAIL_SEGMENTS=3200;
+const contrailLife=y=>CONTRAIL_LIFE*(THREE.MathUtils.smoothstep(y,CONTRAIL_FLOOR,CONTRAIL_FULL)+THREE.MathUtils.clamp((y-CONTRAIL_FULL)/(CONTRAIL_TOP-CONTRAIL_FULL),0,1));
+const contrailData=new THREE.InstancedInterleavedBuffer(new Float32Array(CONTRAIL_SEGMENTS*18),18);
+contrailData.setUsage(THREE.DynamicDrawUsage);
+const cGeo=new THREE.InstancedBufferGeometry();
+cGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array([0,-1,0, 1,-1,0, 0,1,0, 1,1,0]),3));cGeo.setIndex([0,1,2,2,1,3]);
+// At each end: where and when it was laid, then which way the aircraft was going and how long
+// it lasts there. Neighbours share an end exactly, so a trail has no gaps at its joins.
+['aFrom','aFromDir','aTo','aToDir'].forEach((name,i)=>cGeo.setAttribute(name,new THREE.InterleavedBufferAttribute(contrailData,4,i*4)));
+cGeo.setAttribute('aShown',new THREE.InterleavedBufferAttribute(contrailData,2,16));   // when it starts to show, seed
 const cMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:false,side:THREE.DoubleSide,
-  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
-  uniforms:Object.assign({uPixel:{value:.001}},atmoUniforms,fxCloudUniforms),
-  vertexShader:`attribute vec3 aTangent,aLook;uniform float uPixel;varying float vSide,vAlpha,vDist;varying vec3 vWorldPos;
-    void main(){vSide=aLook.x;vWorldPos=position;vec4 mv=viewMatrix*vec4(position,1.);vDist=-mv.z;
-    vec3 across=cross((viewMatrix*vec4(aTangent,0.)).xyz,mv.xyz);float l=length(across);
-    // Never narrower than a pixel and a half: thinner than that it is drawn at that width and
-    // proportionally fainter, or a far trail breaks into dashes.
-    float w=aLook.y>0.?max(aLook.y,uPixel*1.5*max(vDist,0.)):0.;
-    vAlpha=aLook.z*(w>0.?aLook.y/w:0.)*smoothstep(40.,140.,vDist);   // not across the chase camera
-    if(l>1e-4)mv.xyz+=across/l*(aLook.x*w*.5);
-    gl_Position=projectionMatrix*mv;}`,
-  fragmentShader:`varying float vSide,vAlpha,vDist;varying vec3 vWorldPos;
+  blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
+  uniforms:Object.assign({uNow:{value:0},uPixelAngle:waterMat.uniforms.uPixelAngle},atmoUniforms,fxCloudUniforms),
+  vertexShader:`attribute vec4 aFrom,aFromDir,aTo,aToDir;attribute vec2 aShown;
+    uniform float uNow,uPixelAngle;
+    varying vec3 vWorldPos,vSide,vFacing;varying float vAcross,vAlong,vAge,vAlpha,vDist;
+    void main(){
+      vec4 at=mix(aFrom,aTo,position.x),dir=mix(aFromDir,aToDir,position.x);
+      float age=uNow-at.w,left=1.-age/max(dir.w,.01);
+      // Spent, or never laid: every corner lands on one point outside the view.
+      if(uNow-aTo.w>max(aFromDir.w,aToDir.w)){gl_Position=vec4(2.,2.,2.,1.);return;}
+      vec3 toCam=cameraPosition-at.xyz;float dist=length(toCam);toCam/=dist;
+      vec3 side=cross(normalize(dir.xyz),toCam);float turned=length(side);
+      side=turned>1e-3?side/turned:vec3(0.,1.,0.);
+      // Never drawn thinner than three pixels, or it breaks into dashes at range; fainter instead,
+      // but not by as much, because at range is where it has to be seen.
+      float width=6.+1.9*age,least=1.6*uPixelAngle*dist,k=max(width,least);
+      vAlpha=sqrt(min(width/least,1.))
+        *smoothstep(.12,.65,age)                         // it condenses some way behind the aircraft
+        *smoothstep(0.,.55,left)*smoothstep(0.,4.,dir.w)
+        *smoothstep(0.,1.5,uNow-aShown.x)
+        *smoothstep(.03,.13,turned)                      // seen from behind it would hide what left it
+        *smoothstep(30.,180.,dist)*(1.-.7*smoothstep(.03,.16,k/dist));   // nor may an old one close by fill the view
+      vWorldPos=at.xyz+side*position.y*k;vSide=side;vFacing=toCam;
+      vAcross=position.y;vAlong=at.w*5.+aShown.y;vAge=age;vDist=dist;
+      gl_Position=projectionMatrix*viewMatrix*vec4(vWorldPos,1.);}`,
+  fragmentShader:`varying vec3 vWorldPos,vSide,vFacing;varying float vAcross,vAlong,vAge,vAlpha,vDist;
     ${atmosphereGLSL}
     ${FX_CLOUD_GLSL}
-    void main(){float a=vAlpha*(1.-vSide*vSide);if(a<.003)discard;
-    vec3 ray=normalize(vWorldPos-uCamPos);
-    vec3 col=uSunLight*(1.1+1.2*pow(max(dot(ray,uSunDir),0.),8.))+uSkyLight*.62;
-    gl_FragColor=vec4(applyAerial(col,uCamPos,ray,vDist)*a,a);
-    ${FX_PREMULTIPLIED_GLSL}
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
+    float h1(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float lump(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+      return mix(mix(h1(i),h1(i+vec2(1.,0.)),f.x),mix(h1(i+vec2(0.,1.)),h1(i+vec2(1.,1.)),f.x),f.y);}
+    void main(){
+      // Lumpier as it ages: the edge wanders and the body thins in patches.
+      float old=clamp(vAge/9.,0.,1.),n=lump(vec2(vAlong,vAcross*1.5+7.))*.65+lump(vec2(vAlong*2.7,vAcross*3.))*.35;
+      float v=vAcross*(1.+old*.7*(n-.3));
+      float a=vAlpha*pow(max(1.-v*v,0.),1.4)*(1.-old*.55*(1.-n));
+      if(a<.004)discard;
+      // Lit as the round body it stands for, and brighter with the sun behind it. White against
+      // the sky as well: measured at all six hours, a shaded one showed less in every view.
+      vec3 nWorld=normalize(vSide*vAcross+vFacing*sqrt(max(1.-vAcross*vAcross,0.))),ray=normalize(vWorldPos-uCamPos);
+      vec3 col=uSunLight*(1.1+1.1*smoothstep(-.1,.95,dot(nWorld,uSunDir))+1.2*pow(max(dot(ray,uSunDir),0.),8.))+uSkyLight*.62;
+      col=applyAerial(col,uCamPos,ray,vDist);
+      gl_FragColor=vec4(col*a,a);
+      ${FX_PREMULTIPLIED_GLSL}
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }`});
 const contrailMesh=asEffect(new THREE.Mesh(cGeo,cMat),FX_CONTRAIL);contrailMesh.frustumCulled=false;scene.add(contrailMesh);
-const contrailLife=y=>CONTRAIL_LIFE*THREE.MathUtils.smoothstep(y,CONTRAIL_FLOOR,CONTRAIL_FULL);
-function resetContrails(){for(const c of contrails){c.owner=null;c.n=0}}
+let contrailNow=100,contrailLaid=0,contrailSent=0;contrailData.onUpload(()=>{contrailSent=contrailLaid});
+// Where an aircraft's own trail has got to: its last end, and when the next is due.
+const newContrail=()=>({at:new THREE.Vector3(),dir:new THREE.Vector3(),born:0,life:0,next:0,seed:contrailLaid%61});
+const playerContrail=newContrail();
+function layContrail(t,at,dir,life,born,shown){
+  // Nothing to draw with both ends below the floor, nor from where it was in an earlier game.
+  if((t.life||life)&&born-t.born<1){
+    const a=contrailData.array,o=contrailLaid++%CONTRAIL_SEGMENTS*18;
+    a[o]=t.at.x;a[o+1]=t.at.y;a[o+2]=t.at.z;a[o+3]=t.born;a[o+4]=t.dir.x;a[o+5]=t.dir.y;a[o+6]=t.dir.z;a[o+7]=t.life;
+    a[o+8]=at.x;a[o+9]=at.y;a[o+10]=at.z;a[o+11]=born;a[o+12]=dir.x;a[o+13]=dir.y;a[o+14]=dir.z;a[o+15]=life;
+    a[o+16]=shown;a[o+17]=t.seed}
+  t.at.copy(at);t.dir.copy(dir);t.born=born;t.life=life}
 
 /* ═══════════════════ ENEMIES ═══════════════════ */
 const MAX_ENEMIES=8, enemies=[];
@@ -4326,7 +4367,7 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
   const hp=40+type.hp+(wc.hpBonus||0);
   // Spawn pointing at the player, wings level, so the first thing it does is not a turn.
   _eLook.lookAt(m.position,playerJet.position,_axisY);m.quaternion.setFromRotationMatrix(_eLook);
-  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:null,
+  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,alive:true,woundT:0,contrail:newContrail(),
     aggression,skill,baseSpeed,currentSpeed:baseSpeed,speedCmd:baseSpeed,rollRate:0,
     turnMax:ENEMY_TURN_MAX*Math.min((.7+.25*skill)*type.turn,.985),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill)*type.roll,
     flares:type.flares,flareCooldown:0,flareReact:0,
@@ -4335,7 +4376,7 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
     fireCooldown:1+Math.random()*2,burstCount:0,missileCooldown:type.msl&&type.msl.nerve?8+Math.random()*12:3+Math.random()*4,
     evadeDir:new THREE.Vector3(),wasHit:false,evadeCooldown:0,
     passSide:Math.random()>.5?1:-1,repositionForward:850,repositionLateral:250,repositionHeight:100};
-  scene.add(m);enemies.push(e);return e;
+  scene.add(m);enemies.push(e);if(!type.ship&&!type.raid)layApproach(e);return e;
 }
 // The mix in the endless waves: an interceptor in every third from wave 2, an ace leading every fifth wave.
 function waveKind(w,i){return w%5===0&&i===0?'ace':w>=2&&i%3===2?'interceptor':'fighter'}
@@ -5031,7 +5072,7 @@ function missionSpawn(s){
   if(e.type.raid){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
     e.baseSpeed=e.currentSpeed=e.speedCmd=BOMBER_SPEED;_eLook.lookAt(s.at,e.goal,_axisY);e.mesh.quaternion.setFromRotationMatrix(_eLook)}
   if(e.type.ship)placeShip(e.mesh,s.at);
-  e.prevPosition.copy(e.mesh.position);return true}
+  e.prevPosition.copy(e.mesh.position);if(e.type.raid)layApproach(e);return true}
 function resupply(){player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=plane.missiles;player.flares=plane.flares}
 const REARM=14;
 function runMission(dt){
@@ -5280,12 +5321,12 @@ function killEnemy(e,sv){e.alive=false;const big=e.type.big;spawnExplosion(e.mes
 // A blast shakes the camera, less with distance, and not at all past 500 m.
 function shakeFrom(pos,size){const d=pos.distanceTo(playerJet.position);if(d<500)screenShake=Math.max(screenShake,size*(1-d/500)**2)}
 // Where a round that has just gone below the ground crossed it: halving its last step finds it
-// to within a metre, where the step itself is up to 20 m long.
+// to within a metre, where the step itself is up to 20 m long, and it is then set on the surface.
 const _rndA=new THREE.Vector3(),_rndB=new THREE.Vector3();
 function landRound(b,dt){if(b.position.distanceToSquared(camera.position)>2000*2000)return;
   _rndB.copy(b.position);_rndA.copy(b.position).addScaledVector(b.userData.vel,-dt);
   for(let i=0;i<5;i++){_tmpV1.lerpVectors(_rndA,_rndB,.5);if(_tmpV1.y<getGroundHeight(_tmpV1.x,_tmpV1.z))_rndB.copy(_tmpV1);else _rndA.copy(_tmpV1)}
-  const water=isWater(_rndB.x,_rndB.z);emitStrike(_rndB,water);snd.roundHit(water?'water':'dirt',_rndB)}
+  _rndB.y=getGroundHeight(_rndB.x,_rndB.z);const water=_rndB.y<=WATER_LEVEL;emitStrike(_rndB,water);snd.roundHit(water?'water':'dirt',_rndB)}
 function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)continue;b.userData.life-=dt;
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
@@ -5373,39 +5414,40 @@ function updateDebris(dt){for(const pool of [debrisPool,wreckPool])for(const d o
 
 function updateSpeedLines(dt){for(const sl of speedLines){if(!sl.userData.active)continue;sl.userData.life-=dt;if(sl.userData.life<=0){sl.userData.active=false;sl.visible=false}}}
 
-// Adds a point behind `owner` every CONTRAIL_STEP, taking a trail for it the first time it is
-// high enough: a free one, or failing that the shortest whose aircraft is gone.
-const _ctPos=new THREE.Vector3();
-function layContrail(owner,mesh,aft,dt){let c=owner.contrail;const life=contrailLife(mesh.position.y);
-  if(!c||c.owner!==owner){owner.contrail=null;if(life<=0)return;c=null;
-    for(const t of contrails)if(!t.owner&&(!c||t.n<c.n))c=t;
-    if(!c)return;c.owner=owner;c.n=0;c.since=CONTRAIL_STEP;owner.contrail=c}
-  c.since+=dt;if(c.since<CONTRAIL_STEP)return;c.since%=CONTRAIL_STEP;
-  if(c.n===CONTRAIL_PTS)dropContrailPoint(c);
-  _ctPos.set(0,0,aft).applyQuaternion(mesh.quaternion).add(mesh.position);
-  const i=c.n++;c.x[i]=_ctPos.x;c.y[i]=_ctPos.y;c.z[i]=_ctPos.z;c.age[i]=0;c.life[i]=life}
-function dropContrailPoint(c){for(const a of [c.x,c.y,c.z,c.age,c.life])a.copyWithin(0,1,c.n);c.n--}
+const _trailDir=new THREE.Vector3(),_trailAt=new THREE.Vector3();
+// `aft` is how far behind the middle of the aircraft it starts, in metres.
+function trailBehind(t,mesh,aft,burning){
+  if(contrailNow<t.next)return;t.next=contrailNow+CONTRAIL_STEP;
+  _trailDir.set(0,0,-1).applyQuaternion(mesh.quaternion);
+  layContrail(t,_trailAt.copy(mesh.position).addScaledVector(_trailDir,-aft),_trailDir,burning?0:contrailLife(mesh.position.y),contrailNow,0)}
+// An enemy appears in mid-air, already flying at the player. Its trail so far is laid at once,
+// so that it is seen coming; it curves away behind, as if it had turned in from the side,
+// because one straight behind it would be hidden by the aircraft.
+const trailAft=e=>e.type.big?46:23;
+const APPROACH_TURN=.1,APPROACH_LEVEL=.35;                // rad/s, and how fast its dive levels out, 1/s
+function layApproach(e){
+  const t=e.contrail,dir=_trailDir.set(0,0,-1).applyQuaternion(e.mesh.quaternion),at=_trailAt.copy(e.mesh.position).addScaledVector(dir,-trailAft(e));
+  const steps=Math.floor(contrailLife(at.y)/CONTRAIL_STEP);if(!steps)return;
+  const back=[];
+  for(let k=0;k<=steps;k++){back.push([at.clone(),dir.clone()]);
+    dir.applyAxisAngle(_axisY,e.passSide*APPROACH_TURN*CONTRAIL_STEP);dir.y*=1-APPROACH_LEVEL*CONTRAIL_STEP;dir.normalize();
+    at.addScaledVector(dir,-e.baseSpeed*CONTRAIL_STEP)}
+  for(let k=steps;k>=0;k--){const [p,d]=back[k];
+    if(k===steps){t.at.copy(p);t.dir.copy(d);t.born=contrailNow-k*CONTRAIL_STEP;t.life=contrailLife(p.y)}
+    else layContrail(t,p,d,contrailLife(p.y),contrailNow-k*CONTRAIL_STEP,contrailNow)}
+  t.next=contrailNow+CONTRAIL_STEP}
 function updateContrails(dt){
-  layContrail(player,playerJet,22,dt);for(const e of enemies)if(e.alive&&!e.type.ship)layContrail(e,e.mesh,e.type.big?46:23,dt);
-  let v=0;
-  const put=(x,y,z,tx,ty,tz,w,a)=>{for(let s=-1;s<2;s+=2,v++){cPos.setXYZ(v,x,y,z);cTan.setXYZ(v,tx,ty,tz);cLook.setXYZ(v,s,w,a)}};
-  for(const c of contrails){
-    if(c.owner&&c.owner!==player&&!c.owner.alive)c.owner=null;
-    for(let i=0;i<c.n;i++)c.age[i]+=dt;
-    while(c.n&&c.age[0]>=c.life[0])dropContrailPoint(c);
-    if(c.n<2)continue;
-    // It starts at the last point laid, and fades in over the first half second behind the
-    // aircraft, as a real one does. A zero-width point at each end keeps the ribbons apart.
-    for(let i=0;i<c.n;i++){const a=Math.max(i-1,0),b=Math.min(i+1,c.n-1),tx=c.x[b]-c.x[a],ty=c.y[b]-c.y[a],tz=c.z[b]-c.z[a];
-      const u=c.life[i]>0?Math.min(c.age[i]/c.life[i],1):1,w=1.6+9*Math.sqrt(u)*c.life[i]/CONTRAIL_LIFE;
-      const alpha=.85*Math.min(1,c.life[i]/4)*Math.min(1,c.age[i]/.5)*(1-u)**1.2;
-      if(!i)put(c.x[0],c.y[0],c.z[0],tx,ty,tz,0,0);
-      put(c.x[i],c.y[i],c.z[i],tx,ty,tz,w,alpha);
-      if(i===c.n-1)put(c.x[i],c.y[i],c.z[i],tx,ty,tz,0,0)}}
-  // Drawn even when empty, so its shader is built in the first frame and not in mid-flight.
-  cGeo.setDrawRange(0,Math.max(0,v/2-1)*6);
-  for(const a of [cPos,cTan,cLook]){a.clearUpdateRanges();a.addUpdateRange(0,v*a.itemSize);a.needsUpdate=v>0}
-  cMat.uniforms.uPixel.value=2*Math.tan(camera.fov*Math.PI/360)/window.innerHeight}
+  contrailNow+=dt;cMat.uniforms.uNow.value=contrailNow;
+  trailBehind(playerContrail,playerJet,WOUND_PLAYER.aft,false);
+  // One on fire makes black smoke and no contrail, so the two do not run side by side.
+  for(const e of enemies)if(e.alive&&!e.type.ship)trailBehind(e.contrail,e.mesh,trailAft(e),e.hp<=e.hpMax*.25);
+  const n=contrailLaid-contrailSent;if(!n)return;
+  contrailData.clearUpdateRanges();contrailData.needsUpdate=true;
+  cGeo.instanceCount=Math.min(contrailLaid,CONTRAIL_SEGMENTS);
+  if(n<CONTRAIL_SEGMENTS){                                // else all of it, which is what no range means
+    const from=contrailSent%CONTRAIL_SEGMENTS,first=Math.min(n,CONTRAIL_SEGMENTS-from);
+    contrailData.addUpdateRange(from*18,first*18);if(n>first)contrailData.addUpdateRange(0,(n-first)*18)}}
+function resetContrails(){contrailNow+=60;playerContrail.life=0;playerContrail.next=0}   // every one laid is now spent
 
 function updateThreatDetection(){incomingThreat=false;
   let md=MISSILE_WARN_RANGE;missileThreat=0;
@@ -6140,7 +6182,7 @@ function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.h
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
   waveDisplayText='WAVE 1';waveDisplayTimer=3;
   chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=head.g=head.side=0;ctl.by='keys';
-  deathCamTimer=0;killNotifications.length=0;resetContrails();player.contrail=null;player.woundT=0;
+  deathCamTimer=0;killNotifications.length=0;resetContrails();player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
   if(mission&&mission.ally)scene.remove(mission.ally.mesh);mission=null;endKind='dead';bannerSub='';

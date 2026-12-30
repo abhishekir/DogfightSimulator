@@ -12,6 +12,8 @@
  *    left to right, so a scar painted into it would show on both wings);
  *  - hits on one side must cost parts on that side, one stage at a time, and with each part's
  *    falling piece put back where it left from, the craft must look whole again;
+ *  - hit on one side and then harder on the other, it must lose what is on the other;
+ *  - when three are shot down at once, every falling piece must keep the scars it fell with;
  *  - no skin may be seen from behind, whole or broken;
  *  - any missile it survives must knock something off;
  *  - its engine: the player's dies on the side that was hit, goes dark and burns there; a dying
@@ -81,7 +83,7 @@ const run = async who => {
     // left to fly meanwhile. Slow, so that none steps over the edge of the hit sphere.
     const far = ship || who === 'bomber' ? 120 : 40;
     const shoot = (through, dir) => { const before = hp(), was = body().position.clone(); G.frame(1 / 60, false); const v = body().position.clone().sub(was).multiplyScalar(60); dir = dir.clone().normalize();
-      const b = X.spawnBullet(through.clone().multiplyScalar(scale).add(body().position).addScaledVector(dir, -far), dir, 240, player); b.userData.vel.add(v);
+      const b = X.spawnBullet(through.clone().multiplyScalar(scale).add(body().position).addScaledVector(dir, -far), dir, 240, player); b.userData.vel.add(v); b.userData.near = -1;   // fired in range of everyone: the jet is parked far off
       for (let i = 0; i < far / 4 + 20 && hp() === before; i++) G.frame(1 / 60, false);
       b.userData.active = b.visible = false; hold(); return before - hp(); };
     let q = 9; const rnd = () => (q = (q * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -117,6 +119,22 @@ const run = async who => {
     for (const s of [1, -1]) { fresh(); step(20); let had = 0;
       for (const [k, to] of [[1, 70], [2, 45], [3, 20]]) { shoot(above(s), down); shoot(above(s).add(v3(-s * .3, 0, .4)), down); set(to); step(1);
         const all = lost(); out.stages.push({ side: s > 0 ? 'R' : 'L', stage: k, lost: all.slice(had) }); had = all.length; } }
+    // Hit on the left, and then harder on the right: what that costs comes off the right. The first from
+    // one blow, then deeper, then from as many small ones as a craft keeps scars. Then half repaired.
+    const port = []; for (const q of shape.hull) if (q.at.x < -1 && port.length < 9 && port.every(o => o.distanceTo(q.at) > 2.5)) port.push(q.at);
+    // A blow from above on one side; on a ship that would be the middle of its bow, so its side is struck.
+    const blow = (s, hp) => ship ? hurt().mark(shape.hull.reduce((a, q) => q.at.x * s > a.at.x * s ? q : a).at, hp) : hurt().hit(above(s), down, hp);
+    // Last, from a missile, which knocks something off whether or not it costs a stage.
+    out.turn = [[1, 25, 50], [1, 40, 45], [9, 25, 50], [1, 24, 51, true]].map(([n, a, b, missile]) => { fresh(); step(20); if (n === 1) blow(-1, a); else for (const q of port) hurt().mark(q, a / port.length);
+      const scars = hurt().hits.length; hurt().blown = !!missile; set(100 - a); step(1); const first = lost(); blow(1, b); set(100 - a - b); step(1);
+      const then = lost().filter(p => !first.includes(p)), k = hurt().engineOut, engine = shape.engines.length > 1 && k >= 0 ? Math.sign(shape.engines[k].x) : 1; set(100 - a); step(1); return { scars, first, then, engine, repaired: lost() }; });
+
+    // ── Three shot down at once: what falls keeps the look it fell with ──
+    if (!player && !ship) { fresh(); step(20); clear(); const fell = [], look = d => { const s = d.material.scars; return JSON.stringify([s.uChar.value, s.uScarCount.value, ...s.uScars.value.slice(0, s.uScarCount.value).map(q => q.toArray())]); };
+      for (let i = 0; i < 3; i++) { const q = i ? X.spawnEnemy({}, who) : e; for (let k = 0; k <= i; k++) q.hurt.hit(q.mesh.position.clone().add(v3(3 - k * 2, 6, k)), v3(0, -100, 0), 4 + 3 * i); X.killEnemy(q, 100);
+        for (const d of pieces()) if (!fell.some(f => f.d === d)) fell.push({ d, look: look(d) }); }
+      out.fell = { pieces: fell.length, skins: new Set(fell.map(f => f.d.material)).size, changed: fell.filter(f => look(f.d) !== f.look).length }; e = null; while (G.enemies.length) { G.enemies[0].mesh.removeFromParent(); G.enemies.shift(); } fresh(); }
+
     // Each part by itself: the craft without it and the piece where it left from, against it whole.
     // A piece casts no shadow, and the seam would show; and it falls with its hinge at rest.
     const back = {}, hinges = J.userData.surfaces.map(s => [s, s.max]); body().traverse(m => { m.castShadow = false; }); hinges.forEach(([s]) => { s.max = 0; });
@@ -216,6 +234,9 @@ for (const who of KINDS) { const r = results[who], player = PLAYERS.includes(who
   check('a hit on one side shows there and not on the other', r.mark.changed > ({ frigate: 60, ace: 30 /* soot on black paint: only the torn metal shows from above */ }[who] || 100) && r.mark.near > .97 && r.mark.farSide < .005 * r.mark.changed, r.mark);
   check('each stage costs one part from each of its groups, on the side that was hit', r.stages.every(s => { const g = r.groups[s.stage], bare = s.lost.map(p => p.replace(/[RL]$/, ''));
     return s.lost.length === g.length && g.every(names => names.some(k => bare.includes(k))) && s.lost.every(p => !/[RL]$/.test(p) || p.endsWith(s.side)); }), r.stages.map(s => s.side + s.stage + ':' + s.lost.join('+')));
+  const sided = q => !/[RL]$/.test(q) || q.endsWith('R');
+  check('hit on one side and then harder on the other, it loses what is on the other, and gets those back first', r.turn.some(q => q.first.some(p => p.endsWith('L')) || q.first.includes('gun')) && r.turn.every(q => q.then.length > 0 && q.then.every(sided) && q.engine === 1 && JSON.stringify(q.repaired) === JSON.stringify(q.first)), r.turn);
+  if (r.fell) check('three shot down at once: every piece falls in a skin of its own, which does not change', r.fell.pieces > 12 && r.fell.skins === r.fell.pieces && r.fell.changed === 0, r.fell);
   const b = Object.entries(r.back); check('put back, each piece makes the craft whole', b.every(([, q]) => q.part > 60 && q.left < .05 * q.part + 60 && !q.nan), Object.fromEntries(b.map(([k, q]) => [k, `${q.left}/${q.part}`])));
   check('no skin is seen from behind, whole or with every part gone (pixels, six views each)', r.turned.every(v => v.every(k => k < 150)), r.turned);
   check('the piece leaves from where the part was, marked as it was, and falls behind', r.piece && r.piece.at < 8 && r.piece.scars > 0 && r.piece.drop > (ship ? 2 : 5) && (ship || r.piece.behind > 40) && !r.piece.active, r.piece);

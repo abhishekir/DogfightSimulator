@@ -163,7 +163,8 @@ the view themselves).
   pull brings the cross onto the marker while firing and does nothing with the
   trigger up or the marker outside its cone; and checks the gun's reach
   (`GUN_RANGE`): marker, cue, assist and pull work inside it and stop outside
-  it, rounds burn out there, and a missile locks from further. Run it after touching the
+  it, a round fired from outside it does no harm even to a target closing head-on, rounds
+  burn out there, and a missile locks from further. Run it after touching the
   gunsight, the camera or the guns.
 - `controls.mjs` — flies the jet with a made-up mouse and gamepad through the
   game loop at 60 and 30 fps: how fast and how cleanly the nose goes to the aim,
@@ -230,8 +231,8 @@ the view themselves).
 - `battle-damage.mjs [--craft f22,j36,f47,fighter,interceptor,ace,bomber,frigate]` — hits
   each of the player's aircraft and each type of enemy, or those named, with real rounds
   and missiles, and checks that each round's scar is where it met the skin and on that
-  side only; that each stage costs parts on the side that was hit, that a falling piece
-  put back makes the craft whole, and that a missile always knocks something off; that an
+  side only; that each stage costs parts on the side that has been hit hardest by then, that a falling piece
+  put back makes the craft whole, that three shot down at once each keep their own scars, and that a missile always knocks something off; that an
   engine dies and burns; that repairs, a restart and the next enemy to fly the same model
   leave no trace; that no skin is seen from behind, whole or broken; that nothing is
   compiled in mid-fight; and, with the frigate, that a mission's friendly ship shows its

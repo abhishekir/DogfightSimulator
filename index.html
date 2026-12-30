@@ -3382,7 +3382,7 @@ const DAMAGE_STAGES=[.75,.5,.25];
 const damageStage=f=>f>DAMAGE_STAGES[0]?0:f>DAMAGE_STAGES[1]?1:f>DAMAGE_STAGES[2]?2:3;
 // One craft's damage. `model` is what breakUp cut, `shape` what it returned plus:
 //   stages   for each stage, the groups of parts it costs, one part from each group: the one
-//            nearest the hits, on the side that has taken the most of them
+//            nearest the hits, on the side that has taken the most of them by then
 //   loose    what else a missile can knock off
 //   big      what flies out of the fireball when it blows up
 //   engines  where its nozzles are
@@ -3395,7 +3395,7 @@ class Hurt{
   constructor(model,shape,scars,scale,also=[]){Object.assign(this,{model,shape,uniforms:scars,scale,body:model});
     this.tagged=[];this.hot=[];const look=o=>{const u=o.userData;if(u.part||u.stub)this.tagged.push(o);if(u.engine!==undefined)this.hot.push({mesh:o,live:o.material,engine:u.engine})};
     model.traverse(look);also.forEach(look);this.reset()}
-  reset(side=1){this.hits=[];this.breaks=[];this.lost=new Map();this.knocked=new Map();this.side=0;this.lean=side;this.stage=0;this.blown=false;this.stopEngine(-1);this.uniforms.uChar.value=0;this.show();this.write()}
+  reset(side=1){this.hits=[];this.breaks=[];this.lost=new Map();this.knocked=new Map();this.lean=side;this.stage=0;this.blown=false;this.stopEngine(-1);this.uniforms.uChar.value=0;this.show();this.write()}
   // Parts and stumps to match `lost`. A light goes out rather than out of sight, because the
   // number of them is compiled into every lit shader.
   show(){for(const o of this.tagged){const p=o.userData.part;
@@ -3403,8 +3403,8 @@ class Hurt{
     else{const s=o.userData.stub;o.visible=this.lost.has(s)&&!this.lost.has(this.shape.parts[s].inside)}}}
   // Puts out engine k (-1 for none): its turbine and the glow in its pipe go dark.
   stopEngine(k){this.engineOut=k;for(const h of this.hot)h.mesh.material=h.engine===k?nozzleDeadMat:h.live}
-  // The one that a dying craft loses: the outermost on the side that was hit.
-  get nearEngine(){let best=-1,far=-Infinity;const s=this.side||this.struckSide;this.shape.engines.forEach((p,i)=>{if(p.x*s>far){far=p.x*s;best=i}});return best}
+  // The one that a dying craft loses: the outermost on the side that has taken the most.
+  get nearEngine(){let best=-1,far=-Infinity;const s=this.struckSide;this.shape.engines.forEach((p,i)=>{if(p.x*s>far){far=p.x*s;best=i}});return best}
   // Where a blow lands: the first of the skin that the line it came along passes, or, as hits are
   // a sphere and many a round flies wide of the metal, the nearest to it. `pos` is where it was
   // caught and `vel` its velocity past the craft. Returns that place in the world.
@@ -3418,25 +3418,30 @@ class Hurt{
     this.mark(best.at,hp);return this.place(best.at,out)}
   // A point of the craft, in the world.
   place(at,out){return out.copy(at).multiplyScalar(this.scale).applyQuaternion(this.body.quaternion).add(this.body.position)}
-  // A scar there, or a nearby one made bigger.
-  mark(at,hp){let near=null,d=Infinity;for(const s of this.hits){const q=s.at.distanceTo(at);if(q<d){d=q;near=s}}
-    if(near&&(d<.6*scarRadius(near.hp)||this.hits.length>=MAX_HITS)){near.at.lerp(at,hp/(near.hp+hp)*(d<3?1:.15));near.hp+=hp;near.heat=1}
-    else this.hits.push({at:at.clone(),hp,r:scarRadius(hp)*.6,heat:1});this.write()}
-  get struckSide(){let x=0;for(const s of this.hits)x+=s.hp*THREE.MathUtils.clamp(s.at.x,-3,3);return Math.abs(x)>.5?Math.sign(x):this.lean}
+  // A scar there, or a nearby one made bigger. `pull` is how much of its hp fell on which side, which
+  // its place no longer says once there are MAX_HITS and it has taken in a blow from the other.
+  mark(at,hp){let near=null,d=Infinity;const pull=hp*THREE.MathUtils.clamp(at.x,-3,3);for(const s of this.hits){const q=s.at.distanceTo(at);if(q<d){d=q;near=s}}
+    if(near&&(d<.6*scarRadius(near.hp)||this.hits.length>=MAX_HITS)){near.at.lerp(at,hp/(near.hp+hp)*(d<3?1:.15));near.hp+=hp;near.pull+=pull;near.heat=1}
+    else this.hits.push({at:at.clone(),hp,pull,r:scarRadius(hp)*.6,heat:1});this.write()}
+  // The side that has taken the most; level, the one that lost something last (`lean`).
+  get struckSide(){let x=0;for(const s of this.hits)x+=s.pull;return Math.abs(x)>.5?Math.sign(x):this.lean}
   // The stage it is at now. Returns the parts that have just come off, as [name, with its end on].
   // A missile (`blown`) that did not cost it a stage still knocks something off.
-  setStage(stage,down){const off=[];if(stage>this.stage){if(!this.side)this.side=this.struckSide;
+  // Which side is asked anew each time: a craft hit on the left and then harder on the right loses
+  // the right wing, and the left keeps only what it had already lost.
+  setStage(stage,down){const off=[];if(stage>this.stage){
       for(let k=stage;k>this.stage;k--)for(const group of this.shape.stages[k]){const name=this.nearest(group,k);if(name)off.push([name,this.lose(name,k)])}}
     else if(stage<this.stage)for(const [p,k] of [...this.lost])if(k>stage)this.lost.delete(p);
-    if(this.blown&&!off.length){const name=this.pick(this.shape.loose)||this.pick(this.shape.stages.flat(2));if(name){if(!this.side)this.side=this.struckSide;off.push([name,this.lose(name,0)]);this.knocked.set(name,down)}}
+    if(this.blown&&!off.length){const name=this.pick(this.shape.loose)||this.pick(this.shape.stages.flat(2));if(name){off.push([name,this.lose(name,0)]);this.knocked.set(name,down)}}
+    if(off.length)this.lean=this.struckSide;
     if(off.length||stage!==this.stage){this.stage=stage;this.torn()}
     this.blown=false;return off}
-  // A break for each part that is gone, unless what it was the end of has gone too.
-  torn(){if(!this.lost.size)this.side=0;const parts=this.shape.parts,was=this.breaks;this.breaks=[];
-    for(const p of this.lost.keys())if(parts[p].torn&&!this.lost.has(parts[p].inside)&&this.breaks.length<MAX_BREAKS)
-      this.breaks.push(was.find(b=>b.part===p)||{part:p,at:parts[p].torn.at,half:parts[p].torn.half,r:1.5,heat:1});
-    this.breaks.sort((a,b)=>b.half-a.half);this.show();this.write()}
-  named(g){return this.shape.parts[g]?g:g+((this.side||this.struckSide)>0?'R':'L')}
+  // A break for each part that is gone, unless what it was the end of has gone too: the biggest
+  // MAX_BREAKS of them.
+  torn(){const parts=this.shape.parts,was=this.breaks;
+    this.breaks=[...this.lost.keys()].filter(p=>parts[p].torn&&!this.lost.has(parts[p].inside)).map(p=>was.find(b=>b.part===p)||{part:p,at:parts[p].torn.at,half:parts[p].torn.half,r:1.5,heat:1})
+      .sort((a,b)=>b.half-a.half).slice(0,MAX_BREAKS);this.show();this.write()}
+  named(g){return this.shape.parts[g]?g:g+(this.struckSide>0?'R':'L')}
   // The part of a group to lose at stage k; none if a missile has had one already, or none is left.
   nearest(group,k){const best=this.pick(group);
     for(const g of group){const name=this.named(g),was=this.lost.get(name);if(was===0||was>k&&!best){this.lost.set(name,Math.min(k,was));return null}}return best}
@@ -3457,7 +3462,7 @@ class Hurt{
   // `burning` keeps the breaks alight.
   update(dt,down,burning){if(!this.hits.length&&!this.breaks.length&&!this.lost.size)return;
     if(this.knocked.size){let back=false;for(const [p,at] of [...this.knocked])if(down<at-.01){this.knocked.delete(p);back=this.lost.delete(p);for(const q in this.shape.parts)if(this.shape.parts[q].inside===p)this.lost.delete(q)}if(back)this.torn()}
-    let over=this.hits.reduce((s,h)=>s+h.hp,0)-down;for(const s of this.hits){if(over<=.01)break;const q=Math.min(s.hp,over);s.hp-=q;over-=q}
+    let over=this.hits.reduce((s,h)=>s+h.hp,0)-down;for(const s of this.hits){if(over<=.01)break;const q=Math.min(s.hp,over);if(q>0){s.pull*=1-q/s.hp;s.hp-=q;over-=q}}
     const cool=Math.exp(-dt/SCAR_COOL),k=smoothT(6,dt);
     for(const s of this.hits){s.heat*=cool;s.r+=(scarRadius(s.hp)-s.r)*k}
     this.hits=this.hits.filter(s=>s.r>.08);
@@ -4525,16 +4530,18 @@ const GUN_RATE=100,GUN_SPINUP=.3,GUN_SPINDOWN=.5,GUN_DAMAGE=2.5,GUN_TRACER_EVERY
 // either side of GUN_ORIGIN, the point the sight treats as the gun line's start.
 // GUN_RANGE is the gun's reach, in metres from the jet: a round burns out about that far ahead
 // of a jet holding its speed, whatever the speed, and the sight, the round assist and the aim
-// pull work only on a target closer than that. (Rounds used to live 2.5 s, 1,625 m ahead of the
-// jet, which was further than a missile could lock.) Enemy rounds are slower and have a life of
-// their own.
+// pull work only on a target closer than that. A target that is not running away meets a round
+// from further off, 1,500 m and more, so the rounds go by the same rule (inGunRange): one does
+// no harm to what was out of range when it was fired. (Rounds used to live 2.5 s, 1,625 m ahead
+// of the jet, which was further than a missile could lock.) Enemy rounds are slower and have a
+// life of their own.
 const GUN_RANGE=1000,GUN_MUZZLE_SPEED=650,GUN_ROUND_LIFE=GUN_RANGE/GUN_MUZZLE_SPEED,ENEMY_ROUND_LIFE=2.5,GUN_HIT_RADIUS=14,GUN_MUZZLE_OFFSET=2.5,GUN_ORIGIN=new THREE.Vector3(0,-.6,-14);
 const MAX_BULLETS=400,bulletPool=[];
 // Tracers are bright enough to bloom: seen from behind the gun each is only a dot.
 const tracerGeo=new THREE.CylinderGeometry(.2,.2,8,5);tracerGeo.rotateX(Math.PI/2);
 const pBMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xffc040).multiplyScalar(9)}),eBulletMat=new THREE.MeshBasicMaterial({color:new THREE.Color(0xff4422).multiplyScalar(9)});
 for(let i=0;i<MAX_BULLETS;i++){const m=new THREE.Mesh(tracerGeo,pBMat);m.visible=false;m.userData={active:false,vel:new THREE.Vector3(),life:0,isEnemy:false};scene.add(m);bulletPool.push(m)}
-function spawnBullet(pos,dir,speed,isEnemy=false,tracer=true){for(const b of bulletPool)if(!b.userData.active){b.position.copy(pos);b.userData.vel.copy(dir).multiplyScalar(speed);b.userData.life=isEnemy?ENEMY_ROUND_LIFE:GUN_ROUND_LIFE;b.userData.active=true;b.userData.isEnemy=isEnemy;b.material=isEnemy?eBulletMat:pBMat;b.scale.set(isEnemy?1.5:1,isEnemy?1.5:1,isEnemy?1.5:1);b.visible=tracer;return b}}
+function spawnBullet(pos,dir,speed,isEnemy=false,tracer=true){for(const b of bulletPool)if(!b.userData.active){b.position.copy(pos);b.userData.vel.copy(dir).multiplyScalar(speed);b.userData.life=isEnemy?ENEMY_ROUND_LIFE:GUN_ROUND_LIFE;b.userData.active=true;b.userData.near=0;b.userData.isEnemy=isEnemy;b.material=isEnemy?eBulletMat:pBMat;b.scale.set(isEnemy?1.5:1,isEnemy?1.5:1,isEnemy?1.5:1);b.visible=tracer;return b}}
 
 const MAX_MISSILES=20,missilePool=[],missileEjectVelocity=new THREE.Vector3();
 const missileBodyGeo=new THREE.CylinderGeometry(.22,.28,3,10);missileBodyGeo.rotateX(Math.PI/2);
@@ -4854,14 +4861,13 @@ function addPiece(pool,mesh){mesh.visible=false;mesh.userData={active:false,vel:
   scene.add(mesh);pool.push(mesh)}
 for(let i=0;i<MAX_DEBRIS;i++)addPiece(debrisPool,new THREE.Mesh(debrisGeos[i%debrisGeos.length],burntSkin));
 for(let i=0;i<MAX_PARTS;i++)addPiece(partPool,new THREE.Mesh(debrisGeos[0],burntSkin));
-// Each kind of skin has FALLEN_SKINS more for what falls to wear, by turns, so that a part keeps its
-// scars while the aircraft it came off gets more.
-const FALLEN_SKINS=12,fallenSkins=new Map();
-function fallenSkin(look){let f=fallenSkins.get(look);if(!f)fallenSkins.set(look,f={skins:Array.from({length:FALLEN_SKINS},()=>skinFrom(look,newScars())),next:0});
-  return f.skins[f.next++%FALLEN_SKINS]}
+// Each of the pool has a skin of its own of every kind, so that a part keeps its scars while the
+// aircraft it came off gets more, and whatever else is shot down.
+const fallenSkins=new Map();
+function fallenSkin(look,d){let f=fallenSkins.get(look);if(!f)fallenSkins.set(look,f=partPool.map(()=>skinFrom(look,newScars())));return f[partPool.indexOf(d)]}
 // All of them made and compiled now, or the first good burst of a fight would stop to do it.
 {const all=new THREE.Group(),{piece}=shapeOf('fighter').parts.wingR,wear=m=>all.add(new THREE.Mesh(piece,m));
-  for(const look of [craftSkin,shipSkin,...Object.values(hangar).map(a=>a.shape.parts.wingR.look)]){fallenSkin(look);fallenSkins.get(look).skins.forEach(wear)}
+  for(const look of [craftSkin,shipSkin,...Object.values(hangar).map(a=>a.shape.parts.wingR.look)]){fallenSkin(look,partPool[0]);fallenSkins.get(look).forEach(wear)}
   [nozzleDeadMat,burntSkin,burntGrey,enemyCanopyMat,eLinerMat,eGlowMat].forEach(wear);renderer.setRenderTarget(sceneRT);renderer.compile(all,camera,scene);renderer.setRenderTarget(null)}
 const _dbgV=new THREE.Vector3(),NO_CARRY=new THREE.Vector3(),DEBRIS_SMOKE_RATE=12;
 function throwPiece(d,carry,spread,life,burn){const u=d.userData;
@@ -4876,7 +4882,7 @@ function spawnDebris(pos,count,carry=NO_CARRY,skin=burntSkin){for(let i=0;i<coun
 const _partOut=new THREE.Vector3(),PART_COOL=2.6;
 function throwPart(h,name,whole,vel,{push=16,life=9,drag=.9,fall=40,burn=1.5,char=0}={}){
   const d=partPool.find(d=>!d.userData.active);if(!d)return null;const P=h.shape.parts[name],u=d.userData;
-  d.material=fallenSkin(P.look);const S=d.material.scars,from=h.uniforms,n=from.uScarCount.value;S.uScarCount.value=n;S.uChar.value=char;
+  d.material=fallenSkin(P.look,d);const S=d.material.scars,from=h.uniforms,n=from.uScarCount.value;S.uScarCount.value=n;S.uChar.value=char;
   for(let i=0;i<n;i++){S.uScars.value[i].copy(from.uScars.value[i]);S.uScarMore.value[i].copy(from.uScarMore.value[i])}
   d.geometry=whole?P.whole:P.piece;d.scale.setScalar(h.scale);d.quaternion.copy(h.body.quaternion);h.place(P.at,d.position);
   _partOut.set(P.side||hurtRnd()-.5,.5+hurtRnd()*.5,.2).normalize().applyQuaternion(d.quaternion);
@@ -5079,6 +5085,7 @@ const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3();
 function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.distanceTo(c)<t.hit;
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_hitP.subVectors(p,c);const s=THREE.MathUtils.clamp(_hitP.dot(_hitF),-t.half,t.half);
   return _hitP.addScaledVector(_hitF,-s).length()<t.hit}
+let enemyBits=0;   // each enemy's own bit, in what a round knows of who was in range (enemiesInGunRange)
 function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)return null;const type=ENEMY_TYPES[kind],m=craft(type.craft);
   const a=Math.random()*Math.PI*2,d=1500+Math.random()*800;
   const spawnAlt=Math.max(playerJet.position.y+200+Math.random()*400,300);
@@ -5090,7 +5097,7 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
   const hp=40+type.hp+(wc.hpBonus||0);
   // Spawn pointing at the player, wings level, so the first thing it does is not a turn.
   _eLook.lookAt(m.position,playerJet.position,_axisY);m.quaternion.setFromRotationMatrix(_eLook);
-  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,hurt:m.hurt,alive:true,woundT:0,contrail:newContrail(),
+  const e={type,mesh:m,prevPosition:m.position.clone(),velocity:new THREE.Vector3(),hp,hpMax:hp,hurt:m.hurt,alive:true,bit:1<<enemyBits++%31,woundT:0,contrail:newContrail(),
     aggression,skill,baseSpeed,currentSpeed:baseSpeed,speedCmd:baseSpeed,rollRate:0,
     turnMax:ENEMY_TURN_MAX*Math.min((.7+.25*skill)*type.turn,.985),rollMax:ENEMY_ROLL_MAX*(.6+.35*skill)*type.roll,
     flares:type.flares,flareCooldown:0,flareReact:0,
@@ -5333,6 +5340,11 @@ const GUN_PULL_GROUND=150,_pullAhead=new THREE.Vector3();
 function playerClearanceAhead(){const p=playerJet.position;let c=p.y-getGroundHeight(p.x,p.z);
   for(let i=1;i<=6;i++){_pullAhead.copy(p).addScaledVector(player.velocity,i*.5);c=Math.min(c,_pullAhead.y-getGroundHeight(_pullAhead.x,_pullAhead.z))}return c}
 const _gsF=new THREE.Vector3(),_gsD=new THREE.Vector3(),_gsR=new THREE.Vector3(),_gsL=new THREE.Vector3(),_gsP=new THREE.Vector3();
+// Whether a target is inside the gun's range, by the range the HUD reads out: the one rule the
+// sight and the rounds go by. A round takes up to GUN_ROUND_LIFE to arrive and the answer that
+// counts is the one when it left, so it carries the bits of the enemies in range then (`near`).
+const inGunRange=target=>target.mesh.position.distanceTo(playerJet.position)<GUN_RANGE;
+function enemiesInGunRange(){let bits=0;for(const e of enemies)if(inGunRange(e))bits|=e.bit;return bits}
 // The gun's solution on `target`, in world space: for a round leaving GUN_ORIGIN now along
 // the nose at the gun's round speed, and the target holding its velocity,
 //   solved  whether there is a firing solution at all (false if the target outruns a round);
@@ -5340,7 +5352,7 @@ const _gsF=new THREE.Vector3(),_gsD=new THREE.Vector3(),_gsR=new THREE.Vector3()
 //   lead    where the target will be then, and `range` to it from the muzzle;
 //   off     the angle between the nose and the line to the lead point;
 //   miss    how close the round will pass the target, and `tca` when;
-//   near    whether the target is inside GUN_RANGE, by the range the HUD reads out;
+//   near    whether the target is inside GUN_RANGE (inGunRange);
 //   reach   whether it is, and a round aimed at the lead point gets there within its life (one
 //           near GUN_RANGE and running faster than the jet can outlast it).
 // One object is reused: read it before the next call.
@@ -5350,7 +5362,7 @@ function gunSolution(target){
   _gsF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   o.muzzle.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position);
   _gsD.subVectors(target.mesh.position,o.muzzle);
-  o.near=target.mesh.position.distanceTo(playerJet.position)<GUN_RANGE;
+  o.near=inGunRange(target);
   const a=V.lengthSq()-s*s,b=2*_gsD.dot(V),c=_gsD.lengthSq(),disc=b*b-4*a*c;
   o.solved=a<0&&disc>=0;
   if(!o.solved){o.tof=Infinity;o.range=Math.sqrt(c);o.off=Math.PI;o.miss=Infinity;o.tca=0;o.reach=false;o.lead.copy(target.mesh.position);return o}
@@ -5533,13 +5545,13 @@ function updatePlayer(dt){
     if(player.gunPhase>=1){
       // Round assist: when the sight's solution on its target says so (gunAssisted, the rule
       // the cue shows), each round leaves its own muzzle aimed at the lead point.
-      const tgt=gunTarget(),sol=tgt?gunSolution(tgt):null,assist=!!sol&&gunAssisted(sol);
+      const tgt=gunTarget(),sol=tgt?gunSolution(tgt):null,assist=!!sol&&gunAssisted(sol),near=enemiesInGunRange();
       if(assist)_gunAimAt.copy(sol.lead);
       while(player.gunPhase>=1){player.gunPhase-=1;
         _gunPos.set(player.gunRound&1?GUN_MUZZLE_OFFSET:-GUN_MUZZLE_OFFSET,0,0).add(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position);
         if(assist)_gunDir.subVectors(_gunAimAt,_gunPos).normalize();
         const b=spawnBullet(_gunPos,assist?_gunDir:_fwd,speed+GUN_MUZZLE_SPEED,false,player.gunRound%GUN_TRACER_EVERY===0);
-        if(b)b.position.addScaledVector(b.userData.vel,player.gunPhase/rate);
+        if(b){b.position.addScaledVector(b.userData.vel,player.gunPhase/rate);b.userData.near=near}
         player.gunRound++}
       // A flash on roughly the old gun's cadence; one every frame would flood the particle pool.
       if(Math.random()<smoothT(30,dt))emitMuzzle(_gunPos)}}
@@ -6094,6 +6106,7 @@ function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)cont
     emitHit(jetHurt.hit(b.position,_rndB.subVectors(b.userData.vel,player.velocity),hp,_rndA),b.userData.vel,player.velocity);snd.airframeHit();
     screenShake=.5;hitFlash=.15}}
   else{for(const e of enemies){if(!e.alive)continue;if(touches(e,b.position)){
+    if(!(b.userData.near&e.bit)){b.userData.active=false;b.visible=false;break}   // spent
     // Rounds count as hits anywhere within GUN_HIT_RADIUS; the scar and the sparks go where it met
     // the skin, or passed nearest to it.
     e.hp-=GUN_DAMAGE;e.wasHit=true;e.hurt.hit(b.position,_rndB.subVectors(b.userData.vel,e.velocity),GUN_DAMAGE,_rndA);

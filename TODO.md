@@ -196,12 +196,22 @@ Where the gameplay lives, for anyone changing how the game plays:
   720p).
 - **Weapon ranges.** The gun reaches 1,000 m (`GUN_RANGE`) and a missile locks
   inside 2,000 m (`LOCK_RANGE`), twice that, and further off at something large
-  (`lockRange`, a column of `ENEMY_TYPES`). The gun's is enforced in three
+  (`lockRange`, a column of `ENEMY_TYPES`). The gun's is enforced in four
   places that all read the one constant: a round lives `GUN_RANGE /
   GUN_MUZZLE_SPEED` (1.54 s), so it burns out about 1,000 m ahead of a jet
   holding its speed; the lead marker, the cue, the round assist and the aim pull
-  work only on a target inside it; and the direction indicators turn red there.
-  Inside it, an enemy running faster than the jet can still outrun the rounds
+  work only on a target inside it; a round does no harm to a target that was
+  outside it when the round was fired; and the direction indicators turn red there.
+  The third is because a target that is not running away meets a round from much
+  further off, 1,500 m (at 70% throttle) to 1,700 m if it stands still and more if
+  it is closing: the sight called it out of range and the rounds hit all the same
+  (found in review). `inGunRange` is the one rule, by the distance the HUD reads
+  out, and each round carries which enemies were inside it when it left. There are two
+  other ways to make the sight and the rounds agree. Lighting the sight for
+  whatever a round can reach would bring it on at about 1,800 m in a head-on pass,
+  close to where a missile locks. Rounds that fly 1,000 m through the air were
+  tried: the reach in a level chase fell to 680 m, and to 605 m at full throttle.
+  Inside the range, an enemy running faster than the jet can still outrun the rounds
   (from about 800 m at the 140 m/s an *extend* has over the player); its marker
   is dim. A player's missile flies for 8 s (`MISSILE_LIFE`), which from lock
   range catches an enemy running at that speed 60 times in 60; at 7 s it was 10
@@ -1929,12 +1939,16 @@ anything flies, and a dead engine gives as much thrust as a live one.
 - **Pieces.** `breakUp` cuts each model once, along the lines its `breaks` give, ragged by
   `RAG`. Losing a part hides those triangles and shows a torn end with its spars, and the
   piece that falls (`throwPart`, from `partPool`) is the same triangles with the same
-  scars. The torn ends are in every model from the start, hidden, so whatever walks a
+  scars. Each piece in the pool has a skin of its own of every kind (`fallenSkin`): when
+  twelve of a kind were worn by turns, three kills in quick succession changed the scars
+  on pieces that were still falling. The torn ends are in every model from the start, hidden, so whatever walks a
   model's meshes has to skip those that are not `visible`: the menu's pictures once did not.
 - **What each stage costs** is in `breaks.losses` for the player's aircraft and in
   `stages` where an enemy is built: one part from each group, the one nearest the hits, on
-  the side that has taken the most. A missile that costs no stage still knocks something
-  off (`loose`).
+  the side that has taken the most by then. A craft hit on the left and then harder on the
+  right loses the right wing and the engine on the right, and the left stays as it was. (The
+  first stage used to settle the side for good.) A missile that costs no stage still knocks
+  something off (`loose`).
 
 | hit points | F-22 | J-36, F-47 | fighter, ace | interceptor, bomber | ships |
 |---|---|---|---|---|---|

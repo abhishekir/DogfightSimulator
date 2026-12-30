@@ -253,7 +253,7 @@ the view themselves).
   that has just spawned shows its trail too. Also that a trail lasts longer the
   higher it is laid and there is none below the floor, that it does not hide
   the target in a tail chase, that a burning enemy leaves none and a killed
-  one's stays, that no trail still showing is overwritten, and that a restart
+  one's stays and tapers off, that no trail still showing is overwritten, and that a restart
   clears them. Run it, and look at its frames, after touching the contrails,
   the sky or where enemies spawn.
 - `cockpit.mjs [--tag name]` — checks the cockpit view (V): the toggle, through

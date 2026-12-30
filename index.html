@@ -6062,7 +6062,10 @@ function updateDamage(dt){
   WOUND_PLAYER.aft=(plane.length-plane.cg)*AIR_M*JET_SCALE-4;emitWound(player,h,player.velocity,(70-hp)/70,dt,WOUND_PLAYER);
   if(out>=0&&hp>0){const blaze=1-hp/ENGINE_DEAD_HP;emitFlame(player,h,h.shape.engines[out],player.velocity,30+60*blaze,1.6*(.6+blaze),dt)}}
 
-function killEnemy(e,sv){e.alive=false;const big=e.type.big;spawnExplosion(e.mesh.position,big?95:sv>100?55:45,emitters.explosion,e.velocity);
+function killEnemy(e,sv){e.alive=false;
+  // Its trail tapers off where it blew up; left alone it would hang there with a square end.
+  if(!e.type.ship)layContrail(e.contrail,e.mesh.position,_trailDir.set(0,0,-1).applyQuaternion(e.mesh.quaternion),0,contrailNow,0);
+  const big=e.type.big;spawnExplosion(e.mesh.position,big?95:sv>100?55:45,emitters.explosion,e.velocity);
   if(big)blowUp(e.mesh,e.type.ship?NO_CARRY:e.velocity,e.type.half,3);if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);sv=Math.round(sv*e.type.worth*DIFF().worth);
   shakeFrom(e.mesh.position,1);
   snd.explosion(e.mesh.position);snd.hitMarker();

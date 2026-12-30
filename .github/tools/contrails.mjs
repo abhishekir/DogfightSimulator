@@ -12,7 +12,8 @@
  * Then the way enemies really arrive, spawned pointing at the player: fails unless the trail
  * shows several times what the aircraft does two seconds later. And that a trail lasts longer
  * the higher it is laid and there is none below 900 m; that in a tail chase it does not hide the
- * target; that a burning enemy leaves none, a killed one's stays, and a restart clears all;
+ * target; that a burning enemy leaves none, a killed one's stays and tapers off where it blew
+ * up, and a restart clears all;
  * and that with eight enemies and the player at the top of the range no trail still showing
  * is overwritten.
  *
@@ -109,6 +110,13 @@ const rules = game => game.page.evaluate(() => {
     out.hidden[name] = +(lost / body).toFixed(2); }
   { const e = t.fly(new T.Vector3(0, 5000, 0), [1, 0, 0], 4), before = live().n; e.hp = e.hpMax * .2; for (let i = 0; i < 30; i++) { t.park(); G.frame(1 / 60, false); } const a = X.laid;
     for (let i = 0; i < 120; i++) { t.park(); G.frame(1 / 60, false); } out.burning = X.laid - a; X.killEnemy(e, 100); const k = live().n; for (let i = 0; i < 30; i++) { t.park(); G.frame(1 / 60, false); } out.afterKill = [before, k, live().n]; }
+  // Killed and left for 3 s, seen from the side: how much of the light it adds goes in the steepest 6 m along it.
+  { const e = t.fly(new T.Vector3(0, 4500, 0), [1, 0, 0], 8), at = e.mesh.position.clone(), D = 400, cam = { at: at.clone().add(new T.Vector3(0, 0, D)), to: at }; X.killEnemy(e, 100);
+    for (let i = 0; i < 180; i++) { t.park(); G.frame(1 / 60, false); while (G.enemies.length) { G.enemies[0].mesh.removeFromParent(); G.enemies.shift(); } }
+    const a = t.shot(cam); X.contrailMesh.visible = false; const b = t.shot(cam); X.contrailMesh.visible = true; const W = t.gl.width, col = new Float64Array(W);
+    for (let i = 0; i < a.length; i += 4) col[(i / 4) % W] += Math.max(0, a[i] - b[i] + a[i+1] - b[i+1] + a[i+2] - b[i+2]);
+    const near = col.map((_, x) => { let s = 0; for (let k = -2; k <= 2; k++) s += col[x + k] || 0; return s; }), full = [...near.slice(W * .2, W * .4)].sort((p, q) => p - q)[W * .1 | 0], six = Math.round(6 * t.gl.height / (2 * D * Math.tan(38 * Math.PI / 180)));
+    out.end = { light: Math.round(full), drop: +Math.max(...near.slice(0, -six).map((s, x) => (s - near[x + six]) / full)).toFixed(2) }; }
   { t.clear(); let early = 0; const born = new Float64Array(X.segments).fill(-1e9), life = new Float64Array(X.segments); let seen = X.laid;
     const spawn = () => { while (G.enemies.length < 8) { const n = G.enemies.length; X.spawnEnemy({}); if (G.enemies.length === n) break; const e = G.enemies[n]; e.straight = new T.Vector3(150, 0, 0); } };
     for (let i = 0; i < 60 * 40; i++) { G.jet.position.set(0, 7000, 0); G.player.velocity.set(0, 0, -200); G.player.hp = 100; spawn(); if (i === 60 * 30) for (const e of [...G.enemies]) { e.mesh.removeFromParent(); G.enemies.shift(); }   // a whole new wave at once
@@ -141,6 +149,7 @@ check('no trail below the floor, and a longer one the higher it is laid', r.leng
 check('in a tail chase the trail hides under an eighth of the aircraft', Math.max(...Object.values(r.hidden)) < .125, r.hidden);
 check('a burning enemy leaves no trail', r.burning <= 1, r.burning);
 check('a killed enemy\'s trail stays to fade', r.afterKill[1] > 0 && r.afterKill[2] > .7 * r.afterKill[1], r.afterKill);
+check('and tapers off where it blew up: no 6 m of it lose a third of its light, as a square end does', r.end.light > 500 && r.end.drop < .34, r.end);
 check('no trail still showing is overwritten, and every value is a number', r.ring.early === 0 && r.ring.bad === 0, r.ring);
 check('a restart clears every trail', r.restart === 0, r.restart);
 const errors = [...one.errors, ...two.errors], failed = results.filter(ok => !ok).length;

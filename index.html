@@ -22,12 +22,17 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #game-over.won h1{color:#e9fbff;text-shadow:0 0 24px rgba(60,190,255,.55)}
 #game-over p{font-size:20px;color:#dbe9ee}#game-over p+p{font-size:13px;color:#a8c4cf;white-space:pre-wrap}
 #missions{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;width:100%}
-.card{text-align:left;padding:11px 12px 9px;border:1px solid rgba(120,200,230,.22);background:rgba(8,24,36,.72);border-radius:3px;display:grid;grid-template-columns:auto 1fr;gap:3px 9px;align-content:start;transition:border-color .12s,background .12s}
-.card b{font-size:19px;line-height:1.05;color:#5f93a8}.card h3{font-size:14px;letter-spacing:.06em;color:#e3f6fc}
-.card p{grid-column:1/3;font-size:12px;line-height:1.42;color:#97b7c4;min-height:4.3em}.card em{grid-column:1/3;font-style:normal;font-size:11px;letter-spacing:.08em;color:#cfe4ec;min-height:14px}
+.card{text-align:left;padding:9px 11px 8px;border:1px solid rgba(120,200,230,.22);background:rgba(8,24,36,.72);border-radius:3px;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-content:start;transition:border-color .12s,background .12s}
+.card b{font-size:18px;line-height:1.05;color:#5f93a8}.card h3{font-size:13.5px;letter-spacing:.06em;color:#e3f6fc}
+.card p{grid-column:1/3;font-size:11.5px;line-height:1.36;color:#97b7c4;min-height:3.3em}.card em{grid-column:1/3;font-style:normal;font-size:10.5px;letter-spacing:.08em;color:#cfe4ec;min-height:13px}
+.card .mmeta{grid-column:1/3;display:flex;justify-content:space-between;align-items:center;font-size:9.5px;letter-spacing:.1em;color:#6fa4b8;margin-top:2px;border-top:1px solid rgba(120,200,230,.12);padding-top:3px}
 .card.next{border-color:#59d18c;background:rgba(14,46,40,.74)}.card.next b{color:#59d18c}
 .card:hover,.card:focus-visible{border-color:#bfeeff;background:rgba(24,62,84,.85);outline:0}
-.planes{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;width:100%}.card.plane{display:flex;gap:12px;align-items:center;padding:7px 11px}.plane img{width:120px;height:60px;flex:none}.plane p{min-height:0}
+.planes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}.card.plane{display:flex;gap:10px;align-items:center;padding:6px 10px}.plane img{width:108px;height:54px;flex:none}.plane>span{flex:1;min-width:0}.plane p{min-height:0;font-size:10.5px;line-height:1.28;margin:1px 0 3px}
+.plane .phead{display:flex;align-items:baseline;justify-content:space-between;gap:6px}.plane .prole{font-size:9px;letter-spacing:.1em;color:#59d18c;text-transform:uppercase;white-space:nowrap}
+.plane .pstats{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:2px 5px;align-items:center;font-size:9px;color:#7ca6b8;margin:3px 0 2px}
+.plane .pbar{height:3.5px;background:rgba(120,200,230,.18);border-radius:1px;overflow:hidden}.plane .pbar i{display:block;height:100%;background:#6fd7f0}
+.plane .ptrait{display:block;font-size:9.5px;letter-spacing:.04em;color:#9ed8ec;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .medal{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#b9774a}.medal.m2{background:#c9d2d8}.medal.m3{background:#f0be42}
 .set{display:flex;gap:34px;align-items:flex-start;justify-content:center;width:100%;flex-wrap:wrap;cursor:default}
 .options>div{display:flex;align-items:center;gap:5px;margin-bottom:7px}
@@ -130,7 +135,7 @@ class SoundEngine {
     this.ctx = null; this.noiseBuffer = null;
     this.voices = []; this._engines = []; this._engineCands = [];
     this.listenerPos = new THREE.Vector3(); this.listenerVel = new THREE.Vector3(); this._listenerPlaced = false;
-    this._fireDuck = 1; this._gun = null; this._strikes = new WeakMap(); this._lastAirframeHit = -1; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1;
+    this._fireDuck = 1; this._gun = null; this._strikes = new WeakMap(); this._lastAirframeHit = -1; this._lastHitMarker = 0; this._lastRackEmpty = -1; this._lastFlares = -1; this._engineTone = 1;
     this.volume = 1; this.muted = false; this.inCabin = false;
     try {
       const s = JSON.parse(localStorage.getItem(AUDIO_SETTINGS_KEY));
@@ -551,24 +556,25 @@ class SoundEngine {
     this.mslOsc.connect(lp); lp.connect(this.mslGain); this.mslGain.connect(this.buses.cockpit); this.mslOsc.start();
     this._mslPhase = 0; this._warnPhase = 0;
   }
+  setEngineProfile(tone = 1) { this._engineTone = tone || 1; }
   // `seek` is -1 with the seeker off, 0 with it looking at nothing, and the target's signal
   // strength (0-1] with one in it. `gunSpin` is the cannon's barrel speed, 0-1.
   // `missile` is 0 with no missile tracking the player, else how close the nearest is (0-1].
   update(throttle, speed, firing, lockProg, threat, dt, seek = -1, gunSpin = 0, missile = 0, gLoad = 1, cloudMist = 0) {
     if (!this.ctx) return;
-    const t = throttle, t2 = t * t;
+    const t = throttle, t2 = t * t, et = this._engineTone;
     // Roar does most of the work and grows hard with power; its top end opens with it.
-    this.roarLP.frequency.value = 280 + t2 * 1400;
+    this.roarLP.frequency.value = (280 + t2 * 1400) * (0.75 + 0.25 * et);
     this.roarGain.gain.value = 0.05 + 0.20 * t2;
-    this.rumbleLP.frequency.value = 90 + t * 70;
-    this.rumbleGain.gain.value = 0.10 + 0.14 * t;
+    this.rumbleLP.frequency.value = (90 + t * 70) * (0.7 + 0.3 * et);
+    this.rumbleGain.gain.value = (0.10 + 0.14 * t) * (1.18 - 0.18 * et);
     // Whine spools up with throttle, and is what you hear most at idle and least at full power.
-    const whine = 650 + t * 1100;
+    const whine = (650 + t * 1100) * et;
     for (const [o, mult] of this.whineOscs) o.frequency.value = whine * mult;
     this.whineBP.frequency.value = whine * 1.2;
     this.whineGain.gain.value = 0.020 - 0.008 * t;
     const ab = t > 0.85 ? (t - 0.85) / 0.15 : 0;
-    this.abFilter.frequency.value = 500 + ab * 400; this.abGain.gain.value = 0.14 * ab;
+    this.abFilter.frequency.value = (500 + ab * 400) * (0.8 + 0.2 * et); this.abGain.gain.value = 0.14 * ab;
     this.crackleGain.gain.value = 0.03 * Math.max(0, t - 0.7) / 0.3 + 0.10 * ab;
     // Wind, high-G airframe buffet, and cloud condensation rush.
     const sn = Math.min(speed / 400, 1);
@@ -874,7 +880,7 @@ class SoundEngine {
     const E = this._engines, C = this._engineCands, far = ENEMY_ENGINE_RANGE + ENEMY_ENGINE_HYST;
     let n = 0;
     for (const e of list) {
-      if (!e.alive || (e.type && e.type.ship)) continue;
+      if (!e.alive || (e.type && (e.type.ship || e.type.ground))) continue;
       let v = null;
       for (const w of E) if (w.enemy === e) { v = w; break; }
       const d = this.listenerPos.distanceTo(e.mesh.position);
@@ -1070,6 +1076,22 @@ class SoundEngine {
       o.connect(g); g.connect(hp); o.start(t); o.stop(t + 0.1);
     }
   }
+  // Tactical radio squelch & headset tone when AWACS or allied fleet transmits an update.
+  radioChirp() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = this.noiseBuffer; bp.type = 'bandpass'; bp.frequency.value = 2100; bp.Q.value = 2.4;
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.24, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    src.connect(bp); bp.connect(g); g.connect(this.buses.cockpit);
+    src.start(now, Math.random()); src.stop(now + 0.075);
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(1480, now + 0.015); o.frequency.setValueAtTime(1920, now + 0.048);
+    og.gain.setValueAtTime(0.001, now + 0.015); og.gain.linearRampToValueAtTime(0.055, now + 0.02);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    o.connect(og); og.connect(this.buses.cockpit); o.start(now + 0.015); o.stop(now + 0.1);
+  }
   // Volume runs 0-1 in tenths and is applied squared, so the steps sound roughly even.
   // It and the mute flag persist across sessions where the browser allows storage.
   setVolume(v) { this.volume = Math.round(THREE.MathUtils.clamp(v, 0, 1) * 10) / 10; this.muted = false; this._applyOutput(); }
@@ -1105,7 +1127,8 @@ let seekerState = null, rackEmptyFlash = 0;
 // MISSILE_LIFE has to let a missile fired at LOCK_RANGE catch an enemy running at its top speed:
 // 7 s was not enough from 2,000 m.
 const LOCK_TIME = 1.5, LOCK_CONE = 0.85, LOCK_RANGE = 2000, LOCK_WAIT_PROGRESS = 0.99;
-const lockRange = e => e.type.ship ? 3000 : e.type.big ? 2500 : LOCK_RANGE;
+const baseLockRange = e => e.type.ship ? 3000 : e.type.big ? 2500 : LOCK_RANGE;
+const lockRange = e => Math.round(baseLockRange(e) * (plane ? plane.lockRangeMul : 1));
 const MISSILE_LIFE = 8, ENEMY_MISSILE_LIFE = 7;
 const MAX_PLAYER_HP = 100;
 // Flares. A salvo puts FLARE_SALVO decoys in the air, and every missile tracking the aircraft
@@ -3244,7 +3267,7 @@ function buildNozzle(glowMat = nozzleGlowMat, linerMat = nozzleLinerMat, engine 
 // brightest, because the line of sight runs down its whole length.
 // Local space: a unit cylinder, z 0 at the nozzle to 1 at the tip; the mesh's scale is its
 // radius and length.
-const plumeUniforms = { uBurn: { value: 0 }, uPlumeTime: { value: 0 } };
+const plumeUniforms = { uBurn: { value: 0 }, uPlumeTime: { value: 0 }, uTint: { value: new THREE.Color(1, 1, 1) } };
 const _plumeGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1); _plumeGeo.rotateX(Math.PI / 2); _plumeGeo.translate(0, 0, .5);
 const plumeMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
@@ -3258,6 +3281,7 @@ const plumeMat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: FX_CLOUD_GLSL + `
     uniform float uBurn, uPlumeTime;
+    uniform vec3 uTint;
     varying vec3 vHit, vEye;
     #define PLUME_STEPS 18
     // Emission at a point, and its colour. Shock diamonds: an over-expanded jet overshoots
@@ -3274,7 +3298,7 @@ const plumeMat = new THREE.ShaderMaterial({
       // Low burner is a short yellow-orange flame; full burner runs blue with hot diamonds.
       vec3 cool = mix(vec3(1.0, 0.36, 0.08), vec3(0.22, 0.34, 1.0), uBurn * smoothstep(0.0, 0.30, z));
       vec3 hot = mix(vec3(1.0, 0.55, 0.18), vec3(1.0, 0.72, 0.52), uBurn);
-      return cool * sheath * 1.1 + hot * (core * 0.5 + diamond * 3.4 * (0.35 + 0.65 * uBurn));
+      return (cool * sheath * 1.1 + hot * (core * 0.5 + diamond * 3.4 * (0.35 + 0.65 * uBurn))) * uTint;
     }
     void main(){
       vec3 d = normalize(vHit - vEye);
@@ -4133,19 +4157,31 @@ function buildF47(def){
 // aft its nose ends and its tail begins when it blows up. `losses` is what each stage of damage
 // costs, one part from each group, and `loose` what else a missile can knock off (Hurt).
 const AIRCRAFT={
-  f22:{name:'F-22',about:'Good at everything.',build:buildF22,length:18.92,half:6.78,cg:10.7,under:true,fins:[12.7,17.4,0,3.2],nozzles:[.693,-.693],
+  f22:{name:'F-22',role:'AIR SUPERIORITY',about:'Balanced twin-jet superiority fighter with crisp handling and all-aspect ordnance.',trait:'ALL-ASPECT · VECTORED RECOVERY',
+    stats:{spd:80,agi:82,arm:78,stl:84},
+    build:buildF22,length:18.92,half:6.78,cg:10.7,under:true,fins:[12.7,17.4,0,3.2],nozzles:[.693,-.693],
     tip:_v3(9.86,-.03,3.4),eye:_v3(0,1.672,-9.483),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,harm:1,
+    lockTime:1.5,lockCone:0.85,lockRangeMul:1.0,radarRange:3000,mslBoost:410,mslLife:8,mslEnergy:1.15,mslTurn:1.0,mslDmg:50,mslCd:0.5,ripple:1,
+    accel:2.0,abAt:0.80,flareCd:0.60,gTol:6.0,stealth:1.0,engineTone:1.0,plumeTint:[1,1,1],hudColor:'#14f57c',mfdColor:'#4fb8a4',
     breaks:{wing:4.10,tip:5.31,clear:16,fin:1.87,tail:3.36,whole:['flaperon','rudder'],wreck:[6.4,13.2],
       losses:[[['flaperon','rudder','stab']],[['tip']],[['wing'],['fin']]],loose:['flaperon','rudder','stab','tip']}},
-  j36:{name:'J-36',about:'Fastest, with the most missiles. Slow to turn.',build:buildJ36,length:21.65,half:10,cg:13.0,nozzles:[1.13,0,-1.13],
+  j36:{name:'J-36',role:'BVR INTERCEPTOR',about:'Heavy tri-jet missile truck built for Mach 1.5 stand-off strikes and twin-rack BVR salvos.',trait:'4.5 km RADAR · DUAL BVR SALVOS',
+    stats:{spd:96,agi:52,arm:96,stl:72},
+    build:buildJ36,length:21.65,half:10,cg:13.0,nozzles:[1.13,0,-1.13],
     tip:_v3(14.52,.17,5.0),eye:_v3(0,1.407,-11.745),rail:_v3(2,-3.6,-2),camera:_v3(0,12.5,56),look:_v3(0,3.5,-32),
     roll:150*RAD,pitch:50*RAD,yaw:26*RAD,speed:500,missiles:16,flares:10,harm:.9,
+    lockTime:1.75,lockCone:0.88,lockRangeMul:1.45,radarRange:4500,mslBoost:510,mslLife:10.5,mslEnergy:1.25,mslTurn:0.95,mslDmg:65,mslCd:0.35,ripple:2,
+    accel:1.65,abAt:0.72,flareCd:0.45,gTol:5.5,stealth:0.92,engineTone:0.78,plumeTint:[1.18,0.92,0.70],hudColor:'#28f0d8',mfdColor:'#48c8e8',
     breaks:{wing:6.35,tip:8.05,whole:['elevator','elevon'],wreck:[7.2,15.2],
       losses:[[['elevator','elevon']],[['tip']],[['wing'],['elevon','elevator']]],loose:['elevator','elevon','tip']}},
-  f47:{name:'F-47',about:'Turns quickest. A thin skin.',build:buildF47,length:18.35,half:7.3,cg:10.6,nozzles:[.62,-.62],
+  f47:{name:'F-47',role:'STEALTH DOGFIGHTER',about:'Hyper-agile 6th-gen canard stealth fighter. Instant wide-angle locks, thin hull.',trait:'0.85s WIDE LOCK · LOW-RCS STEALTH',
+    stats:{spd:86,agi:98,arm:60,stl:98},
+    build:buildF47,length:18.35,half:7.3,cg:10.6,nozzles:[.62,-.62],
     tip:_v3(10.62,1.25,5.4),eye:_v3(0,1.305,-8.845),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:240*RAD,pitch:66*RAD,yaw:36*RAD,speed:470,missiles:8,flares:8,harm:1.25,
+    lockTime:0.85,lockCone:0.74,lockRangeMul:0.95,radarRange:3000,mslBoost:430,mslLife:8.2,mslEnergy:1.70,mslTurn:1.38,mslDmg:55,mslCd:0.42,ripple:1,
+    accel:3.1,abAt:0.84,flareCd:0.55,gTol:7.5,stealth:0.76,engineTone:1.22,plumeTint:[0.68,0.94,1.42],hudColor:'#48ff9b',mfdColor:'#52e09b',
     breaks:{wing:4.55,tip:5.85,whole:['elevon','canard'],wreck:[6.3,12.4],
       losses:[[['elevon','canard']],[['tip']],[['wing'],['canard','elevon']]],loose:['elevon','canard','tip']}}
 };
@@ -4176,7 +4212,9 @@ function takeAircraft(id){
   plane=AIRCRAFT[id];const air=hangar[id];playerJet.userData.air=air;playerJet.add(air);
   Object.assign(playerJet.userData,air.userData);
   navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)});
-  jetHurt=air.hurt;jetHurt.reset();jetHurt.model.visible=true}
+  jetHurt=air.hurt;jetHurt.reset();jetHurt.model.visible=true;
+  plumeUniforms.uTint.value.setRGB(...plane.plumeTint);
+  snd.setEngineProfile(plane.engineTone)}
 takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
 const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:plane.missiles,
@@ -4670,6 +4708,302 @@ function createFrigate(hull,deck,trim){
   return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],stages:[[],[['dome','launcher']],[['mast']],[['gun'],['funnel']]],loose:['dome','launcher','mast','gun','funnel'],big:['mast','gun','funnel','launcherR','launcherL','domeR','domeL'],
     breaks:p=>[{name:'mast',out:_v3(0,1,0),spars:1,f:(x,y,z)=>y-16.4+.25*RAG(x*4+z*4,2)},{name:'gun',whole:[p.gun],mark:burnt(0,11.6,-60,1)},{name:'funnel',whole:[p.funnel],mark:burnt(0,17.2,14,1.6)},
       ...[1,-1].flatMap(d=>{const n=d>0?'R':'L';return[{name:'launcher'+n,side:d,whole:[p['launcher'+n]],mark:burnt(d*6,18.4,26,.8)},{name:'dome'+n,side:d,whole:[p['dome'+n]],mark:burnt(d*6.6,17.6,-4,.3)}]})]})}
+
+// Shared non-scarred materials for spinning radar arrays, glowing command slits and aviation beacons.
+const beaconRedMat=new THREE.MeshBasicMaterial({color:new THREE.Color(4.5,.35,.22),fog:false});
+const beaconGreenMat=new THREE.MeshBasicMaterial({color:new THREE.Color(.3,4.2,.65),fog:false});
+const bridgeGlowMat=new THREE.MeshBasicMaterial({color:new THREE.Color(2.4,1.55,.55),fog:false});
+const droneEyeMat=new THREE.MeshBasicMaterial({color:new THREE.Color(4.8,.65,.22),fog:false});
+const radarLightMat=airframeMaterial(0xd8dfe4,{roughness:.44,metalness:.18});
+const radarDarkMat=airframeMaterial(0x1f252c,{roughness:.52,metalness:.35});
+const _rigFoamGeo=new THREE.RingGeometry(24,44,32);_rigFoamGeo.rotateX(-Math.PI/2);
+const rigFoamMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,fog:false,
+  uniforms:Object.assign({uTime:waterMat.uniforms.uTime},atmoUniforms,fxCloudUniforms),
+  vertexShader:`varying vec2 vUv;varying vec3 vWp;void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uTime;varying vec2 vUv;varying vec3 vWp;
+    void main(){vec2 p=vUv*2.-1.;float r=length(p),ang=atan(p.y,p.x);
+      float band=smoothstep(.54,.72,r)*smoothstep(1.,.74,r);
+      float wave=.62+.38*sin(r*28.-uTime*3.2+sin(ang*4.)*1.5);
+      float a=band*wave*.48;if(a<.005)discard;
+      vec3 col=vec3(.86,.92,.96)*(.48*uSkyLight+.58*uSunLight),ray=vWp-uCamPos;float d=length(ray);
+      col=applyAerial(col,uCamPos,ray/max(d,1e-4),d);gl_FragColor=vec4(col,a*fxCloudFront().a);}`
+});
+const _cruiserWakeGeo=new THREE.PlaneGeometry(110,330);_cruiserWakeGeo.rotateX(-Math.PI/2);
+
+// AWACS command plane: swept-wing twin-jet with a huge spinning dorsal radar rotodome (~96 m).
+// While its rotodome is intact it coordinates enemy missiles and jams the player's seeker.
+function createAwacs(){
+  const j=new THREE.Group(),body=paint(0xbcc6ce,.46),belly=paint(0x6d7882,.52),wing=paint(0x95a2ad,.48),nose=paint(0x252c34,.55),red=paint(0x9e3228,.45);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  add(loftFuselage([[-14.2,.18,.18,0,2.2],[-13,.66,.64,.04,2.2],[-10.6,1.15,1.15,.08,2.2],[-7,1.32,1.32,.10,2.2],[0,1.35,1.35,.10,2.2],[6,1.30,1.30,.12,2.2],[10.5,.98,1.02,.24,2.2],[14.2,.42,.48,.42,2.1],[15.6,.14,.16,.50,2]],28,true),body);
+  add(loftFuselage([[-15.5,.04,.04,-.04,2],[-14.8,.32,.30,-.02,2],[-14.1,.52,.50,0,2.1]],20),nose);
+  add(loftFuselage([[-9,.9,.28,0,2.6],[0,1.0,.32,0,2.6],[8,.84,.24,0,2.6]],16,true),belly,0,-1.1,0);
+  add(loftFuselage([[-12.6,.06,.04,0,2.2],[-11.9,.56,.26,.04,2.5],[-10.8,.70,.30,.04,2.6],[-9.8,.50,.14,0,2.5]],16,true),enemyCanopyMat,0,.92,0);
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[1.1,-4.2,7.2,.078,-.10],[4.2,-1.6,5.5,.068,.02],[8.8,1.8,3.6,.058,.24],[13.8,5.4,2.0,.048,.52]],'x'),wing,0,-.22,0);w.scale.x=s;
+    const wl=box(red,.26,1.45,1.65,s*13.8,.95,6.35);wl.rotation.z=s*-.22;wl.rotation.y=s*.12;
+    const t=add(loftAerofoil([[.2,10.8,3.6,.062,0],[2.6,12.2,2.7,.052,.10],[5.2,13.6,1.6,.044,.22]],'x',12),wing,0,.78,0);t.scale.x=s;t.userData.apart='stab'+(s>0?'R':'L');
+    // Under-wing twin high-bypass turbofan pods on swept pylons.
+    box(belly,.36,1.25,2.8,s*4.6,-.92,-.2);
+    add(loftFuselage([[-2.8,.84,.84,0,2.2],[-2.2,.96,.96,0,2.2],[.8,.94,.94,0,2.2],[2.6,.72,.72,0,2.2]],22),body,s*4.6,-1.62,.3);
+    add(loftFuselage([[-2.78,.78,.78,0,2.2],[-1.4,.68,.68,0,2.2],[.4,.44,.44,0,2.1]],18),intakeDuctMat,s*4.6,-1.62,.3);
+    const nz=buildNozzle(eGlowMat,eLinerMat,s>0?0:1);nz.position.set(s*4.6,-1.62,3.05);nz.scale.setScalar(.84);j.add(nz);
+    // Ventral stabilizing strakes under the aft fuselage.
+    const st=box(belly,.18,.9,2.8,s*.72,-1.15,11.6);st.rotation.z=s*.32;
+  }
+  add(loftAerofoil([[.2,9.2,5.8,.072,0],[2.2,11.0,4.2,.060,0],[4.4,13.0,2.8,.050,0],[5.8,14.3,1.9,.042,0]],'y',18),wing,0,.95,0);
+  // Twin swept dorsal pylons (painted & breakable) + spinning E-3 Sentry radar rotodome.
+  for(const s of [-1,1]){const py=box(belly,.36,2.8,1.9,s*1.05,2.3,1.6);py.rotation.z=s*-.18;apart('dome',py)}
+  const hub=add(new THREE.CylinderGeometry(.9,1.15,.6,14),belly,0,3.6,1.6);apart('dome',hub);
+  const domeSpin=new THREE.Group();domeSpin.position.set(0,4.1,1.6);domeSpin.userData={part:'dome',spinY:1.7};
+  const disc=new THREE.Mesh(new THREE.CylinderGeometry(4.35,4.35,.72,28),radarLightMat);domeSpin.add(disc);
+  const topCap=new THREE.Mesh(new THREE.CylinderGeometry(1.6,4.35,.32,28),radarLightMat);topCap.position.y=.52;domeSpin.add(topCap);
+  const botCap=new THREE.Mesh(new THREE.CylinderGeometry(4.35,1.6,.28,28),radarLightMat);botCap.position.y=-.50;domeSpin.add(botCap);
+  const stripe=new THREE.Mesh(new THREE.BoxGeometry(8.55,1.08,1.18),radarDarkMat);domeSpin.add(stripe);
+  j.add(domeSpin);
+  const bTop=new THREE.Mesh(new THREE.SphereGeometry(.26,8,6),beaconRedMat);bTop.position.set(0,6.8,14.8);j.add(bTop);
+  const bBot=new THREE.Mesh(new THREE.SphereGeometry(.24,8,6),beaconRedMat);bBot.position.set(0,-1.45,3.5);j.add(bBot);
+  return finishCraft(j,3.2,{wreck:[-6,5.5],engines:[_v3(-4.6,-1.62,3.7),_v3(4.6,-1.62,3.7)],
+    stages:[[],[['dome']],[['tip'],['stab']],[['wing'],['fin']]],loose:['dome','stab','tip'],
+    big:['nose','tail','wingR','wingL','fin','stabR','stabL','dome'],
+    breaks:p=>[...wingBreaks({wing:7.4,tip:11.4,clear:9.2,fin:3.2},{stab:pairOf(p,'stab')}),{name:'dome',whole:[p.dome],mark:{at:_v3(0,2.2,1.6),half:1.3}}]})}
+
+// 6th-gen tailless cranked-kite Stealth UCAV combat drone (X-47B / GJ-11 silhouette).
+function createDrone(){
+  const j=new THREE.Group(),body=paint(0x1b2026,.44),panel=paint(0x283039,.48),accent=paint(0xb82424,.45);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  add(loftFuselage([[-7.6,.04,.03,0,2.2],[-6.4,.62,.24,.04,2.6],[-4.4,1.38,.46,.08,3.0],[-1.8,2.05,.62,.10,3.2],[1.4,2.10,.56,.06,3.2],[4.2,1.35,.38,.02,3.0],[6.4,.52,.22,0,2.8],[7.2,.18,.12,0,2.4]],26,true),body);
+  // Recessed dorsal S-duct intake fairing + dark inlet cavity.
+  add(loftFuselage([[-4.8,.12,.04,0,2.6],[-3.6,.72,.38,0,3.2],[-1.0,.82,.42,0,3.2],[2.6,.68,.28,0,3.0],[5.2,.30,.10,0,2.8]],18,true),panel,0,.58,0);
+  add(loftFuselage([[-4.0,.56,.26,0,3.2],[-2.6,.48,.22,0,3.0],[-1.2,.24,.12,0,2.6]],16),intakeDuctMat,0,.62,0);
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[1.1,-4.0,9.4,.054,0],[2.8,-2.2,7.2,.048,-.02],[5.4,1.0,4.2,.042,-.04],[7.9,3.6,2.2,.036,-.08],[8.4,4.3,1.3,.032,-.10]],'x'),panel,0,.02,0);w.scale.x=s;
+    const ch=box(accent,1.8,.08,1.05,s*6.6,.12,3.8);ch.rotation.y=s*-.58;
+  }
+  const eye=new THREE.Mesh(new THREE.BoxGeometry(.85,.18,.42),droneEyeMat);eye.position.set(0,.28,-5.5);j.add(eye);
+  const nz=buildNozzle(eGlowMat,eLinerMat,0);nz.position.set(0,.02,6.85);nz.scale.set(1.18,.68,1);j.add(nz);
+  return finishCraft(j,1.7,{wreck:[-2.2,2.8],engines:[_v3(0,.02,7.4)],
+    stages:[[],[],[['tip']],[['wing']]],loose:['tip'],big:['nose','tail','wingR','wingL'],
+    breaks:()=>wingBreaks({wing:3.4,tip:5.8})})}
+
+// Fortified hilltop SAM battery: deep concrete foundation skirt, octagonal blast walls,
+// spinning phased-array radar tower, armored bunker and quad-canister SAM launcher.
+function createSamSite(){
+  const j=new THREE.Group(),conc=paint(0x696c66,.86),foot=paint(0x4b4e49,.9),olive=paint(0x465040,.72),steel=paint(0x3a4046,.56),red=paint(0xa62a22,.5),yel=paint(0xc89a24,.6);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  // Sunken foundation skirt guarantees no floating edge on steep island ridges.
+  add(new THREE.CylinderGeometry(23,26,24,8),foot,0,-12,0);
+  add(new THREE.CylinderGeometry(22.5,23.2,3.2,8),conc,0,1.6,0);
+  for(let k=0;k<8;k++){const a=k*Math.PI/4+.39,w=box(conc,16.8,4.6,2.8,Math.sin(a)*19.8,4.4,Math.cos(a)*19.8);w.rotation.y=a}
+  // Armored command & generator bunker.
+  box(olive,16,6.8,12,0,6.6,9.5);box(steel,16.8,1.2,12.8,0,10.3,9.5);
+  box(steel,3.4,2.8,2.2,-5.5,7.2,3.2);add(new THREE.CylinderGeometry(.32,.48,13,8),steel,6.5,16.5,12);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(.75,8,6),beaconRedMat);bcn.position.set(6.5,23.3,12);j.add(bcn);
+  // Phased-array search radar tower + high spinning emitter dish.
+  const ped=add(new THREE.CylinderGeometry(2.4,4.2,13.5,6),steel,-10.5,9.8,-4.5);apart('radar',ped);
+  const rSpin=new THREE.Group();rSpin.position.set(-10.5,18.2,-4.5);rSpin.userData={part:'radar',spinY:2.2};
+  const dish=new THREE.Mesh(new THREE.BoxGeometry(11.8,5.0,1.15),radarLightMat);dish.rotation.x=-.22;rSpin.add(dish);
+  const face=new THREE.Mesh(new THREE.BoxGeometry(10.6,4.0,.48),radarDarkMat);face.position.set(0,.05,-.62);face.rotation.x=-.22;rSpin.add(face);
+  const cw=new THREE.Mesh(new THREE.BoxGeometry(3.4,2.4,3.6),radarDarkMat);cw.position.set(0,-.8,1.9);rSpin.add(cw);
+  j.add(rSpin);
+  // Elevated quad-canister SAM launcher on armored turntable.
+  const base=add(new THREE.CylinderGeometry(4.8,5.4,3.4,10),olive,9.5,4.9,-3.5);
+  const ring=add(new THREE.CylinderGeometry(5.5,5.5,.6,12),yel,9.5,3.5,-3.5);
+  const cradle=box(steel,6.6,3.2,6.4,9.5,8.0,-3.5);apart('launcher',base,ring,cradle);
+  for(let r=0;r<2;r++)for(let c=0;c<2;c++){
+    const lx=9.5+(c?1.9:-1.9),ly=11.4+r*2.4,lz=-4.4+r*1.6;
+    const tube=add(new THREE.CylinderGeometry(1.12,1.18,14.5,12),olive,lx,ly,lz);tube.rotation.x=-.82;
+    const cap=add(new THREE.CylinderGeometry(.92,1.12,1.6,12),red,lx,ly+5.6,lz-5.2);cap.rotation.x=-.82;
+    apart('launcher',tube,cap)}
+  // Munitions & fuel revetment.
+  const am1=box(olive,8.5,3.8,5.5,-9.5,5.1,10.5),am2=add(new THREE.CylinderGeometry(1.6,1.6,7.6,10),red,-9.5,8.4,10.5);am2.rotation.z=Math.PI/2;
+  apart('ammo',am1,am2);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['ammo']],[['radar']],[['launcher']]],loose:['ammo','radar','launcher'],big:['ammo','radar','launcher'],
+    breaks:p=>[{name:'ammo',whole:[p.ammo],mark:burnt(-9.5,3.5,10.5,1.8)},{name:'radar',whole:[p.radar],mark:burnt(-10.5,3.5,-4.5,1.8)},{name:'launcher',whole:[p.launcher],mark:burnt(9.5,3.5,-3.5,2.2)}]})}
+
+// Offshore tactical fuel & radar platform: 4 cross-braced jack-up legs, 3 pressurized fuel spheres,
+// cantilevered helipad, lattice derrick tower, deck CIWS turret and live gas flare boom.
+function createSeaRig(){
+  const j=new THREE.Group(),steel=paint(0x454c54,.68),deck=paint(0x32383e,.82),rust=paint(0x8a4526,.78),white=paint(0xd4dade,.52),red=paint(0xb22e24,.54),yel=paint(0xcfa026,.58),dark=paint(0x181c20,.55);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  const foam=asEffect(new THREE.Mesh(_rigFoamGeo,rigFoamMat),FX_CONTRAIL);foam.position.set(0,.4,0);foam.userData.fx=true;j.add(foam);
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    add(new THREE.CylinderGeometry(3.4,3.8,56,12),steel,sx*27,6,sz*27);
+    add(new THREE.CylinderGeometry(3.85,4.1,10,12),rust,sx*27,2,sz*27);
+  }
+  // Horizontal & diagonal steel cross-bracing between the 4 legs.
+  for(const s of [-1,1]){
+    box(steel,54,2.2,2.2,0,10,s*27);box(steel,2.2,2.2,54,s*27,10,0);
+    const d1=box(steel,56,1.6,1.6,0,17,s*27);d1.rotation.z=.28;const d2=box(steel,1.6,1.6,56,s*27,17,0);d2.rotation.x=-.28;
+  }
+  // Two-tier main industrial deck + hazard yellow perimeter trim + crew quarters.
+  box(deck,68,4.2,68,0,26,0);box(yel,70,1.1,2.0,0,28.5,-34);box(yel,70,1.1,2.0,0,28.5,34);
+  box(steel,56,3.4,56,0,34.5,0);
+  box(white,24,11,18,12,41.5,14);box(dark,24.4,2.2,14,12,43.5,14);
+  const win=new THREE.Mesh(new THREE.BoxGeometry(24.8,1.1,12),bridgeGlowMat);win.position.set(12,43.5,14);j.add(win);
+  // 3 pressurized spherical fuel storage tanks with red hazard bands.
+  const tParts=[];
+  for(const z of [-17,0,17]){
+    tParts.push(add(new THREE.SphereGeometry(7.8,16,12),white,-16,44.2,z));
+    tParts.push(add(new THREE.CylinderGeometry(7.95,7.95,2.2,16),red,-16,44.2,z));
+    tParts.push(add(new THREE.CylinderGeometry(3.2,4.2,4.5,10),steel,-16,37.8,z))}
+  apart('tanks',...tParts);
+  // Cantilevered helipad on the east deck with crisp white H & safety rim.
+  box(deck,26,1.8,26,40,37.2,0);box(yel,27,1.2,1.2,40,38.2,-13);box(yel,27,1.2,1.2,40,38.2,13);
+  box(white,1.8,.3,12,35.5,38.2,0);box(white,1.8,.3,12,44.5,38.2,0);box(white,9,.3,1.8,40,38.2,0);
+  // Central lattice derrick & comms tower rising to y=78 + spinning radar + red obstruction beacon.
+  const tw=[add(new THREE.CylinderGeometry(2.6,6.8,38,4),steel,0,55,-4),box(yel,10,1.4,10,0,66,-4),add(new THREE.CylinderGeometry(.7,1.2,14,8),red,0,76,-4)];
+  tw[0].rotation.y=Math.PI/4;apart('tower',...tw);
+  const rSpin=new THREE.Group();rSpin.position.set(0,72,-4);rSpin.userData={part:'tower',spinY:1.6};
+  rSpin.add(new THREE.Mesh(new THREE.BoxGeometry(12.5,1.8,1.1),radarLightMat));j.add(rSpin);
+  const topBcn=new THREE.Mesh(new THREE.SphereGeometry(1.1,8,6),beaconRedMat);topBcn.position.set(0,83.5,-4);topBcn.userData.part='tower';j.add(topBcn);
+  // Angled gas flare boom + glowing flame sprite on FX_LAYER.
+  const boom=box(steel,32,1.8,1.8,-38,44,-18);boom.rotation.z=-.48;
+  const fSprite=asEffect(new THREE.Sprite(new THREE.SpriteMaterial({map:createSunGlowTexture(),color:0xff9c38,transparent:true,opacity:.95,depthWrite:false,blending:THREE.AdditiveBlending,fog:false})));
+  fSprite.position.set(-53,53,-18);fSprite.scale.set(16,22,1);fSprite.userData={fx:true,part:'tanks'};j.add(fSprite);
+  // Deck CIWS flak turret.
+  const gBase=add(new THREE.CylinderGeometry(3.4,4.4,4.5,8),steel,14,38.5,-18),gBar=add(new THREE.CylinderGeometry(.42,.52,10,8),dark,14,40,-24);gBar.rotation.x=Math.PI/2-.2;
+  apart('gun',gBase,gBar);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['gun']],[['tanks']],[['tower']]],loose:['gun','tanks','tower'],big:['gun','tanks','tower'],
+    breaks:p=>[{name:'gun',whole:[p.gun],mark:burnt(14,36.5,-18,1.6)},{name:'tanks',whole:[p.tanks],mark:burnt(-16,36.5,0,3.2)},{name:'tower',whole:[p.tower],mark:burnt(0,36.5,-4,2.4)}]})}
+
+// Heavy 260m Aegis Guided-Missile Flagship Cruiser: dual naval turrets, 64-cell VLS deck,
+// dual phased-array towers with spinning radars, glowing command bridge and parked stern helo.
+function createCruiser(){
+  const j=new THREE.Group(),mh=paint(0x475059,.66),md=paint(0x31363c,.84),mt=paint(0x6e7884,.64),dark=paint(0x161a1e,.5),boot=paint(0x6c2824,.75),heli=paint(0xc8cfd6,.5),hOrg=paint(0xc84824,.5);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  const wake=asEffect(new THREE.Mesh(_cruiserWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.42,84);wake.userData.fx=true;j.add(wake);
+  const S=[[-132,.4,.2,19],[-120,4.8,1.2,17.2],[-100,10.5,4.2,15],[-72,14.8,9.2,13.2],[-28,16.4,13.2,12.2],[46,16.4,13.5,11.6],[96,15.2,12.2,11.4],[124,13.6,10.2,11.2]];
+  add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-6],[k,-6]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),mh);
+  box(boot,29.6,2.2,154,0,.5,20);                                               // flush waterline boot stripe
+  box(md,26,.6,46,0,11.8,100);                                                  // stern flight deck
+  // Tiered Aegis superstructure + glowing bridge slits + port/starboard bridge nav lights.
+  box(mh,26,11,54,0,17,-18);box(mh,24,10,36,0,17,44);box(mh,21,10,28,0,26.5,-24);box(mh,17,8,20,0,34.5,-26);
+  const brWin=new THREE.Mesh(new THREE.BoxGeometry(21.6,1.8,18),bridgeGlowMat);brWin.position.set(0,29,-27.5);j.add(brWin);
+  const navP=new THREE.Mesh(new THREE.SphereGeometry(.9,8,6),beaconRedMat);navP.position.set(-11.4,30,-27);j.add(navP);
+  const navS=new THREE.Mesh(new THREE.SphereGeometry(.9,8,6),beaconGreenMat);navS.position.set(11.4,30,-27);j.add(navS);
+  // Dual octagonal SPY-1 phased-array citadel masts + spinning search radar bars.
+  const mf1=add(new THREE.CylinderGeometry(6.8,10.2,16,4),mh,0,44,-22);mf1.rotation.y=Math.PI/4;
+  const mf2=add(new THREE.CylinderGeometry(.6,1.2,18,8),mt,0,60,-22);
+  const mfList=[mf1,mf2,box(mt,11,.7,.7,0,62,-22)];
+  for(let k=0;k<4;k++){const a=k*Math.PI/2,p=box(dark,6.8,6.8,.6,Math.sin(a)*6.6,43.5,-22+Math.cos(a)*6.6);p.rotation.y=a;mfList.push(p)}
+  apart('mastF',...mfList);
+  const rF=new THREE.Group();rF.position.set(0,55,-22);rF.userData={part:'mastF',spinY:1.5};
+  rF.add(new THREE.Mesh(new THREE.BoxGeometry(13,2.2,1.2),radarLightMat));j.add(rF);
+  const ma1=add(new THREE.CylinderGeometry(4.8,7.4,14,4),mh,0,30,36);ma1.rotation.y=Math.PI/4;
+  const ma2=add(new THREE.CylinderGeometry(.5,1.0,15,8),mt,0,43,36);
+  apart('mastA',ma1,ma2,box(mt,9,.6,.6,0,45,36));
+  const rA=new THREE.Group();rA.position.set(0,39.5,36);rA.userData={part:'mastA',spinY:-2.1};
+  rA.add(new THREE.Mesh(new THREE.BoxGeometry(10.5,1.8,1.0),radarLightMat));j.add(rA);
+  // Twin angled funnels.
+  const f1=box(mh,11,12,15,0,26.5,4),f2=box(mh,10,11,14,0,26,22);f1.rotation.x=-.1;f2.rotation.x=-.1;
+  apart('funnel',f1,f2,box(dark,9,1.4,12,0,32.8,4.6),box(dark,8,1.4,11,0,31.8,22.5));
+  // 64-cell fore VLS deck + fore & aft stealth naval gun turrets.
+  box(mt,14,1.8,22,0,14.2,-66);for(let a=0;a<4;a++)for(let b=0;b<4;b++)box(dark,2.2,.35,3.2,-4.5+3*a,15.3,-73+4.8*b);
+  const gf=add(new THREE.CylinderGeometry(3.8,5.2,5.4,8),mh,0,16.8,-94),gfb=add(new THREE.CylinderGeometry(.42,.54,14,8),mt,0,17.8,-105);gfb.rotation.x=Math.PI/2-.14;apart('gunF',gf,gfb);
+  const ga=add(new THREE.CylinderGeometry(3.4,4.6,4.8,8),mh,0,15.2,72),gab=add(new THREE.CylinderGeometry(.38,.48,12,8),mt,0,16.2,82);gab.rotation.x=Math.PI/2+.14;apart('gunA',ga,gab);
+  // Cantilevered anti-ship missile banks & CIWS radomes port/starboard.
+  for(const s of [-1,1]){const n=s>0?'R':'L';
+    const l1=box(mt,3.2,3.2,11.5,s*9.2,24,14);l1.rotation.y=s*.48;l1.rotation.x=.32;apart('launcher'+n,l1);
+    apart('dome'+n,add(new THREE.SphereGeometry(2.6,12,8),mt,s*9.5,24.5,-10))}
+  // Parked naval helicopter on the stern flight deck with high-vis markings & rotor mast.
+  box(heli,2.8,2.6,8.8,0,13.8,104);box(hOrg,2.9,1.1,2.6,0,13.9,103.5);box(heli,1.1,1.3,7.8,0,14.2,111.5);
+  box(hOrg,.45,2.4,1.6,0,15.4,115.0);add(new THREE.CylinderGeometry(.3,.4,1.4,8),dark,0,15.6,104);
+  box(dark,14.5,.24,.75,0,16.3,104);box(dark,.75,.24,14.5,0,16.3,104);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['dome','launcher']],[['mastF','mastA']],[['gunF','gunA'],['funnel']]],
+    loose:['dome','launcher','mastF','mastA','gunF','gunA','funnel'],
+    big:['mastF','mastA','gunF','gunA','funnel','launcherR','launcherL','domeR','domeL'],
+    breaks:p=>[{name:'mastF',whole:[p.mastF],mark:burnt(0,36,-22,2.4)},{name:'mastA',whole:[p.mastA],mark:burnt(0,22,36,2)},
+      {name:'gunF',whole:[p.gunF],mark:burnt(0,14.5,-94,1.6)},{name:'gunA',whole:[p.gunA],mark:burnt(0,13,72,1.5)},
+      {name:'funnel',whole:[p.funnel],mark:burnt(0,21,13,2.5)},
+      ...[1,-1].flatMap(d=>{const n=d>0?'R':'L';return[{name:'launcher'+n,side:d,whole:[p['launcher'+n]],mark:burnt(d*9.2,22,14,1.2)},{name:'dome'+n,side:d,whole:[p['dome'+n]],mark:burnt(d*9.5,22,-10,.8)}]})]})}
+
+// 165 m Flying-Wing Aerial Arsenal Fortress: 6 under-wing engines, twin dorsal CIWS turrets,
+// armored command spine and glowing crimson sensor array. Breaks apart piece by piece in flight.
+function createArsenal(){
+  const j=new THREE.Group(),body=paint(0x1f252d,.46),wing=paint(0x2e3742,.50),trim=paint(0x4a5562,.48),red=paint(0xa82622,.46);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  // Blended diamond flying-wing centerbody.
+  add(loftFuselage([[-9.6,.08,.05,0,2.4],[-8.2,1.6,.55,.06,2.8],[-5.4,3.4,1.05,.12,3.2],[-1.5,4.8,1.35,.14,3.4],[2.8,4.6,1.25,.10,3.4],[6.4,2.8,.85,.04,3.0],[8.8,.9,.35,0,2.6],[9.6,.2,.14,0,2.2]],28,true),body);
+  // Swept 165 m blended flying wings + crimson wing markings + twin canted wingtip stabilizers.
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[3.4,-4.6,12.2,.072,0],[9.2,-1.0,9.4,.062,-.04],[15.6,3.2,6.4,.054,-.10],[21.5,7.2,3.6,.046,-.16],[22.6,8.0,2.2,.040,-.18]],'x'),wing,0,.05,0);w.scale.x=s;
+    const stripe=box(red,3.8,.12,1.9,s*17.2,.44,6.4);stripe.rotation.y=s*-.58;
+    const tipF=box(trim,.32,2.4,2.8,s*22.0,1.25,8.6);tipF.rotation.z=s*-.24;tipF.rotation.y=s*.15;
+    // 3 under-wing propulsion turbofan pods per side (6 total).
+    for(let k=0;k<3;k++){
+      const ex=s*(4.2+k*3.6),ez=1.6+k*2.4;
+      add(loftFuselage([[-2.2,.64,.56,0,2.4],[-1.8,.74,.64,0,2.4],[1.4,.72,.62,0,2.4],[2.6,.56,.48,0,2.2]],18),trim,ex,-.82,ez);
+      add(loftFuselage([[-2.18,.58,.50,0,2.4],[-1.0,.48,.42,0,2.2],[.4,.28,.24,0,2.0]],16),intakeDuctMat,ex,-.82,ez);
+      const nz=buildNozzle(eGlowMat,eLinerMat,(s>0?3:0)+k);nz.position.set(ex,-.82,ez+2.85);nz.scale.setScalar(.72);j.add(nz);
+    }
+    // Twin dorsal CIWS flak turrets.
+    const n=s>0?'R':'L';
+    const td=add(new THREE.CylinderGeometry(.95,1.25,.85,10),trim,s*5.2,1.25,2.2);
+    const tb=add(new THREE.CylinderGeometry(.14,.18,2.6,8),body,s*5.2,1.55,.8);tb.rotation.x=Math.PI/2-.18;
+    apart('turret'+n,td,tb);
+  }
+  // Armored dorsal command spine + crimson command bridge & sensor slits.
+  const sp1=box(trim,2.8,1.35,9.6,0,1.72,1.4),sp2=box(body,1.8,.85,6.4,0,2.55,2.2);
+  apart('spine',sp1,sp2);
+  const slit=new THREE.Mesh(new THREE.BoxGeometry(3.4,.32,.9),droneEyeMat);slit.position.set(0,1.08,-5.4);j.add(slit);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(.38,8,6),beaconRedMat);bcn.position.set(0,3.25,4.8);bcn.userData.part='spine';j.add(bcn);
+  const engs=[[-4.2,4.45],[-7.8,6.85],[-11.4,9.25],[4.2,4.45],[7.8,6.85],[11.4,9.25]].map(([x,z])=>_v3(x,-.82,z));
+  return finishCraft(j,3.6,{wreck:[-4.2,4.6],engines:engs,
+    stages:[[],[['turret']],[['tip'],['spine']],[['wing']]],
+    loose:['turret','spine','tip'],big:['nose','tail','wingR','wingL','spine','turretR','turretL'],
+    breaks:p=>[...wingBreaks({wing:9.6,tip:15.4}),
+      {name:'spine',whole:[p.spine],mark:{at:_v3(0,1.4,1.6),half:2.2}},
+      ...[1,-1].map(d=>{const n=d>0?'R':'L';return{name:'turret'+n,side:d,whole:[p['turret'+n]],mark:{at:_v3(d*5.2,1.0,2.2),half:1.1}}})]})}
+
+// Coastal Early-Warning Radar & Comms Complex: mountain concrete bunker, twin geodesic radomes,
+// power yard, comms lattice mast and towering spinning 26 m parabolic radar dish.
+function createRadarStation(){
+  const j=new THREE.Group(),conc=paint(0x6c706a,.86),foot=paint(0x4b4e49,.90),steel=paint(0x3f4750,.58),white=paint(0xd4dade,.50),olive=paint(0x4b5446,.74),yel=paint(0xcfa026,.58),red=paint(0xa82c24,.52);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  add(new THREE.CylinderGeometry(25,29,24,8),foot,0,-12,0);
+  add(new THREE.CylinderGeometry(24.5,25.2,3.4,8),conc,0,1.7,0);
+  box(olive,20,7.2,14,0,6.8,10);box(steel,21,1.2,15,0,10.8,10);
+  const win=new THREE.Mesh(new THREE.BoxGeometry(12,1.3,1.2),bridgeGlowMat);win.position.set(0,8.2,2.8);j.add(win);
+  // Twin geodesic communications radomes.
+  for(const s of [-1,1]){const n=s>0?'R':'L';
+    const base=add(new THREE.CylinderGeometry(5.2,5.6,3.2,12),conc,s*14,4.8,-2);
+    const sph=add(new THREE.SphereGeometry(5.4,14,10),white,s*14,9.8,-2);
+    apart('dome'+n,base,sph)}
+  // Power transformer yard & cooling radiators.
+  const pw=[box(steel,12,5.2,8,-11,6.0,11),box(yel,12.4,.8,8.4,-11,3.8,11),add(new THREE.CylinderGeometry(1.8,1.8,7,10),red,-15,7.2,11)];
+  apart('power',...pw);
+  // Tall comms lattice tower + aviation beacon.
+  const mast=add(new THREE.CylinderGeometry(.9,2.8,24,4),steel,14,15.5,11);mast.rotation.y=Math.PI/4;
+  box(red,6,.7,.7,14,24,11);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(.9,8,6),beaconRedMat);bcn.position.set(14,28.2,11);j.add(bcn);
+  // Central radar gantry pedestal + slowly spinning 26 m parabolic dish.
+  const ped=add(new THREE.CylinderGeometry(3.4,5.4,13,8),steel,0,9.8,-8);apart('dish',ped);
+  const dSpin=new THREE.Group();dSpin.position.set(0,18.2,-8);dSpin.userData={part:'dish',spinY:.72};
+  const dishBack=new THREE.Mesh(new THREE.CylinderGeometry(12.6,4.2,3.4,20),radarLightMat);dishBack.rotation.x=Math.PI/2-.38;dSpin.add(dishBack);
+  const dishRim=new THREE.Mesh(new THREE.CylinderGeometry(13.0,12.6,1.1,20),radarDarkMat);dishRim.position.set(0,1.2,-2.4);dishRim.rotation.x=Math.PI/2-.38;dSpin.add(dishRim);
+  const feedArm=new THREE.Mesh(new THREE.CylinderGeometry(.42,.55,10,8),radarDarkMat);feedArm.position.set(0,3.2,-6.5);feedArm.rotation.x=Math.PI/2-.38;dSpin.add(feedArm);
+  const feedEye=new THREE.Mesh(new THREE.SphereGeometry(1.45,10,8),beaconGreenMat);feedEye.position.set(0,5.2,-11.0);dSpin.add(feedEye);
+  j.add(dSpin);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['power']],[['domeL','domeR']],[['dish']]],loose:['power','domeL','domeR','dish'],big:['power','domeL','domeR','dish'],
+    breaks:p=>[{name:'power',whole:[p.power],mark:burnt(-11,3.5,11,2)},{name:'dish',whole:[p.dish],mark:burnt(0,3.5,-8,2.6)},
+      ...[1,-1].map(d=>{const n=d>0?'R':'L';return{name:'dome'+n,side:d,whole:[p['dome'+n]],mark:burnt(d*14,3.5,-2,2)}})]})}
+
 // A shape is built and cut up the first time its type is wanted (readyCraft, before a flight), and each
 // craft flies a clone of it, which shares its geometry but wears a skin of its own to be scarred on.
 // A clone goes to the next of its type once the body it was in has left the scene.
@@ -4677,16 +5011,156 @@ const craftShapes={},craftHurts={},CRAFT={
   fighter:()=>createEnemyJet(),interceptor:createInterceptor,bomber:createBomber,
   frigate:()=>createFrigate(0x5b5f58,0x3f423d,0x6d6a5e),ally:()=>createFrigate(0x76838e,0x525c64,0xa2adb6),
   // The ace flies the fighter's airframe in black, with a gold fin and canards.
-  ace:()=>createEnemyJet({body:[0x17191c,.42],wing:[0x1f2226,.42],accent:[0xd79a1e,.4]})};
+  ace:()=>createEnemyJet({body:[0x17191c,.42],wing:[0x1f2226,.42],accent:[0xd79a1e,.4]}),
+  awacs:createAwacs,drone:createDrone,sam:createSamSite,rig:createSeaRig,cruiser:createCruiser,
+  arsenal:createArsenal,radar:createRadarStation};
 const shapeOf=name=>craftShapes[name]||(craftShapes[name]=CRAFT[name]());
 // What the game moves is a group that stays the same object for the craft's life, because sounds,
 // missiles and the HUD hold it; the model in it is only lent. `hurt` is its damage.
 function craft(name){
   const shape=shapeOf(name),list=craftHurts[name]||(craftHurts[name]=[]);let h=list.find(h=>h.body===h.model||!h.body.parent);
   if(!h){const model=shape.model.clone(),scars=newScars(),skin=skinFrom(shape.skin,scars);
-    model.traverse(m=>{if(m.isMesh&&m.material.scars)m.material=skin});h=new Hurt(model,shape,scars,shape.scale);list.push(h)}
+    model.traverse(m=>{if(m.isMesh&&m.material.scars)m.material=skin});h=new Hurt(model,shape,scars,shape.scale);
+    h.spinners=[];model.traverse(o=>{if(o.userData.spinY)h.spinners.push(o)});list.push(h)}
   const body=new THREE.Group();body.add(h.model);h.body=body;h.reset(hurtRnd()<.5?1:-1);body.hurt=h;return body}
 function readyCraft(names){for(const n of new Set(names))shapeOf(n)}
+
+/* ═══════════════════ MISSION SET-PIECE PROPS ═══════════════════ */
+// Atmospheric landmarks spawned per mission (buoys, allied convoy supply ships, night searchlights).
+const missionProps=[];
+const _beamGeo=new THREE.CylinderGeometry(64,3.8,980,24,1,true);_beamGeo.translate(0,490,0);
+const searchBeamMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,fog:false,
+  uniforms:Object.assign({},atmoUniforms,fxCloudUniforms),
+  vertexShader:`varying vec2 vUv;varying vec3 vWp,vNw;void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;vNw=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`varying vec2 vUv;varying vec3 vWp,vNw;
+    void main(){float up=vUv.y,fade=smoothstep(0.,.05,up)*pow(1.-up,1.7);
+      vec3 viewD=normalize(uCamPos-vWp);float edge=pow(abs(dot(normalize(vNw),viewD)),1.45);
+      float a=fade*edge*.30;if(a<.003)discard;
+      vec3 ray=vWp-uCamPos;float d=length(ray);
+      vec3 col=vec3(.82,.91,1.0)*aerialTransmittance(uCamPos,ray/max(d,1e-4),d);
+      gl_FragColor=vec4(col*a,a*fxCloudFront().a);}`
+});
+const searchLampMat=new THREE.MeshBasicMaterial({color:new THREE.Color(5.5,5.8,6.5),fog:false});
+function createSupplyShip(){
+  const g=new THREE.Group();
+  const mHull=new THREE.MeshStandardMaterial({color:0x36424c,roughness:.76,metalness:.18,flatShading:true});
+  const mBoot=new THREE.MeshStandardMaterial({color:0x782b24,roughness:.78,metalness:.12,flatShading:true});
+  const mDeck=new THREE.MeshStandardMaterial({color:0x4b535a,roughness:.84,metalness:.12,flatShading:true});
+  const mSup=new THREE.MeshStandardMaterial({color:0xd8dde2,roughness:.58,metalness:.14,flatShading:true});
+  const cMats=[0x9c3228,0x2a5478,0xb87e28,0x3c6b4e].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:.66,metalness:.18,flatShading:true}));
+  const add=(geo,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};
+  const wake=asEffect(new THREE.Mesh(_shipWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.3,48);wake.scale.set(.85,.85,.85);g.add(wake);
+  const S=[[-76,.4,.2,12],[-66,5.8,2.2,10.8],[-48,11.2,8.4,9.8],[44,11.2,9.2,9.6],[70,9.8,7.4,9.6]];
+  add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-4],[k,-4]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),mHull);
+  add(new THREE.BoxGeometry(22.2,2.2,118),mBoot,0,.6,2);
+  add(new THREE.BoxGeometry(20,.6,110),mDeck,0,9.8,-2);
+  // Colorful stacked shipping container bays.
+  for(let b=0;b<4;b++)for(let r=0;r<3;r++)for(let h=0;h<2;h++){
+    const cm=cMats[(b*3+r+h)%cMats.length];
+    add(new THREE.BoxGeometry(5.2,3.6,18),cm,-6.2+r*6.2,11.8+h*3.7,-36+b*20)}
+  // White stern bridge & funnel + glowing bridge windows.
+  add(new THREE.BoxGeometry(19,15,16),mSup,0,17.2,52);add(new THREE.BoxGeometry(12,6,11),mSup,0,27.5,51);
+  add(new THREE.BoxGeometry(5,9,7),mBoot,0,29,61);
+  add(new THREE.BoxGeometry(12.4,1.6,4),bridgeGlowMat,0,28.5,46);
+  return g}
+function createChannelBuoy(red){
+  const g=new THREE.Group();
+  const mCol=new THREE.MeshStandardMaterial({color:red?0xb82e24:0x22844c,roughness:.58,metalness:.25,flatShading:true});
+  const mDark=new THREE.MeshStandardMaterial({color:0x22282e,roughness:.65,metalness:.3,flatShading:true});
+  const add=(geo,m,y=0)=>{const o=new THREE.Mesh(geo,m);o.position.y=y;g.add(o);return o};
+  add(new THREE.CylinderGeometry(3.4,4.0,3.2,10),mCol,1.2);add(new THREE.CylinderGeometry(1.0,2.4,7.5,4),mCol,6.2);
+  add(new THREE.CylinderGeometry(1.4,1.4,1.0,8),mDark,10.2);
+  const lamp=new THREE.Mesh(new THREE.SphereGeometry(1.15,8,6),red?beaconRedMat:beaconGreenMat);lamp.position.y=11.4;g.add(lamp);
+  g.userData.lamp=lamp;return g}
+const _carrierWakeGeo=new THREE.PlaneGeometry(142,420);_carrierWakeGeo.rotateX(-Math.PI/2);
+let activeCarrier=null,carrierRearmCd=0;
+function createCarrier(){
+  const g=new THREE.Group();
+  const mHull=new THREE.MeshStandardMaterial({color:0x4b5560,roughness:.72,metalness:.20,flatShading:true});
+  const mBoot=new THREE.MeshStandardMaterial({color:0x6e2824,roughness:.78,metalness:.12,flatShading:true});
+  const mDeck=new THREE.MeshStandardMaterial({color:0x272c32,roughness:.88,metalness:.10,flatShading:true});
+  const mIsl=new THREE.MeshStandardMaterial({color:0x5f6b76,roughness:.66,metalness:.20,flatShading:true});
+  const mLine=new THREE.MeshStandardMaterial({color:0xdce4ea,roughness:.7,metalness:.08});
+  const mYel=new THREE.MeshStandardMaterial({color:0xd8a828,roughness:.65,metalness:.12});
+  const mJet=new THREE.MeshStandardMaterial({color:0x626e78,roughness:.52,metalness:.28,flatShading:true});
+  const mDark=new THREE.MeshStandardMaterial({color:0x161a1f,roughness:.58,metalness:.30});
+  const add=(geo,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};
+  const wake=asEffect(new THREE.Mesh(_carrierWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.48,118);g.add(wake);
+  // Massive flared carrier hull (330 m long, widening to 74 m flight deck sponsons).
+  const S=[[-164,12,2,21],[-142,20,10,21],[-95,24,18,21],[90,24,19,21],[148,21,15,21],[162,18,12,21]];
+  add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-7],[k,-7]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),mHull);
+  add(new THREE.BoxGeometry(40,2.6,230),mBoot,0,.6,8);
+  // Cantilevered main flight deck + port angled landing extension.
+  add(new THREE.BoxGeometry(62,2.2,324),mDeck,0,21.5,-2);
+  const ang=add(new THREE.BoxGeometry(24,2.0,192),mDeck,-31,21.4,14);ang.rotation.y=-.16;
+  // Crisp deck runway markings: axial catapults + angled landing strip + arresting wires.
+  for(const x of [-10,10])add(new THREE.BoxGeometry(.85,.18,118),mYel,x,22.65,-96);
+  const strip=new THREE.Group();strip.position.set(-14,22.68,28);strip.rotation.y=-.16;
+  strip.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(1.1,.16,204),mLine)));
+  for(const x of [-11,11]){const e=new THREE.Mesh(new THREE.BoxGeometry(.9,.16,204),mYel);e.position.x=x;strip.add(e)}
+  for(let k=0;k<4;k++){const w=new THREE.Mesh(new THREE.BoxGeometry(22,.2,.55),mDark);w.position.z=54+k*11;strip.add(w)}
+  g.add(strip);
+  // Optical landing Fresnel lights & deck-edge beacons.
+  for(let i=0;i<5;i++){const l=new THREE.Mesh(new THREE.SphereGeometry(.85,6,6),i===2?beaconRedMat:beaconGreenMat);l.position.set(-40,23.6,20+i*18);g.add(l)}
+  // Starboard Island superstructure + Pri-Fly glowing windows + spinning search radar.
+  add(new THREE.BoxGeometry(12,18,46),mIsl,26,31,34);add(new THREE.BoxGeometry(11,11,26),mIsl,26,45,30);
+  add(new THREE.BoxGeometry(11.6,2.2,20),bridgeGlowMat,26,47,30);
+  add(new THREE.CylinderGeometry(1.2,2.4,20,6),mIsl,26,60,36);
+  const rSpin=new THREE.Group();rSpin.position.set(26,67,36);rSpin.userData.spinY=1.45;
+  rSpin.add(new THREE.Mesh(new THREE.BoxGeometry(13,2.2,1.1),radarLightMat));g.add(rSpin);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(1.0,8,6),beaconRedMat);bcn.position.set(26,71.2,36);g.add(bcn);
+  // 4 parked fighter jets lined up along the starboard flight deck.
+  for(let i=0;i<4;i++){const jg=new THREE.Group();jg.position.set(21,23.5,-96+i*24);jg.rotation.y=-.55;
+    jg.add(new THREE.Mesh(new THREE.BoxGeometry(2.6,1.4,15),mJet));
+    jg.add(new THREE.Mesh(new THREE.BoxGeometry(12,.45,6.2),mJet));
+    const finL=new THREE.Mesh(new THREE.BoxGeometry(.35,2.6,3.2),mJet);finL.position.set(-1.5,1.4,5.4);finL.rotation.z=.26;jg.add(finL);
+    const finR=finL.clone();finR.position.x=1.5;finR.rotation.z=-.26;jg.add(finR);g.add(jg)}
+  g.userData.radar=rSpin;return g}
+function clearMissionProps(){for(const p of missionProps)scene.remove(p.mesh);missionProps.length=0;activeCarrier=null;carrierRearmCd=0}
+function spawnMissionProps(kind){
+  clearMissionProps();if(!kind)return;
+  if(kind==='buoys'||kind==='carrier'){
+    if(kind==='carrier'){
+      const p=findSea(playerJet.position.x+_fwd.x*900,playerJet.position.z+_fwd.z*900,450,4200)||findSea(0,0,500);
+      if(p){const m=createCarrier();placeShip(m,p);scene.add(m);
+        activeCarrier={mesh:m,name:'VANGUARD'};missionProps.push({kind:'carrier',mesh:m,phase:0})}}
+    for(let i=0;i<6;i++){const a=(i/6)*Math.PI*2+.4,d=1200+i*420;
+      const p=findSea(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,2400);
+      if(!p)continue;const m=createChannelBuoy(i%2===0);m.position.set(p.x,WATER_LEVEL,p.z);scene.add(m);
+      missionProps.push({kind:'buoy',mesh:m,phase:i*1.1})}}
+  else if(kind==='convoy'&&mission&&mission.ally){
+    const ap=mission.ally.mesh.position,aq=mission.ally.mesh.quaternion;
+    for(const [sx,sz] of [[-260,310],[280,390]]){
+      const off=new THREE.Vector3(sx,0,sz).applyQuaternion(aq).add(ap);
+      const p=openSea(off.x,off.z,140)?off:findSea(off.x,off.z,180,1800);if(!p)continue;
+      const m=createSupplyShip();m.position.set(p.x,WATER_LEVEL,p.z);m.quaternion.copy(aq);scene.add(m);
+      missionProps.push({kind:'ship',mesh:m,phase:sx*.01})}}
+  else if(kind==='searchlights'){
+    for(let i=0;i<5;i++){const a=(i/5)*Math.PI*2+.3,d=1500+(i%2)*900;
+      const p=findLand(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,3600);
+      if(!p)continue;const g=new THREE.Group();g.position.set(p.x,p.y+2,p.z);
+      const base=new THREE.Mesh(new THREE.CylinderGeometry(4,6,5,8),radarDarkMat);g.add(base);
+      const lens=new THREE.Mesh(new THREE.SphereGeometry(2.6,10,8),searchLampMat);lens.position.y=3.2;g.add(lens);
+      const pivot=new THREE.Group();pivot.position.y=3;
+      const beam=asEffect(new THREE.Mesh(_beamGeo,searchBeamMat));pivot.add(beam);g.add(pivot);scene.add(g);
+      missionProps.push({kind:'beam',mesh:g,pivot,phase:i*1.35,speed:.28+(i%3)*.11})}}
+}
+function updateMissionProps(dt){
+  if(carrierRearmCd>0)carrierRearmCd=Math.max(0,carrierRearmCd-dt);
+  for(const p of missionProps){
+    if(p.kind==='buoy'){p.mesh.position.y=WATER_LEVEL+.45*Math.sin(gameTime*1.4+p.phase);
+      p.mesh.rotation.z=.09*Math.sin(gameTime*1.1+p.phase);p.mesh.userData.lamp.visible=((gameTime+p.phase)%2.4)<.6}
+    else if(p.kind==='ship'){p.mesh.position.y=WATER_LEVEL+.32*Math.sin(gameTime*.65+p.phase)}
+    else if(p.kind==='carrier'){p.mesh.position.y=WATER_LEVEL+.20*Math.sin(gameTime*.45);
+      if(p.mesh.userData.radar)p.mesh.userData.radar.rotation.y+=1.45*dt;
+      if(!gameOver&&carrierRearmCd<=0&&(player.hp<MAX_PLAYER_HP||player.missileAmmo<plane.missiles||player.flares<plane.flares)){
+        const dx=playerJet.position.x-p.mesh.position.x,dz=playerJet.position.z-p.mesh.position.z;
+        if(dx*dx+dz*dz<340*340&&playerJet.position.y<155&&playerJet.position.y>20){
+          carrierRearmCd=30;resupply();radioSay('VANGUARD: Deck pass confirmed — missiles, flares & hull topped off!',6)}}}
+    else if(p.kind==='beam'){p.pivot.rotation.y=gameTime*p.speed+p.phase;p.pivot.rotation.x=.24+.22*Math.sin(gameTime*(p.speed*1.3)+p.phase)}
+  }
+}
 
 /* ═══════════════════ OBJECT POOLS ═══════════════════ */
 // The cannon is modelled on the M61 rotary cannon fighters carry: about 6,000 rounds a
@@ -4741,8 +5215,9 @@ function spawnMissile(pos,dir,carrierVelocity,target,isEnemy=false,launchSide=0)
   u.vel.copy(carrierVelocity).addScaledVector(u.launchDir,isEnemy?160:115);
   if(!isEnemy&&launchSide){missileEjectVelocity.set(launchSide*32,-24,0).applyQuaternion(playerJet.quaternion);
     u.vel.add(missileEjectVelocity)}
-  u.life=isEnemy?ENEMY_MISSILE_LIFE:MISSILE_LIFE;u.active=true;u.target=target;u.isEnemy=isEnemy;u.tracking=true;u.trackEnergy=1.15;
-  u.age=0;u.ignited=isEnemy;u.launchSpeed=u.vel.length();u.maxSpeed=carrierVelocity.length()+(isEnemy?320:410);u.trailDistance=0;u.prevPos.copy(pos);
+  u.life=isEnemy?ENEMY_MISSILE_LIFE:plane.mslLife;u.active=true;u.target=target;u.isEnemy=isEnemy;u.tracking=true;
+  u.trackEnergy=isEnemy?1.15:plane.mslEnergy;u.turnScale=isEnemy?1:plane.mslTurn;u.dmg=isEnemy?30:plane.mslDmg;
+  u.age=0;u.ignited=isEnemy;u.launchSpeed=u.vel.length();u.maxSpeed=carrierVelocity.length()+(isEnemy?320:plane.mslBoost);u.trailDistance=0;u.prevPos.copy(pos);
   u.flame.visible=u.ignited;u.glow.visible=u.ignited;
   m.lookAt(_tmpV1.copy(pos).add(dir));m.visible=true;if(u.ignited)emitMissileLaunch(pos,dir,isEnemy);return m}}
 
@@ -5365,18 +5840,32 @@ const ENEMY_TYPES={
   fighter:{name:'FIGHTER',craft:'fighter',hp:0,speed:0,skill:0,turn:1,roll:1,worth:1,hit:14,half:0,blast:22,flares:3,reach:1050,off:180,msl:{min:200,max:800,face:.9,every:9,spread:12,nerve:.5}},
   // Fast and thin-skinned: it comes from far off, launches early, and runs.
   interceptor:{name:'INTERCEPTOR',craft:'interceptor',hp:-10,speed:60,skill:.1,turn:.75,roll:.8,worth:1.5,hit:14,half:0,blast:22,flares:2,reach:2100,off:420,msl:{min:450,max:1900,face:.93,every:7,spread:6,nerve:0,pair:true}},
+  // Tailless cranked-kite stealth UCAV: nimble, small hit profile, fierce close-in turner.
+  drone:{name:'DRONE',craft:'drone',hp:-5,speed:42,skill:.28,turn:1.15,roll:1.15,worth:1.8,hit:12,half:0,blast:20,flares:2,reach:1150,off:150,msl:{min:180,max:950,face:.86,every:8,spread:7,nerve:.2}},
   // The best pilot they have, in a jet that takes twice the damage.
   ace:{name:'ACE',craft:'ace',hp:50,speed:35,skill:.6,turn:1.12,roll:1.1,worth:4,hit:14,half:0,blast:22,flares:6,reach:1350,off:150,msl:{min:250,max:1300,face:.88,every:5,spread:4,nerve:0,pair:true},mark:true},
   // Flies straight for what it has come to hit, and guards its tail with a turret.
   bomber:{name:'BOMBER',craft:'bomber',hp:50,speed:0,skill:0,turn:.16,roll:.16,worth:5,hit:20,half:42,blast:32,flares:4,big:true,raid:true,mark:true,act:flyBomber},
-  frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,mark:true,act:sailShip}};
+  // High-altitude radar command plane: orbits wide and jams seeker locks while its rotodome is intact.
+  awacs:{name:'AWACS',craft:'awacs',hp:115,speed:0,skill:0,turn:.18,roll:.18,worth:6,hit:22,half:40,blast:36,flares:5,big:true,ecm:true,mark:true,act:flyAwacs},
+  // Fortified island hilltop SAM battery: locks on high-flying jets; use ridges to break line of sight.
+  sam:{name:'SAM',craft:'sam',hp:90,speed:0,skill:0,turn:0,roll:0,worth:4,hit:22,half:0,blast:32,flares:0,big:true,ground:true,mark:true,tall:24,rad:26,act:actSam},
+  // Offshore fuel & radar platform: heavy industrial fortress with CIWS flak and volatile fuel spheres.
+  rig:{name:'RIG',craft:'rig',hp:235,speed:0,skill:0,turn:0,roll:0,worth:9,hit:36,half:28,blast:44,flares:0,big:true,ship:true,static:true,mark:true,tall:76,rad:38,act:actRig},
+  frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,mark:true,tall:52,rad:24,act:sailShip},
+  // Heavy 260m Aegis guided-missile flagship cruiser: dual AA turrets and paired high-altitude SAMs.
+  cruiser:{name:'CRUISER',craft:'cruiser',hp:340,speed:0,skill:0,turn:0,roll:0,worth:14,hit:26,half:112,blast:44,flares:0,big:true,ship:true,mark:true,tall:64,rad:30,act:sailCruiser},
+  // Coastal early-warning radar & comms station: amplifies enemy BVR network until its dish is wrecked.
+  radar:{name:'RADAR',craft:'radar',hp:110,speed:0,skill:0,turn:0,roll:0,worth:5,hit:24,half:0,blast:36,flares:0,big:true,ground:true,ecm:true,mark:true,tall:30,rad:28,act:actRadar},
+  // 165 m flying-wing aerial arsenal fortress: 6 engines, twin CIWS turrets and paired heavy missiles.
+  arsenal:{name:'ARSENAL',craft:'arsenal',hp:380,speed:0,skill:.5,turn:.14,roll:.14,worth:18,hit:28,half:68,blast:48,flares:8,big:true,boss:true,mark:true,act:flyArsenal}};
 const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3(),_hitA=new THREE.Vector3(),_hitB=new THREE.Vector3();
-// Whether point p is inside what counts as hitting e (capsule along +/-half, plus a frigate's superstructure).
-function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.distanceTo(c)<t.hit;
+// Whether point p is inside what counts as hitting e (capsule along +/-half, plus a ship/rig/SAM's superstructure).
+function touches(e,p){const t=e.type,c=e.mesh.position;
+  if(t.tall){_hitP.subVectors(p,c);if(Math.hypot(_hitP.x,_hitP.z)<(t.rad||24)&&_hitP.y>=-4&&_hitP.y<t.tall)return true}
+  if(!t.half)return p.distanceTo(c)<t.hit;
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_hitP.subVectors(p,c);const s=THREE.MathUtils.clamp(_hitP.dot(_hitF),-t.half,t.half);
-  if(_hitP.addScaledVector(_hitF,-s).length()<t.hit)return true;
-  if(t.ship){_hitP.subVectors(p,c);return Math.hypot(_hitP.x,_hitP.z)<24&&_hitP.y>=0&&_hitP.y<52}
-  return false}
+  return _hitP.addScaledVector(_hitF,-s).length()<t.hit}
 // Earliest t in [0, 1] where moving point (q0 + t*d) lies in finite cylinder
 // { p : minA <= p.dot(axis) <= maxA, |p - (p.dot(axis))*axis| <= radius }, or -1.
 function sweptCylinderHitTime(q0,d,axis,minA,maxA,radius){
@@ -5402,23 +5891,29 @@ function sweptCylinderHitTime(q0,d,axis,minA,maxA,radius){
 // plus a frigate's vertical superstructure cylinder.
 function sweptEnemyHitTime(start,end,e,radius){
   const t=e.type;
-  if(!t.half)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
+  if(!t.half&&!t.tall)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
   _hitA.subVectors(start,e.prevPosition);
   _hitB.subVectors(end,e.mesh.position).sub(_hitA);
   let best=Infinity;
-  const hc=sweptCylinderHitTime(_hitA,_hitB,_hitF,-t.half,t.half,radius);
-  if(hc>=0&&hc<best)best=hc;
-  if(t.ship){
-    const hs=sweptCylinderHitTime(_hitA,_hitB,_axisY,0,52,Math.max(radius,24));
+  if(t.half){
+    const hc=sweptCylinderHitTime(_hitA,_hitB,_hitF,-t.half,t.half,radius);
+    if(hc>=0&&hc<best)best=hc;
+    _hitA.copy(e.prevPosition).addScaledVector(_hitF,-t.half);
+    _hitB.copy(e.mesh.position).addScaledVector(_hitF,-t.half);
+    let h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
+    _hitA.copy(e.prevPosition).addScaledVector(_hitF,t.half);
+    _hitB.copy(e.mesh.position).addScaledVector(_hitF,t.half);
+    h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
+  }else{
+    const h=movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);if(h>=0&&h<best)best=h;
+  }
+  if(t.tall){
+    _hitA.subVectors(start,e.prevPosition);
+    _hitB.subVectors(end,e.mesh.position).sub(_hitA);
+    const hs=sweptCylinderHitTime(_hitA,_hitB,_axisY,-2,t.tall,Math.max(radius,t.rad||24));
     if(hs>=0&&hs<best)best=hs;
   }
-  _hitA.copy(e.prevPosition).addScaledVector(_hitF,-t.half);
-  _hitB.copy(e.mesh.position).addScaledVector(_hitF,-t.half);
-  let h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
-  _hitA.copy(e.prevPosition).addScaledVector(_hitF,t.half);
-  _hitB.copy(e.mesh.position).addScaledVector(_hitF,t.half);
-  h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
   return best<Infinity?best:-1}
 let enemyBits=0;   // each enemy's own bit, in what a round knows of who was in range (enemiesInGunRange)
 function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)return null;const type=ENEMY_TYPES[kind],m=craft(type.craft);
@@ -5441,10 +5936,10 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
     fireCooldown:1+Math.random()*2,burstCount:0,missileCooldown:type.msl&&type.msl.nerve?8+Math.random()*12:3+Math.random()*4,
     evadeDir:new THREE.Vector3(),wasHit:false,evadeCooldown:0,
     passSide:Math.random()>.5?1:-1,repositionForward:850,repositionLateral:250,repositionHeight:100};
-  scene.add(m);enemies.push(e);if(!type.ship&&!type.raid)layApproach(e);return e;
+  scene.add(m);enemies.push(e);if(!type.ship&&!type.ground&&!type.raid)layApproach(e);return e;
 }
-// The mix in the endless waves: an interceptor in every third from wave 2, an ace leading every fifth wave.
-function waveKind(w,i){return w%5===0&&i===0?'ace':w>=2&&i%3===2?'interceptor':'fighter'}
+// The mix in the endless waves: drones from wave 2, interceptors in every third, an ace leading every fifth wave.
+function waveKind(w,i){return w%5===0&&i===0?'ace':w>=3&&i===1?'drone':w>=2&&i%3===2?'interceptor':'fighter'}
 
 /* ═══════════════════ VFX ═══════════════════ */
 const _fwd = new THREE.Vector3();
@@ -5845,7 +6340,7 @@ function updatePlayer(dt){
           playerJet.quaternion.premultiply(_tmpQ).normalize();
           if(ctl.by==='mouse')mouse.aim.applyQuaternion(_tmpQ)}}}}
   _fwd.set(0,0,-1).applyQuaternion(playerJet.quaternion);
-  _tmpV1.copy(_fwd).multiplyScalar(speed);player.velocity.lerp(_tmpV1,smoothT(2,dt));
+  _tmpV1.copy(_fwd).multiplyScalar(speed);player.velocity.lerp(_tmpV1,smoothT(plane.accel,dt));
   if(playerJet.position.y>5)player.velocity.y-=18*dt;
   _tmpV1.copy(player.velocity).multiplyScalar(dt);playerJet.position.add(_tmpV1);
   // Normal (lift) G: acceleration perpendicular to the velocity vector so slamming throttle in
@@ -5860,9 +6355,10 @@ function updatePlayer(dt){
   if(onGround){playerJet.position.y=gH;player.hp-=250*dt;screenShake=2}
   if(playerJet.position.y<3){playerJet.position.y=3;player.hp-=120*dt}
 
-  // Afterburner: lights above 80% throttle. player.burner follows it over about a fifth of a
+  // Afterburner: lights above plane.abAt throttle. player.burner follows it over about a fifth of a
   // second, so the plume grows out of the nozzle instead of appearing.
-  player.burner+=(THREE.MathUtils.clamp((player.throttle-.8)/.2,0,1)*.85+(player.throttle>.8?.15:0)-player.burner)*smoothT(9,dt);
+  const abAt=plane.abAt;
+  player.burner+=(THREE.MathUtils.clamp((player.throttle-abAt)/(1-abAt),0,1)*.85+(player.throttle>abAt?.15:0)-player.burner)*smoothT(9,dt);
   const burn=player.burner,lit=burn>.02;plumeUniforms.uBurn.value=burn;plumeUniforms.uPlumeTime.value=gameTime;
   // Combustion roughness, tens of hertz: a few percent of the length, not a random size a frame.
   const flick=1+.035*Math.sin(gameTime*151)+.025*Math.sin(gameTime*233+1.3);
@@ -5911,31 +6407,38 @@ function updatePlayer(dt){
   player.flareCooldown=Math.max(0,player.flareCooldown-dt);
   if(ctl.flare&&player.flareCooldown<=0&&player.flares>0){
     if(dropFlares(playerJet.position,player.velocity,playerJet.quaternion,FLARE_DECOY_PLAYER,null)){
-      player.flares--;player.flareCooldown=FLARE_COOLDOWN;snd.flares()}}
+      player.flares--;player.flareCooldown=plane.flareCd;snd.flares()}}
 
   player.missileCooldown-=dt;let seekSignal=-1;
   const fDown=ctl.lock;
   if(fDown&&!player.fWasDown&&player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}
   player.fWasDown=fDown;
   if(fDown&&player.missileAmmo>0){
-    const fwd=_fwd;
+    const fwd=_fwd,cone=plane.lockCone;
     const maxLockProgress=missilePool.some(m=>!m.userData.active)?1:LOCK_WAIT_PROGRESS;
-    let best=null,bestD=LOCK_CONE,outOfRange=false;
+    let best=null,bestD=cone,outOfRange=false;
     for(const e of enemies){if(!e.alive)continue;_tmpV1.subVectors(e.mesh.position,playerJet.position);const dist=_tmpV1.length();
       if(dist<1e-4)continue;const dot=_tmpV1.dot(fwd)/dist;
-      if(dot>LOCK_CONE&&dist>=lockRange(e))outOfRange=true;
+      if(dot>cone&&dist>=lockRange(e))outOfRange=true;
       if(dot>bestD&&dist<lockRange(e)){bestD=dot;best=e}}
     // Seeker signal: stronger the more centred and the closer the target.
-    if(best)seekSignal=.15+.85*(.6*(bestD-LOCK_CONE)/(1-LOCK_CONE)+.4*(1-best.mesh.position.distanceTo(playerJet.position)/lockRange(best)));
+    if(best)seekSignal=.15+.85*(.6*(bestD-cone)/(1-cone)+.4*(1-best.mesh.position.distanceTo(playerJet.position)/lockRange(best)));
     else seekSignal=0;
     if(best){if(lockTarget!==best){lockTarget=best;lockProgress=0}
-      lockProgress=Math.min(lockProgress+dt/LOCK_TIME,maxLockProgress)}
+      const awacsJam=awacsActive()?1.22:1;
+      lockProgress=Math.min(lockProgress+dt/(plane.lockTime*awacsJam),maxLockProgress)}
     else{lockTarget=null;lockProgress=0}
     if(lockTarget&&lockProgress>=1&&player.missileCooldown<=0){
-      const launchSide=player.missileSide;
+      const launchSide=player.missileSide,tgtLocked=lockTarget;
       _gunPos.set(launchSide*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-      const launched=spawnMissile(_gunPos,fwd,player.velocity,lockTarget,false,launchSide);
-      if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;
+      const launched=spawnMissile(_gunPos,fwd,player.velocity,tgtLocked,false,launchSide);
+      if(launched){lockProgress=0;player.missileCooldown=plane.mslCd;player.missileSide*=-1;player.missileAmmo--;
+        // J-36 twin-rack BVR ripple: fires a second heavy missile 0.18 s later on the same lock.
+        if(plane.ripple>1&&player.missileAmmo>0){later(.18,()=>{if(gameOver||!tgtLocked.alive||player.missileAmmo<=0)return;
+          const s2=player.missileSide,f2=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion);
+          const p2=new THREE.Vector3(s2*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+          if(spawnMissile(p2,f2,player.velocity,tgtLocked,false,s2)){player.missileSide*=-1;player.missileAmmo--;
+            if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}})}
         if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}
       else lockProgress=LOCK_WAIT_PROGRESS}
     seekerState=best?(lockProgress>=1?'locked':'locking'):outOfRange?'range':'search';
@@ -5964,9 +6467,9 @@ function updatePlayer(dt){
     if(mc){mc.visible=cone>.02&&!inCockpit;if(mc.visible){machConeUniforms.uAlpha.value=cone;machConeUniforms.uTime.value=gameTime}}
     if(mach>=1.0&&!player.wasSupersonic){player.wasSupersonic=true;snd.sonicBoom();screenShake=Math.max(screenShake,.18)}
     else if(mach<0.93)player.wasSupersonic=false}
-  // G-LOC desaturation & peripheral tunnel vignette after sustained (>0.9 s) >6 G load.
-  {player.highGTime=gForce>6.0?(player.highGTime||0)+dt:Math.max(0,(player.highGTime||0)-dt*2.5);
-    const wantG=player.highGTime>0.9?THREE.MathUtils.clamp((gForce-6.0)/3.5,0,1):0;
+  // G-LOC desaturation & peripheral tunnel vignette after sustained (>0.9 s) >plane.gTol G load.
+  {const gT=plane.gTol;player.highGTime=gForce>gT?(player.highGTime||0)+dt:Math.max(0,(player.highGTime||0)-dt*2.5);
+    const wantG=player.highGTime>0.9?THREE.MathUtils.clamp((gForce-gT)/3.5,0,1):0;
     player.gLoc=(player.gLoc||0)+(wantG-(player.gLoc||0))*smoothT(wantG>(player.gLoc||0)?0.7:3.5,dt);
     gradePass.uniforms.uGLoc.value=player.gLoc}
   // Cloud condensation mist & audio rush when slicing through volumetric clouds.
@@ -6113,18 +6616,43 @@ const DIFF=()=>DIFFICULTY[settings.difficulty];
 // gets through costs her 40 of 100. `par` is the time, in seconds, for the medal: one for
 // winning, one for time and one for coming home in good order (the ship unhurt, or 60% hull).
 const MISSIONS=[
-  {id:'contact',time:'morning',name:'FIRST CONTACT',brief:'Two fighters are patrolling the strait, with three more close behind. Clear the sky.',par:150,
-    phases:[{say:'SHOOT DOWN THE PATROL',level:1,foes:{fighter:2}},{say:'REINFORCEMENTS: SHOOT THEM DOWN',level:1,foes:{fighter:3}}]},
-  {id:'shield',time:'dawn',name:'SHIELD',brief:'Bombers are making for the frigate Resolute. She can take two hits, not three.',par:210,ally:'RESOLUTE',
-    phases:[{say:'STOP THE BOMBERS',level:1,foes:{bomber:2}},{say:'MORE BOMBERS, WITH ESCORT',level:2,foes:{bomber:2,fighter:2}}]},
-  {id:'fast',time:'noon',name:'FAST MOVERS',brief:'Interceptors: quicker than you, and they fire missiles from long range. Keep your flares for them.',par:210,
-    phases:[{say:'DESTROY THE INTERCEPTORS',level:2,foes:{interceptor:2}},{say:'ANOTHER FLIGHT INBOUND',level:3,foes:{interceptor:3,fighter:1}}]},
-  {id:'strike',time:'golden',name:'SEA STRIKE',brief:'Two enemy frigates hold the channel. Sink both. Their missiles need height to find you, so go in low.',par:300,
-    phases:[{say:'SINK THE FRIGATE',level:2,foes:{frigate:1,fighter:2}},{say:'SINK THE SECOND FRIGATE',level:3,foes:{frigate:1,interceptor:1}}]},
-  {id:'stream',time:'dusk',name:'THE STREAM',brief:'Six bombers in two waves, and this time they have an escort. Hold the line for Resolute.',par:300,ally:'RESOLUTE',
-    phases:[{say:'STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:1}},{say:'SECOND WAVE: STOP THE BOMBERS',level:2,foes:{bomber:3,fighter:2}}]},
-  {id:'black',time:'night',name:'BLACK SQUADRON',brief:'Their best pilots, in black jets with gold fins. Nobody has come back from meeting them.',par:330,
-    phases:[{say:'CLEAR THE SCREEN',level:3,foes:{fighter:3}},{say:'THE FIRST ACE',level:4,foes:{ace:1,interceptor:2}},{say:'BLACK SQUADRON',level:5,foes:{ace:3}}]}];
+  {id:'contact',time:'morning',name:'FIRST CONTACT',setpiece:'carrier',
+    brief:'Launch over carrier Vanguard to clear hostile CAP, a coastal hilltop SAM battery, and a QRF interceptor flight.',par:240,
+    phases:[
+      {say:'CLEAR THE FORWARD CAP',level:1,foes:{fighter:2},radio:'VANGUARD: Two bandits over the strait. Buzz our deck anytime to rearm.'},
+      {say:'DESTROY THE HILLTOP SAM & ESCORT',level:1,foes:{sam:1,fighter:2},radio:'OVERLORD: Radar spike from the island ridge! Kill that SAM site.'},
+      {say:'INTERCEPT THE QRF SCRAMBLE',level:2,foes:{interceptor:1,fighter:2},radio:'OVERLORD: Fast mover scrambling from north — clear the strait.'}]},
+  {id:'shield',time:'dawn',name:'SHIELD',ally:'RESOLUTE',setpiece:'convoy',
+    brief:'Protect frigate Resolute and her supply convoy from incoming bombers, stealth drones, and an enemy AWACS radar plane.',par:330,
+    phases:[
+      {say:'INTERCEPT THE VANGUARD BOMBERS',level:1,foes:{bomber:3},radio:'RESOLUTE: Three heavy bombers inbound! Opening defensive CIWS fire!'},
+      {say:'MORE BOMBERS, WITH ESCORT',level:2,foes:{bomber:2,fighter:2,drone:1},radio:'RESOLUTE: Second wave on scope — bombers with drone escorts!'},
+      {say:'DOWN THE ENEMY AWACS & ESCORT',level:2,foes:{awacs:1,bomber:2,fighter:2},radio:'OVERLORD: Hostile AWACS jamming your seeker — blow off its dome.'}]},
+  {id:'fast',time:'noon',name:'FAST MOVERS',setpiece:'buoys',
+    brief:'Supersonic interceptors, stealth UCAVs, an early-warning radar array, and the offshore fuel rig keeping them airborne.',par:360,
+    phases:[
+      {say:'ENGAGE INTERCEPTORS & UCAV DRONES',level:2,foes:{interceptor:2,drone:2},radio:'OVERLORD: Fast movers flanked by tailless stealth drones!'},
+      {say:'WRECK THE RADAR ARRAY & FUEL RIG',level:3,foes:{rig:1,radar:1,interceptor:2},radio:'OVERLORD: Ridge radar feeding their BVR locks — hit it and the fuel rig.'},
+      {say:'CLEAR THE INTERCEPTOR SWEEP',level:3,foes:{interceptor:3,drone:2},radio:'OVERLORD: Full interceptor wing diving in — keep your flares ready.'}]},
+  {id:'strike',time:'golden',name:'SEA STRIKE',setpiece:'carrier',
+    brief:'Launch from carrier Vanguard to breach a coastal SAM picket, offshore fuel fortress, and the 260m Aegis flagship cruiser.',par:420,
+    phases:[
+      {say:'SINK THE PICKET FRIGATE & SAM',level:2,foes:{frigate:1,sam:1,fighter:2},radio:'VANGUARD: Frigate and ridge SAM interlocking fire. Stay low!'},
+      {say:'WRECK THE FUEL RIG & FRIGATE',level:3,foes:{rig:1,frigate:1,interceptor:1},radio:'OVERLORD: Second frigate guarding their fuel rig — sink both.'},
+      {say:'SINK THE AEGIS FLAGSHIP CRUISER',level:3,foes:{cruiser:1,fighter:2,drone:1},radio:'OVERLORD: Heavy Aegis cruiser dead ahead! Skim the waves under 55m!'}]},
+  {id:'stream',time:'dusk',name:'THE STREAM',ally:'RESOLUTE',setpiece:'convoy',
+    brief:'Multi-axis dusk assault on Task Force Resolute: bombers, AWACS jamming, stealth drones, and an enemy warship.',par:420,
+    phases:[
+      {say:'STOP THE FIRST BOMBER WAVE',level:2,foes:{bomber:3,fighter:1},radio:'RESOLUTE: Dusk raid inbound! Three heavies on attack heading.'},
+      {say:'KILL THE AWACS & STRIKE FLIGHT',level:3,foes:{awacs:1,bomber:2,drone:2},radio:'OVERLORD: Enemy AWACS coordinating drones — take out the jammer!'},
+      {say:'SINK THE FRIGATE & FINAL BOMBERS',level:3,foes:{frigate:1,bomber:3,interceptor:1},radio:'RESOLUTE: Hostile frigate closing while bombers run in. All hands!'}]},
+  {id:'black',time:'night',name:'BLACK SQUADRON',setpiece:'searchlights',
+    brief:'Night raid into Black Squadron\'s fortress: early-warning radar, SAMs, AWACS, a 165m Flying-Wing Arsenal boss, cruiser, and 3 Aces.',par:540,
+    phases:[
+      {say:'BLIND THE NIGHT RADAR & SAM GRID',level:3,foes:{radar:1,sam:1,drone:2,fighter:1},radio:'OVERLORD: Searchlights up — destroy their ridge radar and SAM site.'},
+      {say:'DOWN BLACK ONE & THE AWACS',level:4,foes:{awacs:1,ace:1,interceptor:2},radio:'OVERLORD: Black One on scope with AWACS support. Watch your six!'},
+      {say:'BRING DOWN THE ARSENAL FORTRESS',level:4,foes:{arsenal:1,drone:3},radio:'OVERLORD: Massive 165m flying-wing Arsenal ship inbound! Tear it apart!'},
+      {say:'DEFEAT BLACK SQUADRON & FLAGSHIP',level:5,foes:{ace:3,cruiser:1},radio:'BLACK ONE: All flights out. Just you, our flagship, and us in the dark.'}]}];
 // The hour a flight is at: the one chosen on the screens, or the mission's own; the waves take the
 // next one round each time they are flown.
 let survivals=0;
@@ -6139,11 +6667,27 @@ function saveProgress(){try{localStorage.setItem(PROGRESS_KEY,JSON.stringify(pro
 // The next one to fly: the first without a medal, and the waves once all have one.
 function nextMission(){return MISSIONS.findIndex(m=>!progress.medals[m.id])}
 
+// Tactical radio comms shown inside the mission objective box with a headset chirp.
+let radioMsg='',radioTimer=0;
+function radioSay(text,dur=7){radioMsg=text;radioTimer=dur;if(gameStarted&&!paused)snd.radioChirp()}
+function awacsActive(){for(let i=0;i<enemies.length;i++){const x=enemies[i];if(x.alive&&x.type.ecm&&!x.hurt.lost.has('dome')&&!x.hurt.lost.has('dish'))return true}return false}
+
 // Open water, deep enough for a frigate and clear for `room` metres round: the nearest such spot
 // to (x0,z0) that is at least r0 away.
 function openSea(x,z,room){if(terrainRaw(x,z)>-8)return false;for(let k=0;k<10;k++){const a=k*Math.PI/5;for(const r of [room*.5,room])if(terrainRaw(x+Math.cos(a)*r,z+Math.sin(a)*r)>-3)return false}return true}
-function findSea(x0,z0,r0,r1=9000){for(const room of [260,170,120])for(let r=r0;r<=r1;r+=180)for(let k=0,n=Math.ceil(r/120);k<n;k++){const a=k/n*Math.PI*2+r,x=x0+Math.cos(a)*r,z=z0+Math.sin(a)*r;if(openSea(x,z,room))return new THREE.Vector3(x,0,z)}
+function findSea(x0,z0,r0,r1=9000){for(const room of [300,260,170,120])for(let r=r0;r<=r1;r+=180)for(let k=0,n=Math.ceil(r/120);k<n;k++){const a=k/n*Math.PI*2+r,x=x0+Math.cos(a)*r,z=z0+Math.sin(a)*r;if(openSea(x,z,room))return new THREE.Vector3(x,0,z)}
   return null}
+// Hilltop or coastal bluff for a SAM battery or searchlight: clear of water and moderately level.
+function findLand(x0,z0,r0,r1=7000,avoid=[]){
+  const far=p=>avoid.every(q=>Math.hypot(p.x-q.x,p.z-q.z)>550);
+  for(const [minH,maxSlope] of [[24,18],[12,32],[5,60]]){
+    for(let r=r0;r<=r1;r+=160)for(let k=0,n=Math.max(8,Math.ceil(r/130));k<n;k++){
+      const a=k/n*Math.PI*2+r*.007,x=x0+Math.cos(a)*r,z=z0+Math.sin(a)*r,h=terrainRaw(x,z);
+      if(h<minH||h>260)continue;
+      const sl=Math.abs(terrainRaw(x+14,z)-terrainRaw(x-14,z))+Math.abs(terrainRaw(x,z+14)-terrainRaw(x,z-14));
+      if(sl>maxSlope)continue;
+      const p=new THREE.Vector3(x,h,z);if(far(p))return p}}
+  return new THREE.Vector3(x0,Math.max(terrainRaw(x0,z0),WATER_LEVEL+2),z0)}
 // Alongside open water: the heading with the longest run ahead before land.
 function seaHeading(p){let best=0,far=-1;for(let k=0;k<16;k++){const a=k*Math.PI/8;let d=0;while(d<2400&&terrainRaw(p.x-Math.sin(a)*(d+200),p.z-Math.cos(a)*(d+200))<-3)d+=120;if(d>far){far=d;best=a}}return best}
 function placeShip(mesh,p){mesh.position.set(p.x,WATER_LEVEL,p.z);mesh.quaternion.setFromAxisAngle(_axisY,seaHeading(p))}
@@ -6153,19 +6697,28 @@ function startMission(def){
   playerJet.position.y=900;player.prevPosition.copy(playerJet.position);
   player.throttle=.6;player.velocity.set(0,0,-commandedSpeed()).applyQuaternion(playerJet.quaternion);
   if(def.ally){const p=findSea(0,0,500),m=craft('ally');placeShip(m,p);scene.add(m);mission.ally={mesh:m,hurt:m.hurt,alive:true,hp:100,hpMax:100,name:def.ally,woundT:0,velocity:new THREE.Vector3()}}
-  say(def.name,def.phases[0].say,3.2)}
+  spawnMissionProps(def.setpiece);
+  say(def.name,def.phases[0].say,3.2);
+  if(def.phases[0].radio)radioSay(def.phases[0].radio,8)}
 // The banner: a title and a line under it.
 let bannerSub='';
 function say(title,sub,t){waveDisplayText=title;bannerSub=sub;waveDisplayTimer=t}
 function nextPhase(){
   const m=mission,ph=m.def.phases[++m.phase],wc=getWaveConfig(ph.level);m.state='fight';m.delay=0;m.queue.length=0;
+  if(m.phase>0&&ph.radio)radioSay(ph.radio,8);
   // Bombers come in line abreast from 12 km out, somewhere ahead of the player, their escort with them.
   const a=Math.atan2(_fwd.x,_fwd.z)+(Math.random()-.5)*1.4,from=m.ally?m.ally.mesh.position:playerJet.position,raiders=Object.keys(ph.foes).reduce((n,k)=>n+(ENEMY_TYPES[k].raid?ph.foes[k]:0),0);
   const dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a)),across=new THREE.Vector3(dir.z,0,-dir.x);let k=0;
+  const taken=[];
   for(const kind in ph.foes)for(let i=0;i<ph.foes[kind];i++){let at=null;const type=ENEMY_TYPES[kind];
     if(type.raid)at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(raiders-1)/2)*330).setY(1000+Math.random()*250);
+    else if(type.ground){at=findLand(playerJet.position.x+_fwd.x*2600,playerJet.position.z+_fwd.z*2600,900,6500,taken);taken.push(at)}
+    else if(type.boss)at=from.clone().addScaledVector(dir,4000).addScaledVector(across,(i-.5)*400).setY(1580);
+    else if(type.ecm)at=from.clone().addScaledVector(dir,3600).addScaledVector(across,(i-.5)*800).setY(1850);
+    else if(type.ship){const off=taken.length*700;
+      at=findSea(playerJet.position.x+_fwd.x*(4200+off)+across.x*(i*650),playerJet.position.z+_fwd.z*(4200+off)+across.z*(i*650),0)||findSea(0,0,500+off);
+      if(at)taken.push(at)}
     else if(raiders)at=from.clone().addScaledVector(dir,BOMBER_FROM-900).addScaledVector(across,(i-.5)*500).setY(1500+i*120);
-    else if(type.ship)at=findSea(playerJet.position.x+_fwd.x*4200,playerJet.position.z+_fwd.z*4200,0)||findSea(0,0,500);   // inland, with no sea in reach: the strait the mission began over
     m.queue.push({kind,wc,at})}
 }
 const BOMBER_FROM=12000;
@@ -6173,8 +6726,10 @@ function missionSpawn(s){
   const e=spawnEnemy(s.wc,s.kind,s.at);if(!e)return false;
   if(e.type.raid){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
     e.baseSpeed=e.currentSpeed=e.speedCmd=BOMBER_SPEED;_eLook.lookAt(s.at,e.goal,_axisY);e.mesh.quaternion.setFromRotationMatrix(_eLook)}
+  if((e.type.ecm&&!e.type.ground)||e.type.boss){e.orbitCenter=(mission&&mission.ally?mission.ally.mesh.position:playerJet.position).clone();e.orbitAngle=Math.atan2(s.at.z-e.orbitCenter.z,s.at.x-e.orbitCenter.x);e.orbitR=e.type.boss?2300:2600;e.cruise=s.at.y;e.baseSpeed=e.currentSpeed=e.speedCmd=e.type.boss?155:165}
   if(e.type.ship)placeShip(e.mesh,s.at);
-  e.prevPosition.copy(e.mesh.position);if(e.type.raid)layApproach(e);return true}
+  if(e.type.ground){e.mesh.position.set(s.at.x,getGroundHeight(s.at.x,s.at.z),s.at.z);e.mesh.quaternion.setFromAxisAngle(_axisY,Math.random()*Math.PI*2)}
+  e.prevPosition.copy(e.mesh.position);if(e.type.raid||(e.type.ecm&&!e.type.ground)||e.type.boss)layApproach(e);return true}
 function resupply(){player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=plane.missiles;player.flares=plane.flares}
 const REARM=14;
 function runMission(dt){
@@ -6183,7 +6738,24 @@ function runMission(dt){
   // player with nothing but the gun for as long as it lasts: an all but empty rack gets a missile
   // back every REARM seconds.
   if(player.missileAmmo<2){if((m.rearm+=dt)>=REARM){m.rearm=0;player.missileAmmo++}}else m.rearm=0;
-  if(m.ally){if(m.ally.alive&&insideShip(m.ally.mesh))player.hp=0;m.ally.mesh.position.y=WATER_LEVEL+.35*Math.sin(gameTime*.7)}
+  if(m.ally){
+    if(m.ally.alive&&insideShip(m.ally.mesh))player.hp=0;
+    m.ally.mesh.position.y=WATER_LEVEL+.35*Math.sin(gameTime*.7);
+    // Visual-only defensive CIWS tracer fire from Resolute skyward toward approaching bombers.
+    if(m.ally.alive){
+      m.ciwsCd=(m.ciwsCd||0)-dt;
+      if(m.ciwsCd<=0){
+        let tgt=null,best=3400*3400;
+        for(let i=0;i<enemies.length;i++){const x=enemies[i];if(!x.alive||!x.type.raid)continue;const d2=x.mesh.position.distanceToSquared(m.ally.mesh.position);if(d2<best){best=d2;tgt=x}}
+        if(tgt){
+          m.ciwsCd=.09;if(++m.ciwsN>6){m.ciwsN=0;m.ciwsCd=1.1+Math.random()*.7}
+          _bmT.set(0,26,-38).applyQuaternion(m.ally.mesh.quaternion).add(m.ally.mesh.position);
+          _bmD.subVectors(tgt.mesh.position,_bmT).normalize();
+          _bmD.x+=(Math.random()-.5)*.09;_bmD.y+=(Math.random()-.5)*.09;_bmD.z+=(Math.random()-.5)*.09;_bmD.normalize();
+          const tr=spawnP(emitters.muzzle,_bmT,_xDir.copy(_bmD).multiplyScalar(680),1.4,0xffe48a,3.8);
+          if(tr){tr.color.multiplyScalar(3.2);tr.grow=0;tr.hold=2}
+          const mf=spawnP(emitters.muzzle,_bmT,_xStill,.06,0xffcc60,7);if(mf){mf.color.multiplyScalar(2.6);mf.grow=0;mf.hold=2}
+        }else m.ciwsCd=.5}}}
   if(m.state==='fight'){
     if(m.queue.length&&(m.delay-=dt)<=0&&missionSpawn(m.queue[0])){m.queue.shift();m.delay=.35}
     if(!m.queue.length&&!enemies.length&&!missilePool.some(k=>k.userData.active&&k.userData.isEnemy&&k.userData.tracking&&k.userData.target===m.ally&&m.ally)){
@@ -6203,7 +6775,8 @@ function missionMedal(){return 1+(mission.time<=mission.def.par?1:0)+((mission.a
 
 const _eToP=new THREE.Vector3(),_eToPN=new THREE.Vector3(),_eRight=new THREE.Vector3(),_eTmpA=new THREE.Vector3(),_eTmpB=new THREE.Vector3(),_eTmpC=new THREE.Vector3(),_ePRight=new THREE.Vector3();
 function updateEnemies(dt){
-  runTimers(dt);updateHulks(dt);
+  runTimers(dt);updateHulks(dt);updateMissionProps(dt);
+  if(radioTimer>0)radioTimer=Math.max(0,radioTimer-dt);
   if(mission)runMission(dt);else{
   // Wave management
   if(waveState==='intermission'){waveTimer-=dt;if(waveTimer<=0)startWave(waveNumber);return}
@@ -6219,9 +6792,11 @@ function updateEnemies(dt){
     if(dist>1e-4)_eToPN.copy(_eToP).divideScalar(dist);else _eToPN.set(0,0,-1);
     _eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
     const facingPlayer=_eFwd.dot(_eToPN);
+    // Spin radar rotodomes & phased-array search dishes.
+    if(e.hurt.spinners&&e.hurt.spinners.length)for(const sp of e.hurt.spinners)sp.rotation.y+=sp.userData.spinY*dt;
     // Supersonic close-pass air crack when a fast enemy zips right past the player.
     e.flybyCd=Math.max(0,(e.flybyCd||0)-dt);
-    if(!e.type.ship&&dist<130&&e.flybyCd<=0){
+    if(!e.type.ship&&!e.type.ground&&dist<130&&e.flybyCd<=0){
       const relSpd=_eTmpA.subVectors(e.velocity,player.velocity).length();
       if(relSpd>160){snd.flybyCrack(e.mesh.position,e.velocity,THREE.MathUtils.clamp((130-dist)/100,.35,1));e.flybyCd=3.5}}
 
@@ -6305,8 +6880,8 @@ function updateEnemies(dt){
         _eMuzzle.copy(e.mesh.position).addScaledVector(_eFwd,12);spawnBullet(_eMuzzle,_eTmpA,bs,true);snd.enemyGun(e,_eMuzzle,e.velocity);
         if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=(1.5+Math.random()*2*(1-e.aggression))*DIFF().pace;e.burstCount=0}
       }
-      const ms=type.msl;
-      if(e.aggression>ms.nerve&&dist<ms.max&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
+      const ms=type.msl,ecmMul=awacsActive()?1.15:1;
+      if(e.aggression>ms.nerve&&dist<ms.max*plane.stealth*ecmMul&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
         _eTmpA.copy(e.mesh.position).addScaledVector(_eFwd,12);
         _eTmpB.copy(_eFwd).multiplyScalar(e.currentSpeed);
         const launched=spawnMissile(_eTmpA,_eFwd,_eTmpB,{mesh:playerJet,alive:!gameOver},true);
@@ -6366,21 +6941,95 @@ function flyBomber(e,dt,dist,toPN){
 }
 // A frigate: slow ahead while the water lasts, guns inside 1,200 m, and a missile every eight to
 // thirteen seconds at anything from 900 m to 4 km, up off the deck and over.
-const FRIGATE_SPEED=6;
+const FRIGATE_SPEED=6,CRUISER_SPEED=5;
 function sailShip(e,dt,dist,toPN){
   const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
   const way=getGroundHeight(p.x+_eFwd.x*260,p.z+_eFwd.z*260)<=WATER_LEVEL;e.velocity.copy(_eFwd).multiplyScalar(way?FRIGATE_SPEED:0);p.addScaledVector(e.velocity,dt);
   p.y=WATER_LEVEL+.35*Math.sin(gameTime*.7+p.x);
-  if(insideShip(e.mesh))player.hp=0;
+  if(insideShip(e.mesh,e.type))player.hp=0;
   turret(e,dist,toPN,1200,.075,true,0,26);
   if(e.missileCooldown<=0&&dist>900&&dist<4000&&playerJet.position.y>40){
     _bmT.set(0,24,-42).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.75).setY(Math.max(toPN.y,0)+.8).normalize();
     const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
     if(m){e.missileCooldown=(8+Math.random()*5)*DIFF().pace;m.userData.maxSpeed+=140;m.userData.trackEnergy=1.5;snd.missileLaunch(m)}else e.missileCooldown=1}
 }
+// Heavy 260m Aegis cruiser: dual naval AA turrets + paired high-altitude SAM salvos (>55m).
+function sailCruiser(e,dt,dist,toPN){
+  const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
+  const way=getGroundHeight(p.x+_eFwd.x*320,p.z+_eFwd.z*320)<=WATER_LEVEL;e.velocity.copy(_eFwd).multiplyScalar(way?CRUISER_SPEED:0);p.addScaledVector(e.velocity,dt);
+  p.y=WATER_LEVEL+.25*Math.sin(gameTime*.55+p.x);
+  if(insideShip(e.mesh,e.type))player.hp=0;
+  turret(e,dist,toPN,1400,.07,true,50,24,.95);
+  if(e.missileCooldown<=0&&dist>850&&dist<4600&&playerJet.position.y>55){
+    _bmT.set(0,28,-66).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.7).setY(Math.max(toPN.y,0)+.85).normalize();
+    const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
+    if(m){m.userData.maxSpeed+=155;m.userData.trackEnergy=1.6;snd.missileLaunch(m);
+      if(!e.paired){e.paired=true;e.missileCooldown=1.0}
+      else{e.paired=false;e.missileCooldown=(8.5+Math.random()*4.5)*DIFF().pace}}else e.missileCooldown=1}
+}
+// AWACS command plane: orbits high over the battle area; losing its rotodome kills enemy ECM.
+function flyAwacs(e,dt,dist,toPN){
+  const c=e.orbitCenter||(e.orbitCenter=playerJet.position.clone());
+  e.orbitAngle=(e.orbitAngle||0)+dt*.06;
+  const r=e.orbitR||2600;
+  _bmT.set(c.x+Math.cos(e.orbitAngle)*r,e.cruise||1850,c.z+Math.sin(e.orbitAngle)*r);
+  e.speedCmd=165;flyEnemy(e,_bmT,dt,.45);
+  if(!e.domeAlert&&e.hurt.lost.has('dome')){e.domeAlert=true;radioSay('OVERLORD: AWACS rotodome knocked out! ECM jamming is offline.',6)}
+}
+// Fortified hilltop SAM battery: fires sky-arcing missiles when the player rises above the ridge mask.
+function actSam(e,dt,dist,toPN){
+  const p=e.mesh.position;e.velocity.set(0,0,0);
+  if(playerJet.position.distanceToSquared(p)<900)player.hp=0;
+  turret(e,dist,toPN,850,.1,true,0,14,1.6);
+  const clear=playerJet.position.y>p.y+35&&missileTerrainHitTime(_bmT.set(p.x,p.y+18,p.z),playerJet.position)===Infinity;
+  if(e.missileCooldown<=0&&dist>600&&dist<3800&&clear&&!e.hurt.lost.has('launcher')){
+    _bmT.set(9.5,16,-3.5).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.65).setY(Math.max(toPN.y,0)+.9).normalize();
+    const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
+    if(m){e.missileCooldown=(7.5+Math.random()*4.5)*DIFF().pace;m.userData.maxSpeed+=145;m.userData.trackEnergy=1.55;snd.missileLaunch(m)}else e.missileCooldown=1}
+}
+// Offshore fuel & radar rig: stationary fortress on open sea with CIWS flak & flickering gas flare.
+function actRig(e,dt,dist,toPN){
+  const p=e.mesh.position;e.velocity.set(0,0,0);p.y=WATER_LEVEL;
+  if(insideShip(e.mesh,e.type))player.hp=0;
+  turret(e,dist,toPN,1350,.085,true,0,42,1.0);
+  if(!e.hurt.lost.has('tanks')&&Math.random()<smoothT(10,dt)){
+    _bmT.set(-53,55,-18).applyQuaternion(e.mesh.quaternion).add(p);
+    const sp=spawnP(emitters.wound,_bmT,_xDir.set((Math.random()-.5)*4,14+Math.random()*6,(Math.random()-.5)*4),2.4+Math.random()*1.4,0x2a2420,4.5+Math.random()*3,'smoke');
+    if(sp){sp.alpha=.42;sp.grow=2.0;sp.drag=.6;sp.lift=5;sp.wear=.75}}
+}
+// Coastal early-warning radar & comms complex: jams/boosts BVR grid until its spinning dish is wrecked.
+function actRadar(e,dt,dist,toPN){
+  const p=e.mesh.position;e.velocity.set(0,0,0);
+  if(playerJet.position.distanceToSquared(p)<1050)player.hp=0;
+  turret(e,dist,toPN,900,.11,true,0,15,1.5);
+  if(!e.dishAlert&&e.hurt.lost.has('dish')){e.dishAlert=true;radioSay('OVERLORD: Radar parabolic dish blown off! Enemy BVR jamming offline.',6)}
+}
+// 165 m flying-wing Aerial Arsenal Fortress: steady high boss orbit, dual dorsal flak turrets, paired heavy missiles.
+function flyArsenal(e,dt,dist,toPN){
+  const c=e.orbitCenter||(e.orbitCenter=playerJet.position.clone());
+  e.orbitAngle=(e.orbitAngle||0)+dt*.052;
+  const r=e.orbitR||2300;
+  _bmT.set(c.x+Math.cos(e.orbitAngle)*r,e.cruise||1580,c.z+Math.sin(e.orbitAngle)*r);
+  e.speedCmd=155;flyEnemy(e,_bmT,dt,.38);
+  const hasTurret=!e.hurt.lost.has('turretL')||!e.hurt.lost.has('turretR');
+  turret(e,dist,toPN,1350,.085,hasTurret,6,11,.9);
+  if(e.missileCooldown<=0&&dist>750&&dist<3800){
+    const s=(e.missileSide=(e.missileSide||1)*-1);
+    _bmT.set(s*24,-4,-14).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
+    const m=spawnMissile(_bmT,toPN.clone(),e.velocity,{mesh:playerJet,alive:!gameOver},true);
+    if(m){m.userData.maxSpeed+=110;m.userData.trackEnergy=1.4;snd.missileLaunch(m);
+      if(!e.paired){e.paired=true;e.missileCooldown=1.1}
+      else{e.paired=false;e.missileCooldown=(8.5+Math.random()*4)*DIFF().pace}}else e.missileCooldown=1}
+  if(!e.spineAlert&&e.hurt.lost.has('spine')){e.spineAlert=true;radioSay('OVERLORD: Arsenal command spine shattered — keep pouring fire into her wings!',6)}
+}
 // Whether the player's jet is in the hull or the upper works.
-function insideShip(mesh){if(playerJet.position.distanceToSquared(mesh.position)>14400)return false;
-  const p=mesh.worldToLocal(_bmT.copy(playerJet.position));return Math.abs(p.x)<16&&Math.abs(p.z)<96&&p.y<(p.z>-32&&p.z<56?26:13)||Math.abs(p.x)<9&&Math.abs(p.z+8)<9&&p.y<50}
+function insideShip(mesh,type){
+  if(type&&type.static){const d=playerJet.position.distanceTo(mesh.position);return d<50&&playerJet.position.y<78}
+  const maxR=type&&type.half>90?135:98;
+  if(playerJet.position.distanceToSquared(mesh.position)>(maxR+24)*(maxR+24))return false;
+  const p=mesh.worldToLocal(_bmT.copy(playerJet.position));
+  if(type&&type.half>90)return Math.abs(p.x)<19&&Math.abs(p.z)<130&&p.y<(p.z>-48&&p.z<64?36:16)||Math.abs(p.x)<11&&Math.abs(p.z+22)<11&&p.y<64;
+  return Math.abs(p.x)<16&&Math.abs(p.z)<96&&p.y<(p.z>-32&&p.z<56?26:13)||Math.abs(p.x)<9&&Math.abs(p.z+8)<9&&p.y<50}
 // A turret: bursts of aimed rounds at the player inside `range`, `spread` radians or so off,
 // while `can` holds. aft and up: where on the aircraft or ship it is. rest: the least pause
 // between bursts (three bombers in company fire three times as much).
@@ -6388,7 +7037,7 @@ function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
   if(!can||dist>range||e.fireCooldown>0)return;
   e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
   _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
-  aimAtPlayer(_bmD,_bmT,420,1,spread);spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
+  aimAtPlayer(_bmD,_bmT,420,1,spread*(2-plane.stealth));spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
   const mf=spawnP(emitters.muzzle,_bmT,_xStill,.06,0xffcc70,e.type.ship?6:3);if(mf){mf.color.multiplyScalar(3);mf.carry.copy(e.velocity);mf.grow=0;mf.hold=3}
 }
 // The direction from `from` that meets the player with a round at `speed`, `lead` of the way (1 is
@@ -6440,7 +7089,7 @@ function showDamage(a,h,vel,f,down,dt,look){
 // and its plume go dark, and smoke pours and flame streams from it, more of it the fewer are left.
 const ENGINE_DEAD_HP=45,_deadAt=new THREE.Vector3(),_deadVel=new THREE.Vector3();
 function updateDamage(dt){
-  for(const e of enemies)if(e.alive)showDamage(e,e.hurt,e.velocity,e.hp/e.hpMax,e.hpMax-e.hp,dt,e.type.ship?WOUND_SHIP:e.type.big?WOUND_BIG:WOUND_ENEMY);
+  for(const e of enemies)if(e.alive)showDamage(e,e.hurt,e.velocity,e.hp/e.hpMax,e.hpMax-e.hp,dt,e.type.ship||e.type.ground?WOUND_SHIP:e.type.big?WOUND_BIG:WOUND_ENEMY);
   const s=mission&&mission.ally;if(s&&s.alive)showDamage(s,s.hurt,NO_CARRY,s.hp/s.hpMax,s.hpMax-s.hp,dt,WOUND_SHIP);
   const h=jetHurt,hp=player.hp,q=playerJet.quaternion;
   if(player.onGround&&hp>0)h.hit(_deadAt.set((Math.random()-.5)*8,-6,(Math.random()-.5)*20).applyQuaternion(q).add(playerJet.position),_deadVel.set(0,1,0).applyQuaternion(q),250*dt);
@@ -6451,12 +7100,20 @@ function updateDamage(dt){
 
 function killEnemy(e,sv){e.alive=false;
   // Its trail tapers off where it blew up; left alone it would hang there with a square end.
-  if(!e.type.ship)layContrail(e.contrail,e.mesh.position,_trailDir.set(0,0,-1).applyQuaternion(e.mesh.quaternion),0,contrailNow,0);
-  const big=e.type.big;spawnExplosion(e.mesh.position,big?95:sv>100?55:45,emitters.explosion,e.velocity);
-  if(big)blowUp(e.mesh,e.type.ship?NO_CARRY:e.velocity,e.type.half,3);if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);sv=Math.round(sv*e.type.worth*DIFF().worth);
-  shakeFrom(e.mesh.position,1);
+  if(!e.type.ship&&!e.type.ground)layContrail(e.contrail,e.mesh.position,_trailDir.set(0,0,-1).applyQuaternion(e.mesh.quaternion),0,contrailNow,0);
+  const big=e.type.big;spawnExplosion(e.mesh.position,e.type.boss?120:big?95:sv>100?55:45,emitters.explosion,e.velocity);
+  if(big)blowUp(e.mesh,e.type.ship||e.type.ground?NO_CARRY:e.velocity,e.type.half||28,e.type.boss?8:e.type.craft==='cruiser'||e.type.craft==='rig'?6:3);
+  if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);sv=Math.round(sv*e.type.worth*DIFF().worth);
+  shakeFrom(e.mesh.position,e.type.boss?1.5:1);
   snd.explosion(e.mesh.position);snd.hitMarker();
   if(!e.type.ship)scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
+  if(mission){
+    if(e.type.boss)radioSay('OVERLORD: Splash the Arsenal Fortress! Massive breakup across the sky!',7);
+    else if(e.type.craft==='awacs')radioSay('OVERLORD: Splash enemy AWACS! Seeker clarity restored.',5);
+    else if(e.type.craft==='radar')radioSay('OVERLORD: Coastal radar array destroyed — their BVR grid is blind!',5);
+    else if(e.type.craft==='cruiser')radioSay('OVERLORD: Flagship cruiser is going down! Outstanding strike.',6);
+    else if(e.type.craft==='rig')radioSay('OVERLORD: Offshore fuel rig destroyed — massive secondary blasts!',5);
+    else if(e.type.ground)radioSay('OVERLORD: SAM battery neutralized. Airspace clear of ridge fire.',5)}
   score+=sv;kills++;const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,plane.missiles);
   addKillNotification(sv,player.missileAmmo-ammo,e.type);fovPulse=.3;
   waveKilled++;
@@ -6518,7 +7175,7 @@ function updateMissiles(dt){
     // Drain tracking energy based on turn angle - sharp turns drain faster
     u.trackEnergy-=offAngle*dt*1.2;
     if(u.trackEnergy<=0||offAngle>1.2){u.tracking=false}// lost lock - flies straight
-    else{const spd=u.vel.length(),turnRate=smoothT(2.2+motor*1.8,dt);
+    else{const spd=u.vel.length(),turnRate=smoothT((2.2+motor*1.8)*(u.turnScale||1),dt);
       u.vel.lerp(_mslToT.multiplyScalar(spd),turnRate).normalize().multiplyScalar(spd)}
   }
   _tmpV1.copy(m.position).add(u.vel);m.lookAt(_tmpV1);
@@ -6530,7 +7187,7 @@ function updateMissiles(dt){
     for(const e of enemies){if(!e.alive)continue;const hitTime=sweptEnemyHitTime(_missileStepStart,m.position,e,e.type.blast);
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
-      hitEnemy.hp-=50;hitEnemy.wasHit=true;hitEnemy.hurt.hit(m.position,_rndB.subVectors(u.vel,hitEnemy.velocity),50);hitEnemy.hurt.blown=true;u.active=false;m.visible=false;
+      const dmg=u.dmg||50;hitEnemy.hp-=dmg;hitEnemy.wasHit=true;hitEnemy.hurt.hit(m.position,_rndB.subVectors(u.vel,hitEnemy.velocity),dmg);hitEnemy.hurt.blown=true;u.active=false;m.visible=false;
       if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
   if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){
@@ -6609,7 +7266,7 @@ function updateContrails(dt){
   contrailNow+=dt;cMat.uniforms.uNow.value=contrailNow;
   trailBehind(playerContrail,playerJet,WOUND_PLAYER.aft,false);
   // One on fire makes black smoke and no contrail, so the two do not run side by side.
-  for(const e of enemies)if(e.alive&&!e.type.ship)trailBehind(e.contrail,e.mesh,trailAft(e),e.hurt.stage>2);
+  for(const e of enemies)if(e.alive&&!e.type.ship&&!e.type.ground)trailBehind(e.contrail,e.mesh,trailAft(e),e.hurt.stage>2);
   const n=contrailLaid-contrailSent;if(!n)return;
   contrailData.clearUpdateRanges();contrailData.needsUpdate=true;
   cGeo.instanceCount=Math.min(contrailLaid,CONTRAIL_SEGMENTS);
@@ -6947,10 +7604,13 @@ function bannerExtent(){if(_bn.t===waveDisplayText&&_bn.n===waveTotal&&_bn.s===b
 const OBJ_W=262,_obj={x:0,y:0,w:0,h:0,k:1};
 function objectiveBox(w,h){const o=_obj;o.k=hudPanelScale(w,h);o.w=OBJ_W*o.k;o.h=(mission.ally?82:44)*o.k;o.x=HUD_MX;o.y=HUD_MX+o.w>w/2-159?46:HUD_MY;return o}
 function objectiveText(){const m=mission;return m.phase<0?m.def.phases[0].say:m.state==='rest'?'AREA CLEAR':m.state==='won'?'MISSION COMPLETE':m.def.phases[m.phase].say}
-function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally;
-  hud.save();hud.translate(o.x,o.y);hud.scale(o.k,o.k);hud.fillStyle=HUD_SCRIM;hud.fillRect(0,0,OBJ_W,o.h/o.k);
-  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText(m.def.name,10,17);hud.textAlign='right';hud.fillText(`${Math.max(m.phase,0)+1}/${m.def.phases.length}`,OBJ_W-10,17);hud.textAlign='left';
-  hud.fillStyle=HUD_TXT;hud.fillText(objectiveText(),10,35);
+function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally,ecm=awacsActive(),hasR=radioTimer>0&&radioMsg;
+  hud.save();hud.translate(o.x,o.y);hud.scale(o.k,o.k);
+  hud.fillStyle=HUD_SCRIM;hud.fillRect(0,0,OBJ_W,o.h/o.k);
+  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText(m.def.name,10,17);
+  hud.textAlign='right';hud.fillStyle=ecm?HUD_WARN:HUD_DIM;hud.fillText(`${ecm?'ECM  ':''}${Math.max(m.phase,0)+1}/${m.def.phases.length}`,OBJ_W-10,17);hud.textAlign='left';
+  if(hasR){hud.font=HF[10];hud.fillStyle='#9fe8ff';hud.fillText(radioMsg,10,35,OBJ_W-20);hud.font=HF[12]}
+  else{hud.fillStyle=HUD_TXT;hud.fillText(objectiveText(),10,35,OBJ_W-20)}
   if(a){hud.fillStyle=HUD_ALLY;hud.fillText(a.name,10,55);hud.fillStyle=HUD_FAINT;hud.fillRect(92,46,OBJ_W-102,8);
     hud.fillStyle=a.hp>60?HUD_OK:a.hp>20?HUD_WARN:HUD_BAD;hud.fillRect(92,46,(OBJ_W-102)*a.hp/100,8);
     let near=Infinity;for(const e of enemies)if(e.alive&&e.type.raid&&!e.dropped)near=Math.min(near,e.mesh.position.distanceTo(a.mesh.position));
@@ -6967,7 +7627,8 @@ function drawMarkers(w,h,boxed){
     if(names.some(n=>Math.abs(n[0]-p.x)<n[2]+hw&&Math.abs(n[1]-p.y)<14))return;names.push([p.x,p.y,hw]);
     hud.font=HF[12];hud.textAlign='center';hud.fillText(t,p.x,p.y-13);hud.textAlign='left'};
   if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
-  for(const e of enemies)if(e.alive&&e!==boxed&&e.type.mark)mark(e.mesh.position,'#ff8800',e.type.name,e.type.ship?60:0)}
+  if(activeCarrier)mark(activeCarrier.mesh.position,HUD_ALLY,'VANGUARD',54);
+  for(const e of enemies)if(e.alive&&e!==boxed&&e.type.mark)mark(e.mesh.position,e.type.boss?'#ff3b5c':'#ff8800',e.type.name,e.type.ship?60:e.type.ground?32:0)}
 // The flight symbols of the cockpit view, on the HUD's glass (hudToGlass puts them there). They
 // are laid out for a head held straight, about the middle of the window, in units of f, the
 // screen's pixels per unit of tangent, so they keep their place on the glass at any window size: the
@@ -6993,8 +7654,8 @@ function drawGlass(nk,f,hdg,pitch,gs){
   // No letter is under 12 px, so in a small window the rows stand further apart than the glass's scale.
   const k=f/514,fs=n=>Math.max(12,Math.round(n*k)),px=n=>`bold ${fs(n)}px ${HUD_FACE}`,az=Math.atan2(_fwd.x,-_fwd.z),W=hudW/2,H=hudH/2;
   const seen=()=>{_gl.transformDirection(camera.matrixWorldInverse);return _gl.z<-.2},at=(e,a)=>{_gl.set(Math.cos(e)*Math.sin(az+a),Math.sin(e),-Math.cos(e)*Math.cos(az+a));return seen()};
-  const X=()=>W+f*_gl.x/-_gl.z,Y=()=>H-f*_gl.y/-_gl.z;
-  hud.strokeStyle=hud.fillStyle=GLASS_GREEN;hud.lineWidth=Math.max(1.4,1.5*k);hud.font=px(14);hud.textBaseline='middle';
+  const X=()=>W+f*_gl.x/-_gl.z,Y=()=>H-f*_gl.y/-_gl.z,gc=plane.hudColor||GLASS_GREEN;
+  hud.strokeStyle=hud.fillStyle=gc;hud.lineWidth=Math.max(1.4,1.5*k);hud.font=px(14);hud.textBaseline='middle';
   const hy=H-.262*f,hs=6.2*k,p0=Math.round(pitch/RAD/5)*5;
   // The ladder keeps out of the heading's place.
   hud.save();hud.beginPath();hud.rect(0,0,W*2,H*2);if(glassAt(W,hy,f)){hud.rect(W-108*k,hy-4*k,216*k,35*k);hud.setTransform(hudDpr,0,0,hudDpr,0,0)}hud.clip('evenodd');
@@ -7020,15 +7681,15 @@ function drawGlass(nk,f,hdg,pitch,gs){
   const row=(t,x,y,right)=>{hud.textAlign=right?'right':'left';glassText(t,x,y)};
   if(glassAt(xl+28*k,H+10*k,f)){hud.font=big;row(String(Math.round(v*1.94384)).padStart(4),xl+3*k,H,false);hud.beginPath();hud.rect(xl,H-13*k,55*k,25*k);glassStroke();
     hud.font=small;row('KTS',xl,H-r0,false);row(`M${(v/SPEED_OF_SOUND).toFixed(2)}`,xl,H+r1,false);
-    hud.fillStyle=gForce>5?HUD_BAD:gForce>3?HUD_WARN:GLASS_GREEN;row(`G${gForce.toFixed(1)}`,xl,H+r2,false);hud.fillStyle=GLASS_GREEN;nk=glassKeep(nk,xl-1,H-r0-sp*.6,xl+Math.max(56*k,wide(5)),H+r2+sp*.6)}
+    hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:gc;row(`G${gForce.toFixed(1)}`,xl,H+r2,false);hud.fillStyle=gc;nk=glassKeep(nk,xl-1,H-r0-sp*.6,xl+Math.max(56*k,wide(5)),H+r2+sp*.6)}
   if(glassAt(xr-33*k,H+10*k,f)){hud.font=big;row(String(Math.round(playerJet.position.y)).padStart(5),xr-3*k,H,true);hud.beginPath();hud.rect(xr-66*k,H-13*k,66*k,25*k);glassStroke();
     hud.font=small;row('ALT m',xr,H-r0,true);row(`THR${String(Math.round(player.throttle*100)).padStart(4)}`,xr,H+r1,true);
     if(gs.target)row(`RNG${String(Math.round(gs.range)).padStart(5)}`,xr,H+r2,true);nk=glassKeep(nk,xr-Math.max(67*k,wide(gs.target?8:7)),H-r0-sp*.6,xr+1,H+(gs.target?r2:r1)+sp*.6)}
   // The rack and the flares along the bottom, and the seeker between them while it is on.
   const yb=H+.190*f,xb=.352*f,empty=player.missileAmmo<=0,sk=seekerLine();
-  if(glassAt(W-xb+28*k,yb,f)){hud.fillStyle=empty?sk[1]:GLASS_GREEN;const t=`MSL ${player.missileAmmo}`;row(t,W-xb,yb,false);nk=glassKeep(nk,W-xb-1,yb-sp*.6,W-xb+wide(t.length),yb+sp*.6)}
-  if(glassAt(W+xb-24*k,yb,f)){hud.fillStyle=player.flares>0?GLASS_GREEN:HUD_BAD;const t=`FLR ${player.flares}`;row(t,W+xb,yb,true);nk=glassKeep(nk,W+xb-wide(t.length),yb-sp*.6,W+xb+1,yb+sp*.6)}
-  if((seekerState||(empty&&rackEmptyFlash>0))&&glassAt(W,yb,f)){hud.fillStyle=sk[1]===HUD_TXT?GLASS_GREEN:sk[1];hud.textAlign='center';glassText(sk[0],W,yb);const q=wide(sk[0].length)/2;nk=glassKeep(nk,W-q,yb-sp*.6,W+q,yb+sp*.6)}
+  if(glassAt(W-xb+28*k,yb,f)){hud.fillStyle=empty?sk[1]:gc;const t=`MSL ${player.missileAmmo}`;row(t,W-xb,yb,false);nk=glassKeep(nk,W-xb-1,yb-sp*.6,W-xb+wide(t.length),yb+sp*.6)}
+  if(glassAt(W+xb-24*k,yb,f)){hud.fillStyle=player.flares>0?gc:HUD_BAD;const t=`FLR ${player.flares}`;row(t,W+xb,yb,true);nk=glassKeep(nk,W+xb-wide(t.length),yb-sp*.6,W+xb+1,yb+sp*.6)}
+  if((seekerState||(empty&&rackEmptyFlash>0))&&glassAt(W,yb,f)){hud.fillStyle=sk[1]===HUD_TXT?gc:sk[1];hud.textAlign='center';glassText(sk[0],W,yb);const q=wide(sk[0].length)/2;nk=glassKeep(nk,W-q,yb-sp*.6,W+q,yb+sp*.6)}
   hud.restore();
   // The guns' cue, in a word, under the cross.
   if(gs.cue&&gs.crossOn&&gameTime%.24<.16&&nk<IND_KEEP_MAX){const {x,y}=gs.cross,t=y+Math.max(gs.ring,3)+17,o=nk*4;hud.font=px(16);hud.fillStyle='#ff3333';hud.textAlign='center';hud.textBaseline='top';glassText('SHOOT',x,t);
@@ -7059,14 +7720,15 @@ function drawDisplays(){
   // 625 px high and 20 px at 720p, the size the corner panels were playtested up to.
   const page=i=>g.setTransform(P/160,0,0,P/160,i*P,0);
   const marks=(n,of,x,y,w,h,c)=>{const step=w/Math.max(of,8);for(let i=0;i<of;i++){g.fillStyle=i<n?c:'#12302a';g.fillRect(x+i*step,y,step*.76,h)}};
-  const line=(l,v,y,c='#9ff')=>{g.font=`bold 19px ${HUD_FACE}`;g.textAlign='left';g.fillStyle='#4fb8a4';g.fillText(l,8,y);g.textAlign='right';g.fillStyle=c;g.fillText(v,152,y);g.textAlign='left'};
-  const bar=(y,r,c)=>{g.fillStyle='#0d211d';g.fillRect(8,y,144,10);g.fillStyle=c;g.fillRect(8,y,144*Math.max(0,Math.min(1,r)),10);g.lineWidth=1;g.strokeStyle='#2c7a68';g.strokeRect(8,y,144,10)};
+  const mfdC=plane.mfdColor||'#4fb8a4';
+  const line=(l,v,y,c='#9ff')=>{g.font=`bold 19px ${HUD_FACE}`;g.textAlign='left';g.fillStyle=mfdC;g.fillText(l,8,y);g.textAlign='right';g.fillStyle=c;g.fillText(v,152,y);g.textAlign='left'};
+  const bar=(y,r,c)=>{g.fillStyle='#0d211d';g.fillRect(8,y,144,10);g.fillStyle=c;g.fillRect(8,y,144*Math.max(0,Math.min(1,r)),10);g.lineWidth=1;g.strokeStyle=mfdC;g.strokeRect(8,y,144,10)};
   page(0);
-  const m=player.missileAmmo,fl=player.flares,sk=seekerLine(),burn=player.throttle>.8;
+  const m=player.missileAmmo,fl=player.flares,sk=seekerLine(),burn=player.throttle>plane.abAt;
   line('MSL',m?`${m}/${plane.missiles}`:'EMPTY',21,m?'#ff9a3a':HUD_BAD);marks(m,plane.missiles,8,28,144,9,'#ff9a3a');
   g.font=`bold 16px ${HUD_FACE}`;g.fillStyle=sk[1]===HUD_DIM?'#4a8f84':sk[1];g.fillText(sk[0].replace(/^(RIGHT BTN) TO/,'$1:'),8,55);
   line('FLARES',fl?`${fl}/${plane.flares}`:'EMPTY',86,fl?'#ffe07a':HUD_BAD);marks(fl,plane.flares,8,93,144,9,'#ffe07a');
-  line('THR',`${Math.round(player.throttle*100)}%`,131,burn?HUD_WARN:HUD_OK);bar(138,player.throttle,burn?HUD_WARN:HUD_OK);g.fillStyle='#d6f6ff';g.fillRect(8+144*.8,136,1,14);   // where the burner lights
+  line('THR',`${Math.round(player.throttle*100)}%`,131,burn?HUD_WARN:HUD_OK);bar(138,player.throttle,burn?HUD_WARN:HUD_OK);g.fillStyle='#d6f6ff';g.fillRect(8+144*plane.abAt,136,1,14);   // where the burner lights
   page(1);g.translate(80,80);drawRadar(g,0,0,75,1.5);
   page(2);const hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft();
   line('HULL',`${Math.round(hp*100)}%`,21,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);bar(28,hp,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);
@@ -7102,7 +7764,7 @@ function drawRadar(hud,rX,rY,rR,k=1){
   // Nose up, looking straight down: contacts are placed by the heading alone. They used to be
   // placed along the jet's own right and forward axes, so in a 90 degree bank, mid-turn, one
   // level with the jet and off to the side was drawn on the centre line.
-  const radarRange=3000;
+  const radarRange=plane.radarRange||3000;
   let fX=_fwd.x,fZ=_fwd.z;
   if(Math.hypot(fX,fZ)<.2){_hudV.set(0,_fwd.y>0?-1:1,0).applyQuaternion(playerJet.quaternion);fX=_hudV.x;fZ=_hudV.z}   // near vertical: by the canopy
   { const n=Math.hypot(fX,fZ)||1;fX/=n;fZ/=n }
@@ -7111,18 +7773,29 @@ function drawRadar(hud,rX,rY,rR,k=1){
   hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;
   for(let i=1;i<3;i++){hud.beginPath();hud.arc(rX,rY,rR*i/3,0,Math.PI*2);hud.stroke()}
   hud.beginPath();hud.moveTo(rX-rR,rY);hud.lineTo(rX+rR,rY);hud.moveTo(rX,rY-rR);hud.lineTo(rX,rY+rR);hud.stroke();
-  hud.fillStyle=HUD_DIM;hud.font=HF[k>1?16:10];hud.fillText('1',rX+3,rY+rR/3-3);hud.fillText('2 km',rX+3,rY+rR*2/3-3);
+  hud.fillStyle=HUD_DIM;hud.font=HF[k>1?16:10];
+  const r1=radarRange/3000,r2=r1*2,fmtR=v=>Number.isInteger(v)?String(v):v.toFixed(1);
+  hud.fillText(fmtR(r1),rX+3,rY+rR/3-3);hud.fillText(`${fmtR(r2)} km`,rX+3,rY+rR*2/3-3);
   // North is wherever it is from the nose: forward is up, right is (-fZ, fX).
   hud.textAlign='center';hud.fillText('N',rX-fX*(rR-9*k),rY+fZ*(rR-9*k)+3.5*k);hud.textAlign='left';
   hud.fillStyle=HUD_TXT;hud.beginPath();hud.moveTo(rX,rY-6*k);hud.lineTo(rX-4*k,rY+4*k);hud.lineTo(rX+4*k,rY+4*k);hud.closePath();hud.fill();
-  // Enemies: triangles pointing the way each is flying.
+  // Enemies: triangles for jets, hollow squares for ships/rigs, diamonds for SAMs/radars, ringed icons for AWACS & Arsenal boss.
   for(const e of enemies){if(!e.alive)continue;const px=e.mesh.position.x-playerJet.position.x,pz=e.mesh.position.z-playerJet.position.z;
     if(px*px+pz*pz>radarRange*radarRange)continue;
     const ex=rX+(pz*fX-px*fZ)/radarRange*rR,ey=rY-(px*fX+pz*fZ)/radarRange*rR;
-    _hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
-    hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
-    hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k);hud.lineTo(-3.2*k,3.2*k);hud.lineTo(3.2*k,3.2*k);hud.closePath();hud.fill();hud.restore();
+    if(e.type.ship){hud.strokeStyle=HUD_BAD;hud.lineWidth=1.5*k;hud.strokeRect(ex-3.8*k,ey-3.8*k,7.6*k,7.6*k)}
+    else if(e.type.ground){hud.fillStyle=e.type.ecm?'#ffd24a':'#ff9a3a';hud.beginPath();hud.moveTo(ex,ey-4.2*k);hud.lineTo(ex+4.2*k,ey);hud.lineTo(ex,ey+4.2*k);hud.lineTo(ex-4.2*k,ey);hud.closePath();hud.fill();
+      if(e.type.ecm){hud.strokeStyle='#ffd24a';hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,6.5*k,0,Math.PI*2);hud.stroke()}}
+    else{_hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
+      hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
+      const sc=e.type.boss?1.45:1;
+      hud.fillStyle=e.type.boss?'#ff3b5c':e.type.ecm?'#ffd24a':HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k*sc);hud.lineTo(-3.2*k*sc,3.2*k*sc);hud.lineTo(3.2*k*sc,3.2*k*sc);hud.closePath();hud.fill();hud.restore();
+      if(e.type.ecm||e.type.boss){hud.strokeStyle=e.type.boss?'#ff3b5c':'#ffd24a';hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,(e.type.boss?8:6.5)*k,0,Math.PI*2);hud.stroke()}}
     if(px*px+pz*pz<640000&&Math.sin(gameTime*8)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7*k,0,Math.PI*2);hud.stroke()}}
+  // Allied carrier Vanguard: elongated friendly hull icon, pinned to rim if outside range.
+  if(activeCarrier){const p=activeCarrier.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,q=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
+    const cx=rX+(pz*fX-px*fZ)*q,cy=rY-(px*fX+pz*fZ)*q;
+    hud.fillStyle=HUD_ALLY;hud.fillRect(cx-3*k,cy-5.5*k,6*k,11*k);hud.strokeStyle='#dff4ff';hud.lineWidth=1;hud.strokeRect(cx-3*k,cy-5.5*k,6*k,11*k)}
   // The ship we are guarding: a square, on the rim when she is further off.
   if(mission&&mission.ally&&mission.ally.alive){const p=mission.ally.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,q=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
     hud.fillStyle=HUD_ALLY;hud.fillRect(rX+(pz*fX-px*fZ)*q-3.5*k,rY-(px*fX+pz*fZ)*q-3.5*k,7*k,7*k)}
@@ -7179,7 +7852,7 @@ function drawHUD(){
     hud.strokeStyle=lc;hud.lineWidth=1;hud.setLineDash([3,4]);hud.beginPath();hud.moveTo(gs.box.x,gs.box.y);hud.lineTo(gs.lead.x,gs.lead.y);line();hud.setLineDash([]);
     hud.lineWidth=2;hud.shadowColor=lc;hud.shadowBlur=gs.inRange?6:0;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,6,0,Math.PI*2);line();
     hud.fillStyle=lc;hud.beginPath();hud.arc(gs.lead.x,gs.lead.y,1.5,0,Math.PI*2);hud.fill();hud.shadowBlur=0}
-  if(gs.crossOn){ const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':inside?GLASS_GREEN:'#00ffcc';
+  if(gs.crossOn){ const gx=gs.cross.x,gy=gs.cross.y,r=Math.max(gs.ring,3),cC=gs.cue?'#ff3333':inside?(plane.hudColor||GLASS_GREEN):'#00ffcc';
     hud.strokeStyle=cC;hud.lineWidth=gs.cue?2.5:1.5;hud.shadowColor=cC;hud.shadowBlur=gs.cue?10:6;
     hud.beginPath();hud.arc(gx,gy,r,0,Math.PI*2);line();
     hud.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){hud.moveTo(gx+dx*(r+4),gy+dy*(r+4));hud.lineTo(gx+dx*(r+16),gy+dy*(r+16))}line();
@@ -7205,7 +7878,12 @@ function drawHUD(){
       // The labels go on the side away from the lead marker, so they never cover it, and with no
       // marker (beyond GUN_RANGE), away from the lock diamond's own label, on its right.
       const left=gs.target===nearest&&(gs.lead?gs.lead.x>sx:lockTarget===nearest),lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
-      if(nearest.type!==ENEMY_TYPES.fighter)text(nearest.type.name,lx,sy-19);text(`${Math.round(dd)} m`,lx,sy-4);text(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
+      if(nearest.type!==ENEMY_TYPES.fighter)text(nearest.type.name,lx,sy-19);text(`${Math.round(dd)} m`,lx,sy-4);text(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0;
+      // Heavy / Boss world-space segmented armor bar cleanly tucked under the target bracket.
+      if(nearest.type.big){const bw=Math.max(46,Math.min(94,s*1.55)),bx=sx-bw/2,by=sy+s+5,r=Math.max(0,Math.min(1,nearest.hp/nearest.maxHp));
+        hud.fillStyle='rgba(4,12,20,.65)';hud.fillRect(bx,by,bw,5);
+        hud.fillStyle=nearest.type.boss?'#ff3b5c':r>.5?'#ffaa33':'#ff4433';hud.fillRect(bx,by,bw*r,5);
+        hud.strokeStyle='rgba(255,210,160,.45)';hud.lineWidth=1;hud.strokeRect(bx,by,bw,5)}}}
 
   if(lockTarget&&lockTarget.alive){const sp=_hudV.copy(lockTarget.mesh.position).project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;const sz=45*(1-lockProgress*.6);
@@ -7292,11 +7970,11 @@ function drawHUD(){
   const alt=Math.round(playerJet.position.y),mps=player.velocity.length();
   hud.font=HFB[17];hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(mps*1.94384)} kt`,12,-103);hud.fillText(`${alt} m`,102,-103);
   hud.font=HF[12];hud.fillText(`M ${(mps/SPEED_OF_SOUND).toFixed(2)}`,12,-86);
-  hud.fillStyle=gForce>5?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,102,-86);
+  hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,102,-86);
   // Throttle, with a mark where the burner lights.
   hud.fillStyle=HUD_FAINT;hud.fillRect(42,-67,106,7);
-  hud.fillStyle=player.throttle>.8?HUD_WARN:HUD_OK;hud.fillRect(42,-67,106*player.throttle,7);
-  hud.fillStyle=HUD_TXT;hud.fillRect(42+106*.8,-69,1,11);
+  hud.fillStyle=player.throttle>plane.abAt?HUD_WARN:HUD_OK;hud.fillRect(42,-67,106*player.throttle,7);
+  hud.fillStyle=HUD_TXT;hud.fillRect(42+106*plane.abAt,-69,1,11);
   // The missile rack and the flare salvos, a pip each, and under them what the seeker is doing
   // while F is held. An empty rack blinks for 2 s when it empties and whenever F is pressed
   // with none left.
@@ -7437,6 +8115,7 @@ function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeA
   deathCamTimer=0;killNotifications.length=0;resetContrails();player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
+  clearMissionProps();radioMsg='';radioTimer=0;
   if(mission&&mission.ally)scene.remove(mission.ally.mesh);mission=null;endKind='dead';bannerSub='';
   resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(partPool);
   document.getElementById('game-over').style.display='none';
@@ -7444,7 +8123,7 @@ function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeA
   worldElapsed=pauseOffset=pauseAt=0;
   clock=new THREE.Clock()}
 
-function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','ace']);
+function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','drone','ace']);
   if(m)startMission(m);lockMouse()}}
 
 /* ═══════════════════ SCREENS ═══════════════════ */
@@ -7473,7 +8152,8 @@ if(!Object.hasOwn(AIRCRAFT,settings.aircraft))settings.aircraft='f22';
 takeAircraft(settings.aircraft);
 function drawOptions(){
   // Chosen on the start screen, an aircraft is there at once; in the middle of a flight, from the next.
-  const cards=Object.entries(AIRCRAFT).map(([k,a])=>`<button class="card plane${settings.aircraft===k?' next':''}" data-set="aircraft" data-to='"${k}"'><img src="${aircraftPictures[k]}" alt=""><span><h3>${a.name}</h3><p>${a.about}</p><em>MACH ${(a.speed/343).toFixed(1)}, ${a.missiles} MISSILES${gameStarted&&settings.aircraft===k&&plane!==a?', FROM YOUR NEXT FLIGHT':''}</em></span></button>`).join('');
+  const bar=v=>`<span class="pbar"><i style="width:${v}%"></i></span>`;
+  const cards=Object.entries(AIRCRAFT).map(([k,a])=>`<button class="card plane${settings.aircraft===k?' next':''}" data-set="aircraft" data-to='"${k}"'><img src="${aircraftPictures[k]}" alt=""><span><span class="phead"><h3>${a.name}</h3><span class="prole">${a.role}</span></span><p>${a.about}</p><span class="pstats"><span>SPD</span>${bar(a.stats.spd)}<span>AGI</span>${bar(a.stats.agi)}<span>ARM</span>${bar(a.stats.arm)}<span>STL</span>${bar(a.stats.stl)}</span><span class="ptrait">${a.trait}</span><em>MACH ${(a.speed/343).toFixed(1)}, ${a.missiles} MISSILES${gameStarted&&settings.aircraft===k&&plane!==a?', FROM YOUR NEXT FLIGHT':''}</em></span></button>`).join('');
   for(const el of document.querySelectorAll('.planes'))el.innerHTML=cards;
   const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
   const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
@@ -7481,9 +8161,10 @@ function drawOptions(){
     `<div><label>SOUND</label><button data-vol="-1">−</button><b>${settings.muted?'MUTED':Math.round(settings.volume*100)+'%'}</b><button data-vol="1">+</button><button data-mute="1"${settings.muted?' class="on"':''}>MUTE</button></div>`;
   for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
 function drawMenu(){
-  const next=nextMission();setTime(hourFor(next));const card=(i,no,name,brief,mark)=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p><em>${mark}</em></button>`;
-  $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]))).join('')+
-    card(-1,'∞','SURVIVAL','Wave after wave, each harder than the last, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'');
+  const next=nextMission();setTime(hourFor(next));
+  const card=(i,no,name,brief,mark,meta='')=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p>${meta?`<span class="mmeta">${meta}</span>`:''}<em>${mark}</em></button>`;
+  $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]),`<span>${TIMES[m.time].name}</span><span>${m.phases.length} PHASES</span>`)).join('')+
+    card(-1,'∞','SURVIVAL','Wave after wave of fighters, stealth drones, interceptors and aces, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'','<span>ENDLESS</span><span>ALL HOURS</span>');
   $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
 function launch(i){keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
 function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}

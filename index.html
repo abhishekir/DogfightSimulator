@@ -484,6 +484,16 @@ class SoundEngine {
     this.windGust = this.ctx.createGain(); this._wobble(this.windGust.gain, 0.3, 0.05);
     this.windGain = this.ctx.createGain(); this.windGain.gain.value = 0;
     this.windSrc.connect(this.windFilter); this.windFilter.connect(this.windGust); this.windGust.connect(this.windGain); this.windGain.connect(this.buses.engines);
+    // Airframe aerodynamic buffet under high-G turns: low brown rumble + slow shake.
+    this.buffetLP = this.ctx.createBiquadFilter(); this.buffetLP.type = 'lowpass'; this.buffetLP.frequency.value = 95;
+    const bShake = this.ctx.createGain(); bShake.gain.value = 1; this._wobble(bShake.gain, 0.55, 0.45);
+    this.buffetGain = this.ctx.createGain(); this.buffetGain.gain.value = 0;
+    this._loop(this.brownBuffer).connect(this.buffetLP); this.buffetLP.connect(bShake); bShake.connect(this.buffetGain); this.buffetGain.connect(this.buses.engines);
+    // Cloud mist whoosh: damp mid-band rush heard while cutting through dense cloud domes.
+    this.cloudBP = this.ctx.createBiquadFilter(); this.cloudBP.type = 'bandpass'; this.cloudBP.frequency.value = 720; this.cloudBP.Q.value = 0.45;
+    this.cloudGain = this.ctx.createGain(); this.cloudGain.gain.value = 0;
+    this._loop(this.pinkBuffer).connect(this.cloudBP); this.cloudBP.connect(this.cloudGain); this.cloudGain.connect(this.buses.engines);
+    this._boomAt = -99; this._flybyAt = -99;
   }
   // Seeker audio for an infrared missile, which is what the game's lock models: short range,
   // a cone ahead, a lock built from the target's heat. With the seeker looking and nothing
@@ -544,7 +554,7 @@ class SoundEngine {
   // `seek` is -1 with the seeker off, 0 with it looking at nothing, and the target's signal
   // strength (0-1] with one in it. `gunSpin` is the cannon's barrel speed, 0-1.
   // `missile` is 0 with no missile tracking the player, else how close the nearest is (0-1].
-  update(throttle, speed, firing, lockProg, threat, dt, seek = -1, gunSpin = 0, missile = 0) {
+  update(throttle, speed, firing, lockProg, threat, dt, seek = -1, gunSpin = 0, missile = 0, gLoad = 1, cloudMist = 0) {
     if (!this.ctx) return;
     const t = throttle, t2 = t * t;
     // Roar does most of the work and grows hard with power; its top end opens with it.
@@ -560,9 +570,14 @@ class SoundEngine {
     const ab = t > 0.85 ? (t - 0.85) / 0.15 : 0;
     this.abFilter.frequency.value = 500 + ab * 400; this.abGain.gain.value = 0.14 * ab;
     this.crackleGain.gain.value = 0.03 * Math.max(0, t - 0.7) / 0.3 + 0.10 * ab;
-    // Wind
+    // Wind, high-G airframe buffet, and cloud condensation rush.
     const sn = Math.min(speed / 400, 1);
     this.windFilter.frequency.value = 250 + sn * 1200; this.windGain.gain.value = sn * 0.07;
+    const buf = THREE.MathUtils.clamp((gLoad - 2.6) / 5.0, 0, 1) * (0.35 + 0.65 * sn);
+    this.buffetLP.frequency.value = 75 + buf * 85;
+    this.buffetGain.gain.value = buf * buf * 0.22;
+    this.cloudBP.frequency.value = 540 + sn * 520;
+    this.cloudGain.gain.value = cloudMist * (0.04 + 0.07 * sn);
     if (this.inCabin) this.hush.gain.setTargetAtTime(0.013 + 0.022 * sn, this.ctx.currentTime, 0.05);
     // Engines sit back a few dB under sustained fire: fast in, slower out.
     this._fireDuck += ((firing ? 0.75 : 1) - this._fireDuck) * smoothT(firing ? 30 : 6, dt);
@@ -697,7 +712,7 @@ class SoundEngine {
   silence(hard = false) {
     if (!this.ctx) return;
     for (const g of [this.roarGain, this.rumbleGain, this.whineGain, this.abGain, this.crackleGain,
-                     this.windGain, this.hush, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
+                     this.windGain, this.buffetGain, this.cloudGain, this.hush, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
     this._seek.level = 0; this._seek.hiss = 0; this._mslPhase = 0; this._warnPhase = 0;
     if (this._gun) this._gunStop(0);
     // The enemies freeze where they are when the game ends: their engines fade out now.
@@ -712,6 +727,41 @@ class SoundEngine {
   }
   // Pausing freezes the whole audio clock, so sounds in flight resume where they stopped.
   pause(on) { if (this.ctx) (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); }
+  // Transonic sonic boom: N-wave double pressure thump + bright shock crack when crossing Mach 1.
+  sonicBoom() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (t - this._boomAt < 3.5) return;
+    this._boomAt = t;
+    const out = ctx.createGain(); out.gain.value = 0.24; out.connect(this.buses.engines);
+    // Double N-wave sub thump (bow & tail shocks separated by ~45 ms).
+    for (const [dt, amp] of [[0, 1.0], [0.045, 0.65]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(92, t + dt); o.frequency.exponentialRampToValueAtTime(26, t + dt + 0.26);
+      g.gain.setValueAtTime(0.0001, t + dt); g.gain.linearRampToValueAtTime(amp, t + dt + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.34);
+      o.connect(g); g.connect(out); o.start(t + dt); o.stop(t + dt + 0.36);
+    }
+    // Crisp transonic crack + decaying wash.
+    const n = ctx.createBufferSource(); n.buffer = this.pinkBuffer;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(160, t + 0.45);
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(0.55, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+    n.connect(lp); lp.connect(ng); ng.connect(out); n.start(t, Math.random() * 4); n.stop(t + 0.6);
+  }
+  // Close high-speed enemy flyby: sharp pressure whip + air-tearing Doppler whoosh.
+  flybyCrack(pos, vel, intensity = 1) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    if (now - this._flybyAt < 0.7) return;
+    this._flybyAt = now;
+    const v = this._voice(pos, 'world', 90), t = now + v.delay;
+    if (vel) v.vel.copy(vel);
+    const n = ctx.createBufferSource(); n.buffer = this.pinkBuffer;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(1400, t); bp.frequency.exponentialRampToValueAtTime(240, t + 0.32); bp.Q.value = 0.85;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.26 * intensity, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    n.connect(bp); bp.connect(g); g.connect(v.input); n.start(t, Math.random() * 4); n.stop(t + 0.4);
+    this._track(v, 0.42);
+  }
   // An explosion as it is heard from nearby: a sharp blast front, a deep boom and a
   // sub-bass thud, a fireball that roars and churns as it burns out, burning crackle and,
   // for anything big, debris clattering down; the whole thing trailing into a rolling echo
@@ -1245,22 +1295,32 @@ const GradeShader = {
     uContrast:  { value: 1.07 },
     uSaturation:{ value: 1.12 },
     uGrain:     { value: .016 },
-    uTime:      { value: 0 }
+    uTime:      { value: 0 },
+    uGLoc:      { value: 0 },
+    uCloudMist: { value: 0 }
   },
   vertexShader: `varying vec2 vUv;
     void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader: `uniform sampler2D tDiffuse;uniform vec2 uResolution;
-    uniform float uVignette,uAberration,uContrast,uSaturation,uGrain,uTime;
+    uniform float uVignette,uAberration,uContrast,uSaturation,uGrain,uTime,uGLoc,uCloudMist;
     varying vec2 vUv;
     void main(){
       vec2 c=vUv-.5;float r2=dot(c,c);
-      vec2 off=c*r2*uAberration;
+      vec2 off=c*r2*(uAberration+uGLoc*.004);
       vec3 col=vec3(texture2D(tDiffuse,vUv+off).r,
                     texture2D(tDiffuse,vUv).g,
                     texture2D(tDiffuse,vUv-off).b);
       col=clamp((col-.5)*uContrast+.5,0.,1.);
-      col=mix(vec3(dot(col,vec3(.2126,.7152,.0722))),col,uSaturation);
-      col*=1.-uVignette*smoothstep(.15,.95,r2*2.);
+      float luma=dot(col,vec3(.2126,.7152,.0722));
+      col=mix(vec3(luma),col,uSaturation*(1.-uGLoc*.78));
+      // Cloud condensation mist: soft bright veil hugging the periphery when slicing through a cloud.
+      if(uCloudMist>.001){
+        float edge=smoothstep(.08,.75,r2*2.2);
+        col=mix(col,vec3(.86,.90,.95),uCloudMist*(.08+.24*edge));
+      }
+      // Standard vignette plus G-LOC peripheral tunnel vision under sustained high-G pull.
+      float vig=uVignette*smoothstep(.15,.95,r2*2.)+uGLoc*.58*smoothstep(.28,.92,r2*2.);
+      col*=max(1.-vig,0.);
       float g=fract(sin(dot(vUv*uResolution+uTime,vec2(12.9898,78.233)))*43758.5453);
       col+=(g-.5)*uGrain;
       gl_FragColor=vec4(col,1.);
@@ -1696,12 +1756,34 @@ function createCloudField() {
   }
   const data = new Uint16Array(S * S * 2), half = THREE.DataUtils.toHalfFloat;
   for (let i = 0; i < S * S; i++) { data[i * 2] = half(strength[i]); data[i * 2 + 1] = half(height[i] / CLOUD_THICKNESS ** 2); }
-  return data;
+  return { data, strength, height };
 }
+const _cloudCPU = createCloudField();
 const cloudFieldTex = (() => {
-  const tex = new THREE.DataTexture(createCloudField(), CLOUD_FIELD_SIZE, CLOUD_FIELD_SIZE, THREE.RGFormat, THREE.HalfFloatType);
+  const tex = new THREE.DataTexture(_cloudCPU.data, CLOUD_FIELD_SIZE, CLOUD_FIELD_SIZE, THREE.RGFormat, THREE.HalfFloatType);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true; tex.needsUpdate = true; return tex; })();
+// CPU sample of the shared cloud dome field: 0 outside clouds, up to 1 deep inside a dome.
+// Drives cockpit/screen cloud mist and the damp air-rush sound so entering a cloud is felt.
+function cloudDensityAt(x, y, z) {
+  const up = y - CLOUD_BOTTOM_REF;
+  if (up <= 0 || up >= CLOUD_THICKNESS) return 0;
+  const xf = cloudShadowUniforms.uCloudShadowXf.value, S = CLOUD_FIELD_SIZE;
+  const u = ((x * xf.x + xf.y) % 1 + 1) % 1 * S, v = ((z * xf.x + xf.z) % 1 + 1) % 1 * S;
+  const ix = Math.floor(u) % S, iz = Math.floor(v) % S, ix1 = (ix + 1) % S, iz1 = (iz + 1) % S;
+  const fx = u - Math.floor(u), fz = v - Math.floor(v);
+  const s00 = _cloudCPU.strength[iz * S + ix], s10 = _cloudCPU.strength[iz * S + ix1];
+  const s01 = _cloudCPU.strength[iz1 * S + ix], s11 = _cloudCPU.strength[iz1 * S + ix1];
+  const str = (s00 * (1 - fx) + s10 * fx) * (1 - fz) + (s01 * (1 - fx) + s11 * fx) * fz;
+  const h00 = _cloudCPU.height[iz * S + ix], h10 = _cloudCPU.height[iz * S + ix1];
+  const h01 = _cloudCPU.height[iz1 * S + ix], h11 = _cloudCPU.height[iz1 * S + ix1];
+  const h2 = (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+  const cov = Math.max(0, (str - cloudShadowUniforms.uCloudCut.value) / Math.max(1 - cloudShadowUniforms.uCloudCut.value, 0.01));
+  if (cov <= 0.04 || h2 < 1) return 0;
+  const dome = Math.max(0, 1 - up * up / h2);
+  const baseFade = THREE.MathUtils.smoothstep(up, 0, 110);
+  return THREE.MathUtils.clamp(cov * dome * baseFade * 1.35, 0, 1);
+}
 // Condensation level, shared by the shadow offset and the layer. Set above the altitude
 // band the fighting happens in: at 1050 m you spent half a sortie inside the deck, which
 // is accurate and also means flying through grey soup with the clouds themselves unseen.
@@ -2278,7 +2360,10 @@ const waterMat = new THREE.ShaderMaterial({
         // into floating white slabs.
         float breakFine=nf*.16+nf2*.24+nf3*.32+nf4*.28;
         float breakSurf=nf*.34+nf2*.40+nf3*.26;
-        float cap=capDrive*smoothstep(.47,.80,breakFine);
+        // Wind-aligned Langmuir streaks stretched downwind across breaking crests.
+        vec2 wp=vec2(dot(p,vec2(.88,-.47))*.016,dot(p,vec2(.47,.88))*.11)+vec2(-uTime*.07,0.);
+        float streak=mix(.5,snoise(wp)*.5+.5,lodVis(55.,fp));
+        float cap=capDrive*smoothstep(.45,.78,breakFine+streak*.12)+capDrive*.22*smoothstep(.64,.88,streak)*smoothstep(.35,.65,nf2);
         // Surf: a bright break over the bar, then a wider, fainter wash up the beach.
         float surf=surfBand*smoothstep(.26,.58,breakSurf)+wash*.42*smoothstep(.50,.80,nf2*.45+nf3*.35+nf4*.20);
         foam=clamp(max(cap,surf)*(1.-vEdge),0.,1.);
@@ -3177,11 +3262,12 @@ const plumeMat = new THREE.ShaderMaterial({
     vec3 plume(vec3 p){
       float z = p.z, r = length(p.xy);
       float cells = z * 7.0, pinch = 0.5 + 0.5 * cos(cells * 6.2832);
+      float shimmer = 0.94 + 0.06 * sin(z * 26.0 - uPlumeTime * 42.0);
       float body = mix(0.50, 0.16, smoothstep(0.0, 1.0, z)) * (1.0 - 0.10 * pinch * (1.0 - z));
       float q = r / body;
-      float sheath = exp(-q * q * 1.6) * pow(1.0 - z, 1.6);
+      float sheath = exp(-q * q * 1.6) * pow(1.0 - z, 1.6) * shimmer;
       float core = exp(-q * q * 9.0) * pow(1.0 - z, 1.1) * smoothstep(0.0, 0.05, z);
-      float diamond = core * pinch * pinch * pinch;
+      float diamond = core * pinch * pinch * pinch * (0.88 + 0.12 * sin(uPlumeTime * 55.0 + z * 14.0));
       // Low burner is a short yellow-orange flame; full burner runs blue with hot diamonds.
       vec3 cool = mix(vec3(1.0, 0.36, 0.08), vec3(0.22, 0.34, 1.0), uBurn * smoothstep(0.0, 0.30, z));
       vec3 hot = mix(vec3(1.0, 0.55, 0.18), vec3(1.0, 0.72, 0.52), uBurn);
@@ -3712,6 +3798,30 @@ function flatNozzle(A,x,y,{w=.56,h=.40,len=1.2,side=true,z=0,glow=nozzleGlowMat,
     wall.applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI/2)).translate((y+s*(w+.03))*AIR_M,z*AIR_M,0);const m=new THREE.Mesh(wall,plateMat);group.add(m)}
   return{node,flaps,hots,at:A.at(x+.15,y,z),w:w*AIR_M,h:h*AIR_M}}
 const _lampGeo=new THREE.SphereGeometry(.07,8,6),lampMats=[0xff0000,0x00ff00,0xffffff].map(color=>new THREE.MeshBasicMaterial({color}));
+// Aviation double-flash wingtip strobes: additive sprites on FX_LAYER (marked fx so airframe measurements ignore them).
+const strobeMat=fxCloudAware(new THREE.SpriteMaterial({map:createSunGlowTexture(),color:0xf4fbff,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));
+// Transonic Prandtl-Glauert vapor cone: wispy elliptical condensation sheet around the fuselage near Mach 1.
+const machConeUniforms={uAlpha:{value:0},uTime:{value:0}};
+const _machConeGeo=new THREE.CylinderGeometry(1.15,3.7,4.2,36,8,true);_machConeGeo.rotateX(Math.PI/2);
+const machConeMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,fog:false,
+  uniforms:Object.assign({},machConeUniforms,fxCloudUniforms,atmoUniforms),
+  vertexShader:`varying vec2 vUv;varying vec3 vN,vV;
+    void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);
+    vec4 wp=modelMatrix*vec4(position,1.0);vV=normalize(cameraPosition-wp.xyz);
+    gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uAlpha,uTime;varying vec2 vUv,vN,vV;
+    void main(){
+      float edge=smoothstep(0.0,0.22,vUv.y)*smoothstep(1.0,0.18,vUv.y);
+      float wisp=0.72+0.28*sin(vUv.x*37.7+uTime*8.0)*sin(vUv.y*12.5-uTime*16.0);
+      float fres=pow(1.0-abs(dot(normalize(vN),normalize(vV))),0.55);
+      float a=uAlpha*edge*wisp*(0.35+0.65*fres)*0.40;
+      if(a<0.003)discard;
+      vec3 col=mix(vec3(0.86,0.92,0.98),vec3(1.0),0.45)*(.55+.45*uSkyLight+uSunLight*.35);
+      vec4 cf=fxCloudFront();
+      gl_FragColor=vec4(col,a*cf.a);
+    }`
+});
 // Canopy glass: gold-tinted, and opaque, so that the chase camera never has to sort through it.
 const canopyGlassMat=new THREE.MeshStandardMaterial({color:0x7a6440,metalness:1,roughness:.045,envMapIntensity:2.2});
 // The last of an airframe: its parts joined, the canopy (which comes off for the cockpit view), the
@@ -3719,9 +3829,13 @@ const canopyGlassMat=new THREE.MeshStandardMaterial({color:0x7a6440,metalness:1,
 function outfit(A,canopy,nozzles,tail){const G=A.finish(),c=new THREE.Mesh(canopy,canopyGlassMat);c.castShadow=c.receiveShadow=true;G.add(c);G.userData.canopy=[c];
   G.userData.nozzles=nozzles;
   G.userData.plumes=nozzles.map(n=>{const m=asEffect(new THREE.Mesh(_plumeGeo,plumeMat));m.position.copy(n.at);m.userData.wide=n.w*1.55;m.userData.high=n.h*1.75;m.userData.fx=true;m.visible=false;G.add(m);return m})
+  const mc=asEffect(new THREE.Mesh(_machConeGeo,machConeMat),FX_SMOKE);mc.position.set(0,0,.6);mc.scale.set(1.25,.82,1);mc.userData.fx=true;mc.visible=false;G.add(mc);G.userData.machCone=mc;
   nozzles.forEach((n,i)=>n.hots.forEach(m=>m.userData.engine=i));
   const {wing,tip,clear,fin,tail:tailCut,whole,losses,loose,wreck}=A.def.breaks,aft=x=>(x-A.def.cg)*AIR_M;
-  for(const [i,p,part] of [[0,_v3(-A.def.tip.x,A.def.tip.y,A.def.tip.z),'tipL'],[1,A.def.tip,'tipR'],[2,tail,fin&&'finR']]){const m=new THREE.Mesh(_lampGeo,lampMats[i]);m.position.copy(p);if(part)m.userData.part=part;G.add(m)}
+  G.userData.strobes=[];
+  for(const [i,p,part] of [[0,_v3(-A.def.tip.x,A.def.tip.y,A.def.tip.z),'tipL'],[1,A.def.tip,'tipR'],[2,tail,fin&&'finR']]){
+    const m=new THREE.Mesh(_lampGeo,lampMats[i]);m.position.copy(p);if(part)m.userData.part=part;G.add(m);
+    if(i<2){const st=asEffect(new THREE.Sprite(strobeMat));st.position.copy(p);st.scale.set(1.3,1.3,1);st.userData.fx=true;if(part)st.userData.part=part;G.add(st);G.userData.strobes.push(st)}}
   const moving=(name,side)=>A.surfaces.filter(s=>s.name===name&&s.side===side).map(s=>s.node.children[0]),sides=name=>({1:moving(name,1),[-1]:moving(name,-1)});
   const cuts={wing:wing*AIR_M,tip:tip*AIR_M,clear:clear&&aft(clear),fin:fin&&fin*AIR_M,twin:true,tail:tailCut&&tailCut*AIR_M},stages=[[],...losses];
   const shape={...breakUp(G,wingBreaks(cuts,Object.fromEntries(whole.map(n=>[n,sides(n)])),sides('stab')),wreck.map(aft)),stages,loose,engines:nozzles.map(n=>n.at)};
@@ -4511,9 +4625,32 @@ function createBomber(){
 // unit is SHIP_UNIT metres, which makes its scars and its tears that much bigger too. What comes off
 // it: a radome or a launcher, then the mast, then the gun and the funnel.
 const SHIP_UNIT=2.5;
+// Kelvin V-wake + prop wash foam sheet sitting just above the waterline behind a frigate.
+const _shipWakeGeo=new THREE.PlaneGeometry(78,240);_shipWakeGeo.rotateX(-Math.PI/2);
+const shipWakeMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,fog:false,
+  uniforms:Object.assign({uTime:waterMat.uniforms.uTime},atmoUniforms,fxCloudUniforms),
+  vertexShader:`varying vec2 vUv;varying vec3 vWp;
+    void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uTime;varying vec2 vUv;varying vec3 vWp;
+    void main(){
+      // vUv.y = 1 at bow (-z), 0 far astern (+z).
+      float aft=1.0-vUv.y,x=abs(vUv.x-0.5)*2.0;
+      float vLine=exp(-pow((x-(0.12+aft*0.72))/(0.06+aft*0.10),2.0))*smoothstep(0.0,0.08,aft);
+      float prop=exp(-pow(x/(0.08+aft*0.09),2.0))*smoothstep(0.32,0.55,aft);
+      float ripple=0.68+0.32*sin(aft*48.0-uTime*4.2)*cos(x*26.0+aft*10.0);
+      float a=(vLine*0.52+prop*0.42)*ripple*smoothstep(1.0,0.12,aft)*smoothstep(0.0,0.06,aft);
+      if(a<0.005)discard;
+      vec3 col=vec3(0.84,0.90,0.94)*(.46*uSkyLight+.58*uSunLight);
+      vec3 ray=vWp-uCamPos;float d=length(ray);
+      col=applyAerial(col,uCamPos,ray/max(d,1e-4),d);
+      gl_FragColor=vec4(col,a*0.78*fxCloudFront().a);
+    }`
+});
 function createFrigate(hull,deck,trim){
   const j=new THREE.Group(),mh=paint(hull,.7),md=paint(deck,.85),mt=paint(trim,.7),dark=paint(0x15181b,.5),apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
   const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const wake=asEffect(new THREE.Mesh(_shipWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.35,58);wake.userData.fx=true;j.add(wake);
   // Hull: half-width at the deck and at the keel, and the deck's height, at each station.
   const S=[[-96,.3,.2,15],[-88,3.4,.8,13.6],[-74,7.4,2.6,12],[-52,10.6,6,10.6],[-20,12,9,9.6],[40,12,9.6,9.2],[78,11.2,8.8,9.2],[92,10.4,7.6,9.2]];
   add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-5],[k,-5]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),mh);
@@ -4602,8 +4739,9 @@ function spawnMissile(pos,dir,carrierVelocity,target,isEnemy=false,launchSide=0)
   if(!isEnemy&&launchSide){missileEjectVelocity.set(launchSide*32,-24,0).applyQuaternion(playerJet.quaternion);
     u.vel.add(missileEjectVelocity)}
   u.life=isEnemy?ENEMY_MISSILE_LIFE:MISSILE_LIFE;u.active=true;u.target=target;u.isEnemy=isEnemy;u.tracking=true;u.trackEnergy=1.15;
-  u.age=0;u.launchSpeed=u.vel.length();u.maxSpeed=carrierVelocity.length()+(isEnemy?320:410);u.trailDistance=0;u.prevPos.copy(pos);
-  m.lookAt(pos.clone().add(dir));m.visible=true;emitMissileLaunch(pos,dir,isEnemy);return m}}
+  u.age=0;u.ignited=isEnemy;u.launchSpeed=u.vel.length();u.maxSpeed=carrierVelocity.length()+(isEnemy?320:410);u.trailDistance=0;u.prevPos.copy(pos);
+  u.flame.visible=u.ignited;u.glow.visible=u.ignited;
+  m.lookAt(_tmpV1.copy(pos).add(dir));m.visible=true;if(u.ignited)emitMissileLaunch(pos,dir,isEnemy);return m}}
 
 // A flare is a bright sprite that sheds the aircraft's speed, falls and burns out, trailing a
 // little smoke. Its `decoy` is what a missile pulled off by it steers for: a target with a mesh
@@ -4802,6 +4940,109 @@ function createParticleBatch(geometry,blending,hashed=false) {
 const smokeParticleBatch=createParticleBatch(smokeParticleGeo,THREE.NormalBlending,true);
 const fireParticleBatch=createParticleBatch(particleGeo,THREE.AdditiveBlending);
 asEffect(smokeParticleBatch.mesh,FX_SMOKE);asEffect(fireParticleBatch.mesh);
+
+// Dynamic explosion point light: permanently in scene (intensity 0 when idle) so shader light count never changes mid-fight.
+const blastLight=new THREE.PointLight(0xff9b44,0,900,1.4);scene.add(blastLight);
+let blastLightEnergy=0;
+function triggerBlastLight(pos,power){
+  if(power*80>=blastLightEnergy){blastLight.position.copy(pos);blastLightEnergy=Math.min(180,power*90);blastLight.intensity=blastLightEnergy}}
+
+// Pooled 3D expanding shockwave rings on FX_LAYER (cloud-aware).
+const _shockGeo=new THREE.RingGeometry(0.62,1.0,36);
+const shockMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,fog:false,
+  uniforms:Object.assign({uAlpha:{value:1}},fxCloudUniforms,atmoUniforms),
+  vertexShader:`varying vec2 vUv;varying vec3 vWp;
+    void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uAlpha;varying vec2 vUv;varying vec3 vWp;
+    void main(){
+      vec2 p=vUv*2.0-1.0;float r=length(p);
+      float band=smoothstep(0.62,0.88,r)*smoothstep(1.0,0.90,r);
+      float a=band*uAlpha*0.75;if(a<0.004)discard;
+      vec3 ray=vWp-uCamPos;float d=length(ray);
+      vec3 col=vec3(1.0,0.84,0.62)*aerialTransmittance(uCamPos,ray/max(d,1e-4),d);
+      gl_FragColor=vec4(col*a,a*fxCloudFront().a);
+    }`
+});
+const shockPool=[];
+for(let i=0;i<6;i++){const m=asEffect(new THREE.Mesh(_shockGeo,shockMat.clone()));m.visible=false;
+  m.userData={active:false,age:0,maxAge:.45,maxR:90};scene.add(m);shockPool.push(m)}
+function spawnShockwave(pos,radius){
+  let pick=null;for(const s of shockPool)if(!s.userData.active){pick=s;break}
+  if(!pick){pick=shockPool[0];for(const s of shockPool)if(s.userData.age>pick.userData.age)pick=s}
+  const u=pick.userData;pick.position.copy(pos);pick.scale.setScalar(Math.max(4,radius*.12));
+  u.active=true;u.age=0;u.maxAge=.34+Math.min(.22,radius*.002);u.maxR=radius;
+  pick.material.uniforms.uAlpha.value=.9;pick.visible=true}
+function resetShockwaves(){blastLightEnergy=0;blastLight.intensity=0;
+  for(const s of shockPool){s.userData.active=false;s.visible=false}}
+
+// Continuous dual wingtip vortex condensation ribbons for high-G maneuvers (zero per-frame allocations).
+const VORTEX_PTS=32,VORTEX_VERTS=VORTEX_PTS*2*2,VORTEX_IDX=(VORTEX_PTS-1)*6*2;
+const vortexPos=new Float32Array(VORTEX_VERTS*3),vortexAlpha=new Float32Array(VORTEX_VERTS),vortexUv=new Float32Array(VORTEX_VERTS*2);
+const vortexGeo=new THREE.BufferGeometry();
+const _vPosAttr=new THREE.BufferAttribute(vortexPos,3);_vPosAttr.setUsage(THREE.DynamicDrawUsage);
+const _vAlpAttr=new THREE.BufferAttribute(vortexAlpha,1);_vAlpAttr.setUsage(THREE.DynamicDrawUsage);
+vortexGeo.setAttribute('position',_vPosAttr);vortexGeo.setAttribute('aAlpha',_vAlpAttr);
+{const idx=new Uint16Array(VORTEX_IDX);let w=0;
+  for(let side=0;side<2;side++){const base=side*VORTEX_PTS*2;
+    for(let i=0;i<VORTEX_PTS-1;i++){const a=base+i*2,b=a+1,c=a+2,d=a+3;idx[w++]=a;idx[w++]=b;idx[w++]=c;idx[w++]=b;idx[w++]=d;idx[w++]=c}
+    for(let i=0;i<VORTEX_PTS;i++){const v=base+i*2;vortexUv[v*2]=0;vortexUv[v*2+1]=i/(VORTEX_PTS-1);vortexUv[(v+1)*2]=1;vortexUv[(v+1)*2+1]=i/(VORTEX_PTS-1)}}
+  vortexGeo.setAttribute('uv',new THREE.BufferAttribute(vortexUv,2));vortexGeo.setIndex(new THREE.BufferAttribute(idx,1))}
+const vortexMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,fog:false,
+  uniforms:Object.assign({},atmoUniforms,fxCloudUniforms),
+  vertexShader:`attribute float aAlpha;varying float vAlpha;varying vec2 vUv;varying vec3 vWp;
+    void main(){vAlpha=aAlpha;vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`varying float vAlpha;varying vec2 vUv;varying vec3 vWp;
+    void main(){
+      float across=1.0-abs(vUv.x*2.0-1.0);
+      float a=vAlpha*across*across*0.58;if(a<0.004)discard;
+      vec3 ray=vWp-uCamPos;float d=length(ray);
+      vec3 col=mix(vec3(0.84,0.90,0.96),vec3(1.0),0.4)*(.55+.45*uSkyLight+uSunLight*.35);
+      col=applyAerial(col,uCamPos,ray/max(d,1e-4),d);
+      gl_FragColor=vec4(col,a*fxCloudFront().a);
+    }`
+});
+const vortexMesh=asEffect(new THREE.Mesh(vortexGeo,vortexMat),FX_CONTRAIL);vortexMesh.frustumCulled=false;vortexMesh.visible=false;scene.add(vortexMesh);
+const _vortexHist=[Array.from({length:VORTEX_PTS},()=>({p:new THREE.Vector3(),a:0,age:9})),
+                   Array.from({length:VORTEX_PTS},()=>({p:new THREE.Vector3(),a:0,age:9}))];
+let _vortexTimer=0;
+const _vTip=new THREE.Vector3(),_vCamDir=new THREE.Vector3(),_vSide=new THREE.Vector3(),_vTan=new THREE.Vector3();
+function resetVortexRibbons(){
+  for(const h of _vortexHist)for(const s of h){s.a=0;s.age=9}
+  vortexAlpha.fill(0);_vAlpAttr.needsUpdate=true;vortexMesh.visible=false;_vortexTimer=0}
+function updateVortexRibbons(dt,strength){
+  _vortexTimer+=dt;
+  const push=_vortexTimer>=0.016;
+  if(push)_vortexTimer=0;
+  let any=false;
+  for(let side=0;side<2;side++){
+    const hist=_vortexHist[side],sx=side===0?-1:1;
+    if(push){
+      for(let i=VORTEX_PTS-1;i>0;i--){hist[i].p.copy(hist[i-1].p);hist[i].a=hist[i-1].a;hist[i].age=hist[i-1].age}
+      _vTip.set(sx*plane.tip.x,plane.tip.y,plane.tip.z).multiplyScalar(JET_SCALE).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+      const lost=jetHurt&&jetHurt.lost.has(side===0?'tipL':'tipR');
+      hist[0].p.copy(_vTip);hist[0].a=lost?0:strength;hist[0].age=0;
+    }
+    const base=side*VORTEX_PTS*2;
+    for(let i=0;i<VORTEX_PTS;i++){
+      const s=hist[i];s.age+=dt;
+      const tail=1-i/(VORTEX_PTS-1),a=s.a*Math.max(0,1-s.age/.75)*tail;
+      if(a>0.004)any=true;
+      const prev=hist[Math.max(0,i-1)].p,next=hist[Math.min(VORTEX_PTS-1,i+1)].p;
+      _vTan.subVectors(prev,next);if(_vTan.lengthSq()<1e-5)_vTan.copy(_fwd);else _vTan.normalize();
+      _vCamDir.subVectors(camera.position,s.p).normalize();
+      _vSide.crossVectors(_vTan,_vCamDir);if(_vSide.lengthSq()<1e-5)_vSide.set(1,0,0);else _vSide.normalize();
+      const hw=0.18+0.42*(1-tail);
+      const vi=base+i*2;
+      vortexPos[vi*3]=s.p.x-_vSide.x*hw;vortexPos[vi*3+1]=s.p.y-_vSide.y*hw;vortexPos[vi*3+2]=s.p.z-_vSide.z*hw;
+      vortexPos[(vi+1)*3]=s.p.x+_vSide.x*hw;vortexPos[(vi+1)*3+1]=s.p.y+_vSide.y*hw;vortexPos[(vi+1)*3+2]=s.p.z+_vSide.z*hw;
+      vortexAlpha[vi]=a;vortexAlpha[vi+1]=a;
+    }
+  }
+  vortexMesh.visible=any;
+  if(any){_vPosAttr.needsUpdate=true;_vAlpAttr.needsUpdate=true}
+}
 // `carry` is velocity a particle was given by whatever it came off (an aircraft that has just
 // blown up is still doing 250 m/s); it moves the particle and dies away with the same drag, but
 // does not draw it out. `streakT` draws it out by that many seconds of its own velocity;
@@ -4866,7 +5107,8 @@ function syncParticleBatches(){
   writeParticleBatch(smokeParticleBatch,smokeRenderParticles);writeParticleBatch(fireParticleBatch,fireRenderParticles);
 }
 function resetParticlePool(){while(activeParticles.length){const p=activeParticles.pop();p.isTrail=false;freeParticles.push(p)}
-  activeTrailParticles=0;smokeParticleBatch.mesh.count=0;fireParticleBatch.mesh.count=0}
+  activeTrailParticles=0;smokeParticleBatch.mesh.count=0;fireParticleBatch.mesh.count=0;
+  resetShockwaves();resetVortexRibbons()}
 
 /* ═══════════════════ DEBRIS POOL ═══════════════════ */
 // What comes off an aircraft. MAX_DEBRIS torn plates of skin, and MAX_PARTS that can be any of the
@@ -4899,7 +5141,17 @@ function fallenSkin(look,d){let f=fallenSkins.get(look);if(!f)fallenSkins.set(lo
 // All of them made and compiled now, or the first good burst of a fight would stop to do it.
 {const all=new THREE.Group(),{piece}=shapeOf('fighter').parts.wingR,wear=m=>all.add(new THREE.Mesh(piece,m));
   for(const look of [craftSkin,shipSkin,...Object.values(hangar).map(a=>a.shape.parts.wingR.look)]){fallenSkin(look,partPool[0]);fallenSkins.get(look).forEach(wear)}
-  [nozzleDeadMat,burntSkin,burntGrey,enemyCanopyMat,eLinerMat,eGlowMat].forEach(wear);renderer.setRenderTarget(sceneRT);renderer.compile(all,camera,scene);renderer.setRenderTarget(null)}
+  [nozzleDeadMat,burntSkin,burntGrey,enemyCanopyMat,eLinerMat,eGlowMat].forEach(wear);
+  renderer.setRenderTarget(sceneRT);renderer.compile(all,camera,scene);
+  // Pre-compile FX_LAYER shaders against composer.readBuffer (samples: 0, matching EffectsPass) so no
+  // program compiles mid-fight when the first shockwave, vortex, vapor cone or ship wake appears.
+  const fxWarm=new THREE.Group(),savedMask=camera.layers.mask;
+  for(const o of [asEffect(new THREE.Mesh(_machConeGeo,machConeMat),FX_SMOKE),asEffect(new THREE.Mesh(_shockGeo,shockMat)),
+    asEffect(new THREE.Mesh(vortexGeo,vortexMat),FX_CONTRAIL),asEffect(new THREE.Mesh(_shipWakeGeo,shipWakeMat),FX_CONTRAIL),
+    asEffect(new THREE.Sprite(strobeMat))]){o.frustumCulled=false;fxWarm.add(o)}
+  camera.layers.set(FX_LAYER);renderer.setRenderTarget(composer.readBuffer);renderer.compile(fxWarm,camera,scene);
+  camera.layers.enable(0);renderer.compile(fxWarm,camera,scene);
+  camera.layers.mask=savedMask;renderer.setRenderTarget(null)}
 const _dbgV=new THREE.Vector3(),NO_CARRY=new THREE.Vector3(),DEBRIS_SMOKE_RATE=12;
 function throwPiece(d,carry,spread,life,burn){const u=d.userData;
   randomDirection(u.vel).multiplyScalar(spread*(.35+Math.random()*.65));u.vel.y+=spread*.3;u.vel.add(carry);
@@ -4946,7 +5198,8 @@ function spawnExplosion(pos,count,emitter,carry=NO_CARRY){
   for(let i=0,n=Math.round(6+count*.32);i<n;i++){randomDirection(_xDir).multiplyScalar(R*(2.5+Math.random()*5.5));
     if(p=spawnP(emitter,pos,_xDir,.35+Math.random()*.8,0xffa04a,.5+Math.random()*.6)){
       p.color.multiplyScalar(7);p.carry.copy(carry);p.drag=1.6;p.lift=-45;p.streakT=.035;p.hold=2}}
-  if(count>=30)spawnDebris(pos,3+Math.floor(Math.random()*3),carry);
+  if(count>=30){spawnDebris(pos,3+Math.floor(Math.random()*3),carry);spawnShockwave(pos,R*3.4);triggerBlastLight(pos,count/45)}
+  else if(count>=15)triggerBlastLight(pos,count/55);
   const ground=getGroundHeight(pos.x,pos.z);
   if(pos.y-ground<R*.6)groundBurst(_xPos.set(pos.x,ground,pos.z),R*(ground<=WATER_LEVEL?1.1:.8),emitter);
 }
@@ -5666,8 +5919,29 @@ function updatePlayer(dt){
       const p=spawnP(emitters.vapour,_tmpV1,_xStill,.3+.5*pull,0xf4f6fa,.35+.35*pull,'smoke');
       if(p){p.alpha=.25+.45*pull;p.lift=0;p.grow=2.5;p.streak.copy(player.velocity).multiplyScalar(2/30)}}}}
 
+  // Aviation double-flash wingtip strobes (two crisp 45 ms pulses every 1.4 s).
+  {const cyc=gameTime%1.4,flash=(cyc<0.045||(cyc>0.125&&cyc<0.17));strobeMat.opacity=flash?0.95:0}
+  // Transonic Prandtl-Glauert vapor cone + sonic boom when crossing Mach 1 (~340 m/s).
+  {const mach=curSpd/340,cone=THREE.MathUtils.clamp(1-Math.abs(mach-.99)/.038,0,1);
+    const mc=playerJet.userData.machCone;
+    if(mc){mc.visible=cone>.02&&!inCockpit;if(mc.visible){machConeUniforms.uAlpha.value=cone;machConeUniforms.uTime.value=gameTime}}
+    if(mach>=1.0&&!player.wasSupersonic){player.wasSupersonic=true;snd.sonicBoom();screenShake=Math.max(screenShake,.18)}
+    else if(mach<0.93)player.wasSupersonic=false}
+  // G-LOC desaturation & peripheral tunnel vignette after sustained (>0.9 s) >6 G load.
+  {player.highGTime=gForce>6.0?(player.highGTime||0)+dt:Math.max(0,(player.highGTime||0)-dt*2.5);
+    const wantG=player.highGTime>0.9?THREE.MathUtils.clamp((gForce-6.0)/3.5,0,1):0;
+    player.gLoc=(player.gLoc||0)+(wantG-(player.gLoc||0))*smoothT(wantG>(player.gLoc||0)?0.7:3.5,dt);
+    gradePass.uniforms.uGLoc.value=player.gLoc}
+  // Cloud condensation mist & audio rush when slicing through volumetric clouds.
+  {const wantC=cloudDensityAt(camera.position.x,camera.position.y,camera.position.z);
+    player.cloudMist=(player.cloudMist||0)+(wantC-(player.cloudMist||0))*smoothT(3.5,dt);
+    gradePass.uniforms.uCloudMist.value=player.cloudMist}
+  // Continuous wingtip vortex condensation ribbons during hard pulls.
+  updateVortexRibbons(dt,curSpd>130?THREE.MathUtils.clamp((gForce-2.2)/3.5,0,1):0);
+  if(hitArcTimer>0)hitArcTimer=Math.max(0,hitArcTimer-dt);
+
   snd.update(player.throttle,speed,trigger,lockProgress,incomingThreat,dt,seekSignal,player.gunSpin,
-    missileThreat>0?1-missileThreat/MISSILE_WARN_RANGE:0);
+    missileThreat>0?1-missileThreat/MISSILE_WARN_RANGE:0,gForce,player.cloudMist||0);
 }
 
 const _eFwd=new THREE.Vector3(),_eMuzzle=new THREE.Vector3(),_eTarget=new THREE.Vector3(),_eTargetOffset=new THREE.Vector3(),_eLook=new THREE.Matrix4();
@@ -5908,6 +6182,11 @@ function updateEnemies(dt){
     if(dist>1e-4)_eToPN.copy(_eToP).divideScalar(dist);else _eToPN.set(0,0,-1);
     _eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
     const facingPlayer=_eFwd.dot(_eToPN);
+    // Supersonic close-pass air crack when a fast enemy zips right past the player.
+    e.flybyCd=Math.max(0,(e.flybyCd||0)-dt);
+    if(!e.type.ship&&dist<130&&e.flybyCd<=0){
+      const relSpd=_eTmpA.subVectors(e.velocity,player.velocity).length();
+      if(relSpd>160){snd.flybyCrack(e.mesh.position,e.velocity,THREE.MathUtils.clamp((130-dist)/100,.35,1));e.flybyCd=3.5}}
 
     const type=e.type;
     // Flares: once one of the player's missiles is tracking it inside FLARE_REACT_RANGE, after a
@@ -6073,6 +6352,7 @@ function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
   e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
   _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
   aimAtPlayer(_bmD,_bmT,420,1,spread);spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
+  const mf=spawnP(emitters.muzzle,_bmT,_xStill,.06,0xffcc70,e.type.ship?6:3);if(mf){mf.color.multiplyScalar(3);mf.carry.copy(e.velocity);mf.grow=0;mf.hold=3}
 }
 // The direction from `from` that meets the player with a round at `speed`, `lead` of the way (1 is
 // all of it: a player who flies straight is hit), and up to `off` radians out either way.
@@ -6092,6 +6372,10 @@ function updateHulks(dt){for(let i=hulks.length-1;i>=0;i--){const k=hulks[i];k.t
   k.mesh.position.y=WATER_LEVEL-46*u*u;k.mesh.rotateX(.012*dt*(1+u));k.mesh.rotateZ(.008*dt);
   k.hurt.uniforms.uChar.value=Math.min(1.6*u,.75);k.hurt.update(dt,Infinity,true);
   if(u<.75)emitWound(k,k.hurt,k.vel,1,dt,WOUND_SHIP);
+  if(u>.12&&u<.88){k.steamT=(k.steamT||0)+dt*10;
+    while(k.steamT>=1){k.steamT-=1;_xPos.set((Math.random()-.5)*20,WATER_LEVEL+1,(Math.random()-.5)*110).applyQuaternion(k.mesh.quaternion).add(k.mesh.position);_xPos.y=WATER_LEVEL+1;
+      _xDir.set((Math.random()-.5)*6,14+Math.random()*10,(Math.random()-.5)*6);
+      const sp=spawnP(emitters.wound,_xPos,_xDir,2.4+Math.random()*1.5,0xdde6ee,6+Math.random()*5,'smoke');if(sp){sp.alpha=.36;sp.grow=2.2;sp.drag=.7;sp.lift=4;sp.wear=.7}}}
   if(u>=1){scene.remove(k.mesh);hulks.splice(i,1)}}}
 // The blasts that go through anything big, one after another along its length.
 function blowUp(mesh,vel,half,n){const at=mesh.position.clone(),q=mesh.quaternion.clone(),v=vel.clone();
@@ -6159,6 +6443,7 @@ function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)cont
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
   if(b.userData.isEnemy){if(!gameOver){const ht=movingSphereHitTime(_rndA,b.position,player.prevPosition,playerJet.position,10);
     if(ht>=0){b.position.lerpVectors(_rndA,b.position,ht);const hp=5*DIFF().dmg*plane.harm;player.hp-=hp;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
+    recordHitDirection(_rndA);
     emitHit(jetHurt.hit(b.position,_rndB.subVectors(b.userData.vel,player.velocity),hp,_rndA),b.userData.vel,player.velocity);snd.airframeHit();
     screenShake=.5;hitFlash=.15}}}
   else{let hitEnemy=null,firstT=Infinity;
@@ -6181,7 +6466,9 @@ function updateMissiles(dt){
   for(const m of missilePool){if(!m.userData.active)continue;m.userData.life-=dt;
   if(m.userData.life<=0){m.userData.active=false;m.visible=false;continue}
   const u=m.userData;u.age+=dt;
-  const motor=Math.min(u.age/.45,1),desiredSpeed=THREE.MathUtils.lerp(u.launchSpeed,u.maxSpeed,motor);
+  // Player missiles drop off the rail cleanly for 60 ms before motor ignition.
+  if(!u.ignited&&u.age>=0.06){u.ignited=true;u.flame.visible=true;u.glow.visible=true;emitMissileLaunch(m.position,u.launchDir,false)}
+  const motor=u.ignited?Math.min(Math.max(u.age-0.06,0)/.45,1):0,desiredSpeed=THREE.MathUtils.lerp(u.launchSpeed,u.maxSpeed,motor);
   if(u.vel.lengthSq()>0)u.vel.setLength(desiredSpeed);
   if(u.age<.5){_missileSteer.copy(u.launchDir).multiplyScalar(desiredSpeed);
     u.vel.lerp(_missileSteer,smoothT(6,dt));
@@ -6214,16 +6501,24 @@ function updateMissiles(dt){
     if(hitTime>=0&&hitTime<terrainHitTime){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);u.active=false;m.visible=false;hitAlly(m.position,u.vel)}}
   else if(u.active&&u.isEnemy&&!gameOver){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
     m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);
+    recordHitDirection(_missileStepStart);
     const hp=30*DIFF().dmg*plane.harm;player.hp-=hp;jetHurt.hit(m.position,_rndB.subVectors(u.vel,player.velocity),hp);jetHurt.blown=true;rumble(350,1,.7);m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
   }
   if(u.active&&terrainHitTime<Infinity){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,terrainHitTime);
     u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5);shakeFrom(m.position,.6)}
-  emitMissileTrail(m,activeMissiles);
+  if(u.ignited)emitMissileTrail(m,activeMissiles);
   }}
 
 // Drag and lift are per second, so an explosion is the same size at any frame rate (it used to
 // lose a fixed share of its speed every frame, and spread up to twice as far at 30 fps as at 60).
-function updateParticles(dt){for(let i=activeParticles.length-1;i>=0;i--){const p=activeParticles[i];p.life-=dt;
+function updateParticles(dt){
+  if(blastLightEnergy>0.01){blastLightEnergy*=Math.exp(-dt*9);blastLight.intensity=blastLightEnergy<0.05?0:blastLightEnergy}
+  for(const s of shockPool){const u=s.userData;if(!u.active)continue;u.age+=dt;
+    if(u.age>=u.maxAge){u.active=false;s.visible=false;continue}
+    const f=u.age/u.maxAge,ease=1-Math.pow(1-f,2.6);
+    s.scale.setScalar(u.maxR*(.12+.88*ease));s.quaternion.copy(camera.quaternion);
+    s.material.uniforms.uAlpha.value=(1-f)*(1-f)}
+  for(let i=activeParticles.length-1;i>=0;i--){const p=activeParticles[i];p.life-=dt;
   if(p.life<=0){releaseParticle(i);continue}
   p.position.addScaledVector(p.velocity,dt).addScaledVector(p.carry,dt);
   const keep=Math.exp(-p.drag*dt);p.velocity.multiplyScalar(keep);p.carry.multiplyScalar(keep);p.velocity.y+=p.lift*dt;
@@ -6746,10 +7041,23 @@ function drawDisplays(){
   g.strokeStyle='#e8f4ff';g.lineWidth=3;g.beginPath();g.moveTo(-150,pp);g.lineTo(150,pp);for(const d of [-20,-10,10,20]){const y=pp-d*R/45;g.moveTo(-14,y);g.lineTo(14,y)}g.stroke();g.restore();
   g.strokeStyle='#ffc03a';g.lineWidth=5;g.beginPath();g.moveTo(-42,0);g.lineTo(-16,0);g.lineTo(-10,8);g.moveTo(42,0);g.lineTo(16,0);g.lineTo(10,8);g.stroke();
   mfdTex.needsUpdate=true}
+// Directional hit-indicator arc: shows which side the last incoming round or missile struck from.
+let hitArcAngle=0,hitArcTimer=0;
+const _hitDirV=new THREE.Vector3(),_hitCamR=new THREE.Vector3(),_hitCamU=new THREE.Vector3();
+function recordHitDirection(fromPos){
+  _hitDirV.subVectors(fromPos,playerJet.position);if(_hitDirV.lengthSq()<1e-4)return;
+  _hitCamR.set(1,0,0).applyQuaternion(camera.quaternion);
+  _hitCamU.set(0,1,0).applyQuaternion(camera.quaternion);
+  hitArcAngle=Math.atan2(-_hitDirV.dot(_hitCamU),_hitDirV.dot(_hitCamR));
+  hitArcTimer=.75}
 // Hull damage, a hit and load, each a wash over the whole view.
 function drawVignettes(w,h){
   if(player.hp<70){hud.save();hud.globalAlpha=(1-player.hp/70)*.35;hud.fillStyle=_dmgGrad;hud.fillRect(0,0,w,h);hud.restore()}
   if(hitFlash>0){hud.fillStyle=`rgba(255,100,50,${hitFlash*.3})`;hud.fillRect(0,0,w,h)}
+  if(hitArcTimer>0){
+    const a=Math.min(1,hitArcTimer/.55),r=Math.min(w,h)*.16;
+    hud.save();hud.strokeStyle=`rgba(255,58,36,${(a*.85).toFixed(3)})`;hud.lineWidth=4;hud.lineCap='round';
+    hud.beginPath();hud.arc(w/2,h/2,r,hitArcAngle-.42,hitArcAngle+.42);hud.stroke();hud.restore()}
   if(gForce>3){hud.save();hud.globalAlpha=Math.min((gForce-3)/5,1)*.5;hud.fillStyle=_gGrad;hud.fillRect(0,0,w,h);hud.restore()}}
 // The radar: nose up, contacts to 3 km. Drawn on the HUD, or on the cockpit's middle display, so
 // the canvas is a parameter, and `k`, how much larger its marks and letters are there.
@@ -7055,7 +7363,14 @@ function checkGameOver(){if(mission&&mission.state==='won')player.hp=Math.max(pl
 function endCamera(dt){
   const u=(3-deathCamTimer)/3,R=endKind==='lost'?420:endKind==='won'?95:60+u*40,up=endKind==='lost'?130:20+u*15;
   deathCamTimer-=dt;deathCamAngle+=dt*(endKind==='dead'?1.5:.5);runTimers(dt);updateHulks(dt);
-  if(endKind==='won'){player.velocity.y=Math.max(player.velocity.y,30);playerJet.position.addScaledVector(player.velocity,dt);deathCamCenter.copy(playerJet.position);updateTerrain(playerJet.position.x,playerJet.position.z)}
+  if(endKind==='won'){
+    player.velocity.y=Math.max(player.velocity.y,38);playerJet.position.addScaledVector(player.velocity,dt);
+    playerJet.quaternion.multiply(_tmpQ.setFromAxisAngle(_axisZ,dt*.45));
+    plumeUniforms.uBurn.value=.85;plumeUniforms.uPlumeTime.value=gameTime+u*3;
+    nozzleGlowMat.color.setRGB(1,.57,.26).multiplyScalar(4.6);nozzleLinerMat.emissive.copy(nozzleGlowMat.color).multiplyScalar(.22);
+    for(const [i,m] of playerJet.userData.plumes.entries()){m.visible=i!==jetHurt.engineOut;m.scale.set(m.userData.wide,m.userData.high,8.8)}
+    updateVortexRibbons(dt,.45);
+    deathCamCenter.copy(playerJet.position);updateTerrain(playerJet.position.x,playerJet.position.z)}
   camera.position.set(deathCamCenter.x+Math.cos(deathCamAngle)*R,deathCamCenter.y+up,deathCamCenter.z+Math.sin(deathCamAngle)*R);
   camera.position.y=Math.max(camera.position.y,getGroundHeight(camera.position.x,camera.position.z)+6);
   camera.lookAt(deathCamCenter);
@@ -7063,6 +7378,9 @@ function endCamera(dt){
 
 function resetJetVisuals(){
   for(const m of playerJet.userData.plumes){m.visible=false;m.rotation.x=0}
+  if(playerJet.userData.machCone)playerJet.userData.machCone.visible=false;
+  machConeUniforms.uAlpha.value=0;strobeMat.opacity=0;
+  gradePass.uniforms.uGLoc.value=0;gradePass.uniforms.uCloudMist.value=0;
   for(const n of playerJet.userData.nozzles){n.node.rotation.x=0;for(const [f,s] of n.flaps)f.rotation.x=s*.24}
   nozzleGlowMat.color.setRGB(.12,.04,.01);
   nozzleLinerMat.emissive.copy(nozzleGlowMat.color).multiplyScalar(.22);
@@ -7070,7 +7388,7 @@ function resetJetVisuals(){
   poseSurfaces(0,0,0,0,0)}
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
 function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeAircraft(settings.aircraft);resetJetVisuals();player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
-  player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
+  player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.wasSupersonic=false;player.highGTime=0;player.gLoc=0;player.cloudMist=0;hitArcTimer=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
   playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);
   rebuildWorldAround(playerJet.position.x,playerJet.position.z);if(volumetricClouds)volumetricClouds.seen=false;
@@ -7165,8 +7483,14 @@ for(const el of document.querySelectorAll('.controls-box'))el.innerHTML='<table>
 drawMenu();
 // Behind the start screen the jet flies a wide circle with the camera going slowly round it.
 function menuCamera(dt){
-  menuT+=dt;const q=playerJet.quaternion,a=menuT*.05;q.setFromAxisAngle(_axisY,a).multiply(_tmpQ.setFromAxisAngle(_axisZ,.28));
-  playerJet.position.set(Math.cos(a)*3000-3000,820,-Math.sin(a)*3000);
+  menuT+=dt;const q=playerJet.quaternion,a=menuT*.05,bank=.28+.05*Math.sin(menuT*.55),pitch=.03*Math.sin(menuT*.38);
+  q.setFromAxisAngle(_axisY,a).multiply(_tmpQ.setFromAxisAngle(_axisZ,bank)).multiply(_tmpQ.setFromAxisAngle(_axisX,pitch));
+  playerJet.position.set(Math.cos(a)*3000-3000,820+12*Math.sin(menuT*.38),-Math.sin(a)*3000);
+  // Subtle dry-thrust nozzle glow, gentle surface trim, and aviation double-flash strobes so the menu jet feels alive.
+  nozzleGlowMat.color.setRGB(1,.33,.08).multiplyScalar(.42+.06*Math.sin(menuT*5));
+  nozzleLinerMat.emissive.copy(nozzleGlowMat.color).multiplyScalar(.22);
+  poseSurfaces(pitch*1.5,bank*.22,0,.08,0);
+  {const cyc=menuT%1.4;strobeMat.opacity=(cyc<0.045||(cyc>0.125&&cyc<0.17))?.9:0}
   const c=menuT*.11+2.2;camera.position.set(Math.sin(c)*74,16+8*Math.sin(menuT*.07),Math.cos(c)*74).add(playerJet.position);
   camera.fov=46;camera.updateProjectionMatrix();camera.lookAt(playerJet.position);
   updateTerrain(playerJet.position.x,playerJet.position.z);updateClouds(playerJet.position.x,playerJet.position.z,dt)}

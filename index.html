@@ -758,6 +758,7 @@ class SoundEngine {
     if (vel) v.vel.copy(vel);
     const n = ctx.createBufferSource(); n.buffer = this.pinkBuffer;
     const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(1400, t); bp.frequency.exponentialRampToValueAtTime(240, t + 0.32); bp.Q.value = 0.85;
+    v.detune.push(bp.detune);
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.26 * intensity, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
     n.connect(bp); bp.connect(g); g.connect(v.input); n.start(t, Math.random() * 4); n.stop(t + 0.4);
     this._track(v, 0.42);
@@ -1769,18 +1770,20 @@ function cloudDensityAt(x, y, z) {
   const up = y - CLOUD_BOTTOM_REF;
   if (up <= 0 || up >= CLOUD_THICKNESS) return 0;
   const xf = cloudShadowUniforms.uCloudShadowXf.value, S = CLOUD_FIELD_SIZE;
-  const u = ((x * xf.x + xf.y) % 1 + 1) % 1 * S, v = ((z * xf.x + xf.z) % 1 + 1) % 1 * S;
-  const ix = Math.floor(u) % S, iz = Math.floor(v) % S, ix1 = (ix + 1) % S, iz1 = (iz + 1) % S;
-  const fx = u - Math.floor(u), fz = v - Math.floor(v);
+  const u = (((x * xf.x + xf.y) % 1 + 1) % 1) * S - 0.5, v = (((z * xf.x + xf.z) % 1 + 1) % 1) * S - 0.5;
+  const u0 = Math.floor(u), v0 = Math.floor(v), fx = u - u0, fz = v - v0;
+  const ix = (u0 + S) % S, iz = (v0 + S) % S, ix1 = (ix + 1) % S, iz1 = (iz + 1) % S;
   const s00 = _cloudCPU.strength[iz * S + ix], s10 = _cloudCPU.strength[iz * S + ix1];
   const s01 = _cloudCPU.strength[iz1 * S + ix], s11 = _cloudCPU.strength[iz1 * S + ix1];
   const str = (s00 * (1 - fx) + s10 * fx) * (1 - fz) + (s01 * (1 - fx) + s11 * fx) * fz;
   const h00 = _cloudCPU.height[iz * S + ix], h10 = _cloudCPU.height[iz * S + ix1];
   const h01 = _cloudCPU.height[iz1 * S + ix], h11 = _cloudCPU.height[iz1 * S + ix1];
-  const h2 = (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
-  const cov = Math.max(0, (str - cloudShadowUniforms.uCloudCut.value) / Math.max(1 - cloudShadowUniforms.uCloudCut.value, 0.01));
-  if (cov <= 0.04 || h2 < 1) return 0;
-  const dome = Math.max(0, 1 - up * up / h2);
+  const h2Raw = (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+  const cut = cloudShadowUniforms.uCloudCut.value;
+  const cov = Math.max(0, (str - cut) / Math.max(1 - cut, 1e-4));
+  const h2 = h2Raw * cov / Math.max(str, 1e-3);
+  if (cov <= 0.04 || h2 < 1 || up * up >= h2) return 0;
+  const dome = 1 - up * up / h2;
   const baseFade = THREE.MathUtils.smoothstep(up, 0, 110);
   return THREE.MathUtils.clamp(cov * dome * baseFade * 1.35, 0, 1);
 }
@@ -4949,23 +4952,26 @@ function triggerBlastLight(pos,power){
 
 // Pooled 3D expanding shockwave rings on FX_LAYER (cloud-aware).
 const _shockGeo=new THREE.RingGeometry(0.62,1.0,36);
-const shockMat=new THREE.ShaderMaterial({
-  transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,fog:false,
-  uniforms:Object.assign({uAlpha:{value:1}},fxCloudUniforms,atmoUniforms),
-  vertexShader:`varying vec2 vUv;varying vec3 vWp;
-    void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
-  fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uAlpha;varying vec2 vUv;varying vec3 vWp;
-    void main(){
-      vec2 p=vUv*2.0-1.0;float r=length(p);
-      float band=smoothstep(0.62,0.88,r)*smoothstep(1.0,0.90,r);
-      float a=band*uAlpha*0.75;if(a<0.004)discard;
-      vec3 ray=vWp-uCamPos;float d=length(ray);
-      vec3 col=vec3(1.0,0.84,0.62)*aerialTransmittance(uCamPos,ray/max(d,1e-4),d);
-      gl_FragColor=vec4(col*a,a*fxCloudFront().a);
-    }`
-});
+function makeShockMat(){
+  return new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,fog:false,
+    uniforms:Object.assign({uAlpha:{value:1}},fxCloudUniforms,atmoUniforms),
+    vertexShader:`varying vec2 vUv;varying vec3 vWp;
+      void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
+    fragmentShader:atmosphereGLSL+FX_CLOUD_GLSL+`uniform float uAlpha;varying vec2 vUv;varying vec3 vWp;
+      void main(){
+        vec2 p=vUv*2.0-1.0;float r=length(p);
+        float band=smoothstep(0.62,0.88,r)*smoothstep(1.0,0.90,r);
+        float a=band*uAlpha*0.75;if(a<0.004)discard;
+        vec3 ray=vWp-uCamPos;float d=length(ray);
+        vec3 col=vec3(1.0,0.84,0.62)*aerialTransmittance(uCamPos,ray/max(d,1e-4),d);
+        gl_FragColor=vec4(col*a,a*fxCloudFront().a);
+      }`
+  });
+}
+const shockMat=makeShockMat();
 const shockPool=[];
-for(let i=0;i<6;i++){const m=asEffect(new THREE.Mesh(_shockGeo,shockMat.clone()));m.visible=false;
+for(let i=0;i<6;i++){const m=asEffect(new THREE.Mesh(_shockGeo,makeShockMat()));m.visible=false;
   m.userData={active:false,age:0,maxAge:.45,maxR:90};scene.add(m);shockPool.push(m)}
 function spawnShockwave(pos,radius){
   let pick=null;for(const s of shockPool)if(!s.userData.active){pick=s;break}
@@ -5929,7 +5935,7 @@ function updatePlayer(dt){
       const launchSide=player.missileSide;
       _gunPos.set(launchSide*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
       const launched=spawnMissile(_gunPos,fwd,player.velocity,lockTarget,false,launchSide);
-      if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;snd.missileLaunch(launched);
+      if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;
         if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}
       else lockProgress=LOCK_WAIT_PROGRESS}
     seekerState=best?(lockProgress>=1?'locked':'locking'):outOfRange?'range':'search';
@@ -6498,8 +6504,8 @@ function updateMissiles(dt){
   if(m.userData.life<=0){m.userData.active=false;m.visible=false;continue}
   const u=m.userData;u.age+=dt;
   // Player missiles drop off the rail cleanly for 60 ms before motor ignition.
-  if(!u.ignited&&u.age>=0.06){u.ignited=true;u.flame.visible=true;u.glow.visible=true;emitMissileLaunch(m.position,u.launchDir,false)}
-  const motor=u.ignited?Math.min(Math.max(u.age-0.06,0)/.45,1):0,desiredSpeed=THREE.MathUtils.lerp(u.launchSpeed,u.maxSpeed,motor);
+  if(!u.ignited&&u.age>=0.06){u.ignited=true;u.flame.visible=true;u.glow.visible=true;u.prevPos.copy(m.position);u.trailDistance=0;emitMissileLaunch(m.position,u.launchDir,false);snd.missileLaunch(m)}
+  const motor=u.ignited?Math.min((u.isEnemy?u.age:Math.max(u.age-0.06,0))/.45,1):0,desiredSpeed=THREE.MathUtils.lerp(u.launchSpeed,u.maxSpeed,motor);
   if(u.vel.lengthSq()>0)u.vel.setLength(desiredSpeed);
   if(u.age<.5){_missileSteer.copy(u.launchDir).multiplyScalar(desiredSpeed);
     u.vel.lerp(_missileSteer,smoothT(6,dt));
@@ -6537,7 +6543,7 @@ function updateMissiles(dt){
   }
   if(u.active&&terrainHitTime<Infinity){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,terrainHitTime);
     u.active=false;m.visible=false;spawnExplosion(m.position,18,emitters.impact);snd.explosion(m.position,.5);shakeFrom(m.position,.6)}
-  if(u.ignited)emitMissileTrail(m,activeMissiles);
+  if(u.ignited)emitMissileTrail(m,activeMissiles);else u.prevPos.copy(m.position);
   }}
 
 // Drag and lift are per second, so an explosion is the same size at any frame rate (it used to

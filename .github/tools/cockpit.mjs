@@ -229,6 +229,76 @@ for (const [name, [width, height], c] of shots) { await p.setViewportSize({ widt
   const u = await p.evaluate(c => { const t = window.__t, G = window.__g; t.hold(c, 90); for (let i = 0; i < 3; i++) window.__x.draw(); return t.shot(); }, c);
   await writeFile(join(OUT, `cockpit-${TAG}${name}.png`), Buffer.from(u.split(',')[1], 'base64')); }
 
+/* High-DPI (DPR 2) cockpit HUD and combiner glass alignment. */
+{
+  const g2 = await openGame({ transform, viewport: { width: 1366, height: 768 }, scale: 2 });
+  const p2 = g2.page;
+  await p2.waitForFunction(() => window.__g && window.__x, null, { timeout: 90000 });
+  const r = await p2.evaluate(() => {
+    const G = window.__g, X = window.__x, T = G.THREE; G.snd.init = () => {}; G.start(); X.hold();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'KeyV' }));
+    const hold = (c = {}) => {
+      const q = new T.Quaternion().setFromEuler(new T.Euler(c.pitch || 0, (c.yaw || 0) * Math.PI / 180, c.roll || 0, 'YXZ'));
+      const put = () => { X.playerJet.position.set(0, c.alt || 4200, 0); X.playerJet.quaternion.copy(q); X.player.velocity.set(0, 0, -200).applyQuaternion(q); if (X.player.prevVelocity) X.player.prevVelocity.copy(X.player.velocity); X.player.hp = 100; X.player.throttle = .55; };
+      for (let i = 0; i < 3; i++) { put(); G.frame(1 / 60, false); }
+      put(); G.frame(0, false); X.head.set(0, 0, 0); X.move(0); X.playerJet.updateMatrixWorld(); X.camera.updateMatrixWorld();
+    };
+    hold({ yaw: 60 });
+    const dpr = window.devicePixelRatio, w = innerWidth, h = innerHeight, ctx = X.glassCanvas.getContext('2d');
+    const inside = (x, y) => { let c = false; const E = X.glassEdge, n = E.length / 2; for (let i = 0, j = n - 1; i < n; j = i++) { const yi = E[i * 2 + 1], yj = E[j * 2 + 1]; if ((yi > y) !== (yj > y) && x < (E[j * 2] - E[i * 2]) * (y - yi) / (yj - yi) + E[i * 2]) c = !c; } return c; };
+    const pt = (m, x, y) => [(m.a * x + m.c * y + m.e) / dpr, (m.b * x + m.d * y + m.f) / dpr];
+    const texts = [], ft = X.hud.fillText;
+    X.hud.fillText = function (s, x, y) {
+      const m = X.hud.getTransform(), bb = X.hud.measureText(s);
+      const corners = [[x - bb.actualBoundingBoxLeft, y - bb.actualBoundingBoxAscent], [x + bb.actualBoundingBoxRight, y - bb.actualBoundingBoxAscent], [x - bb.actualBoundingBoxLeft, y + bb.actualBoundingBoxDescent], [x + bb.actualBoundingBoxRight, y + bb.actualBoundingBoxDescent]].map(([u, v]) => pt(m, u, v));
+      texts.push([s, pt(m, x, y), corners]); ft.call(X.hud, s, x, y);
+    };
+    X.drawHUD(); delete X.hud.fillText;
+    const cut = [], want = [/^KTS$/, /^ALT m$/, /^ *\d+$/, /^M\d/, /^G-?\d/, /^THR/, /^MSL \d/, /^FLR/];
+    for (const re of want) { const l = texts.filter(v => re.test(v[0]) && v[0].length > 2); if (!l.length) cut.push('no ' + re); for (const v of l) if (!v[2].every(([x, y]) => inside(x, y))) cut.push(`${v[0].trim()}@${v[1][1].toFixed(0)}`); }
+    const gTScale = Math.hypot(X.glassT[0], X.glassT[1]);
+    // Overlay cleared behind glass at full DPR backing resolution.
+    const bw = X.hudCanvas.width, bh = X.hudCanvas.height, im = X.hud.getImageData(0, 0, bw, bh).data;
+    let left = 0; for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (im[(y * bw + x) * 4 + 3] > 8) { const cx = (x + .5) / dpr, cy = (y + .5) / dpr; if (inside(cx - 2, cy) && inside(cx + 2, cy) && inside(cx, cy - 2) && inside(cx, cy + 2)) left++; }
+    // Combiner glass shows the HUD where drawHUD put it, and the pitch ladder sits on the horizon.
+    const W = 640, H = 360, rt = new T.WebGLRenderTarget(W, H, { type: T.FloatType });
+    const over = (grey, only) => { const vis = X.cockpitScene.children.map(m => m.visible); X.cockpitScene.children.forEach(m => { m.visible = only.includes(m); });
+      const rd = X.renderer, ac = rd.autoClear, cc = rd.getClearColor(new T.Color()), ca = rd.getClearAlpha(); rd.autoClear = false;
+      rd.setRenderTarget(rt); rd.setClearColor(new T.Color(grey, grey, grey), 1); rd.clear(); rd.render(X.cockpitScene, X.cockpitCam);
+      const b = new Float32Array(W * H * 4); rd.readRenderTargetPixels(rt, 0, 0, W, H, b); rd.setRenderTarget(null); rd.setClearColor(cc, ca); rd.autoClear = ac;
+      X.cockpitScene.children.forEach((m, i) => { m.visible = vis[i]; }); return b; };
+    X.combinerUniforms.uScreen.value.set(w / W, h / H, w, h);
+    const R = X.combinerUniforms.uRect.value, gw = X.glassCanvas.width, gd = ctx.getImageData(0, 0, gw, X.glassCanvas.height).data;
+    const a = over(0, [X.combinerMesh]); ctx.clearRect(0, 0, 1e5, 1e5); X.glassTex.needsUpdate = true; const b = over(0, [X.combinerMesh]);
+    let drawn = 0, spill = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const k = ((H - 1 - y) * W + x) * 4;
+      if (Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]) > .05) {
+        drawn++; const gx = Math.round(((x + .5) * w / W - R.x) * dpr), gy = Math.round(((y + .5) * h / H - R.y) * dpr);
+        let ink = false; for (let j = -4; j <= 4 && !ink; j++) for (let i = -4; i <= 4; i++) if ((gd[((gy + j) * gw + gx + i) * 4 + 3] || 0) > 4) { ink = true; break; }
+        if (!ink) spill++;
+      }
+    }
+    // Pitch ladder at DPR 2 on the horizon.
+    X.drawHUD(); const gd2 = ctx.getImageData(0, 0, gw, X.glassCanvas.height).data;
+    const f = new T.Vector3(0, 0, -1).applyQuaternion(X.playerJet.quaternion), az = Math.atan2(f.x, -f.z), ladder = [];
+    for (const s of [-1, 1]) for (let k = 0; k < 6; k++) {
+      const ang = s * (4.4 + k * .35) * Math.PI / 180, v = new T.Vector3(Math.sin(az + ang), 0, -Math.cos(az + ang)).multiplyScalar(3e4).add(X.camera.position).project(X.camera);
+      const sx = (v.x * .5 + .5) * w, sy = (-v.y * .5 + .5) * h;
+      if (!inside(sx, sy)) continue;
+      const gx = Math.round((sx - R.x) * dpr), gy = Math.round((sy - R.y) * dpr);
+      let m = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) m = Math.max(m, gd2[((gy + j) * gw + gx + i) * 4 + 3] || 0);
+      ladder.push(m > 40 ? 1 : 0);
+    }
+    return { dpr, bw, bh, w, h, cut, gTScale, left, drawn, spill, ladder: ladder.reduce((s, v) => s + v, 0) / ladder.length, ktsY: texts.find(v => v[0] === 'KTS')?.[1][1] };
+  });
+  for (const [e, n] of g2.errors) { bad++; console.log(`FAIL page (dpr2): ${e} (x${n})`); }
+  await g2.close();
+  check(r.dpr === 2 && r.bw === r.w * 2 && r.bh === r.h * 2 && !r.cut.length && Math.abs(r.gTScale - 1) < .01 && r.left === 0 && r.drawn > 800 && r.spill <= r.drawn * .005 && r.ladder > .95,
+    'at DPR 2 every glass readout, keep-out transform, combiner capture and horizon rung stays aligned',
+    `ktsY=${r.ktsY?.toFixed(0)} gT=${r.gTScale.toFixed(2)} left=${r.left} drawn=${r.drawn} spill=${r.spill} ladder=${(r.ladder * 100).toFixed(0)}%${r.cut.length ? ' cut=' + r.cut.join(',') : ''}`);
+}
+
 for (const [e, n] of game.errors) { bad++; console.log(`FAIL page: ${e} (x${n})`); }
 await game.close();
 console.log(bad ? `${bad} failed` : 'all passed');

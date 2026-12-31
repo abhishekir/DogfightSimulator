@@ -4321,10 +4321,10 @@ function hudToGlass(){
   if(glassFor!==f*hudDpr){glassFor=f*hudDpr;glassCanvas.width=glassCanvas.height=1}
   if(glassCanvas.width<pW||glassCanvas.height<pH){glassCanvas.width=Math.max(pW,glassCanvas.width);glassCanvas.height=Math.max(pH,glassCanvas.height);glassTex.dispose()}
   W=glassCanvas.width/hudDpr;H=glassCanvas.height/hudDpr;
-  const rx=Math.floor((x0+x1-W)/2),ry=Math.floor((y0+y1-H)/2);
-  glassCtx.globalCompositeOperation='copy';glassCtx.drawImage(hudCanvas,-Math.round(rx*hudDpr),-Math.round(ry*hudDpr));glassTex.needsUpdate=true;
+  const rx=Math.floor((x0+x1-W)/2),ry=Math.floor((y0+y1-H)/2),prx=Math.round(rx*hudDpr),pry=Math.round(ry*hudDpr);
+  glassCtx.globalCompositeOperation='copy';glassCtx.drawImage(hudCanvas,-prx,-pry);glassTex.needsUpdate=true;
   hud.save();glassPath();hud.clip();hud.clearRect(x0-1,y0-1,x1-x0+2,y1-y0+2);hud.restore();
-  combinerUniforms.uRect.value.set(rx,ry,W,H)}
+  combinerUniforms.uRect.value.set(prx/hudDpr,pry/hudDpr,W,H)}
 let glassFor=0;
 
 // Draws the glass: see the section's own comment.
@@ -5118,17 +5118,48 @@ function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.dista
   if(_hitP.addScaledVector(_hitF,-s).length()<t.hit)return true;
   if(t.ship){_hitP.subVectors(p,c);return Math.hypot(_hitP.x,_hitP.z)<24&&_hitP.y>=0&&_hitP.y<52}
   return false}
-// Swept hit time [0, 1] of segment (start -> end) against a moving enemy's hull capsule (or sphere).
+// Earliest t in [0, 1] where moving point (q0 + t*d) lies in finite cylinder
+// { p : minA <= p.dot(axis) <= maxA, |p - (p.dot(axis))*axis| <= radius }, or -1.
+function sweptCylinderHitTime(q0,d,axis,minA,maxA,radius){
+  const qa=q0.dot(axis),da=d.dot(axis);
+  const qx=q0.x-qa*axis.x,qy=q0.y-qa*axis.y,qz=q0.z-qa*axis.z;
+  const dx=d.x-da*axis.x,dy=d.y-da*axis.y,dz=d.z-da*axis.z;
+  const a=dx*dx+dy*dy+dz*dz,c=qx*qx+qy*qy+qz*qz-radius*radius;
+  let u0=0,u1=1;
+  if(a<1e-8){if(c>0)return -1}
+  else{
+    const b=qx*dx+qy*dy+qz*dz,disc=b*b-a*c;
+    if(disc<0)return -1;
+    const sq=Math.sqrt(disc),t0=(-b-sq)/a,t1=(-b+sq)/a;
+    if(t1<0||t0>1)return -1;
+    if(t0>u0)u0=t0;if(t1<u1)u1=t1;
+  }
+  if(Math.abs(da)<1e-8)return qa>=minA&&qa<=maxA?u0:-1;
+  let s0=(minA-qa)/da,s1=(maxA-qa)/da;
+  if(s0>s1){const tmp=s0;s0=s1;s1=tmp}
+  if(s0>u0)u0=s0;if(s1<u1)u1=s1;
+  return u0<=u1?u0:-1}
+// Swept hit time [0, 1] of segment (start -> end) against a moving enemy's continuous hull capsule (or sphere),
+// plus a frigate's vertical superstructure cylinder.
 function sweptEnemyHitTime(start,end,e,radius){
   const t=e.type;
   if(!t.half)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
-  const n=t.ship?5:3;let best=Infinity;
-  for(let k=0;k<n;k++){const off=((k/(n-1))*2-1)*t.half;
-    _hitA.copy(e.prevPosition).addScaledVector(_hitF,off);_hitB.copy(e.mesh.position).addScaledVector(_hitF,off);
-    const h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h}
-  if(t.ship){_hitA.copy(e.prevPosition);_hitA.y+=28;_hitB.copy(e.mesh.position);_hitB.y+=28;
-    const h=movingSphereHitTime(start,end,_hitA,_hitB,Math.max(radius,22));if(h>=0&&h<best)best=h}
+  _hitA.subVectors(start,e.prevPosition);
+  _hitB.subVectors(end,e.mesh.position).sub(_hitA);
+  let best=Infinity;
+  const hc=sweptCylinderHitTime(_hitA,_hitB,_hitF,-t.half,t.half,radius);
+  if(hc>=0&&hc<best)best=hc;
+  if(t.ship){
+    const hs=sweptCylinderHitTime(_hitA,_hitB,_axisY,0,52,Math.max(radius,24));
+    if(hs>=0&&hs<best)best=hs;
+  }
+  _hitA.copy(e.prevPosition).addScaledVector(_hitF,-t.half);
+  _hitB.copy(e.mesh.position).addScaledVector(_hitF,-t.half);
+  let h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
+  _hitA.copy(e.prevPosition).addScaledVector(_hitF,t.half);
+  _hitB.copy(e.mesh.position).addScaledVector(_hitF,t.half);
+  h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h;
   return best<Infinity?best:-1}
 let enemyBits=0;   // each enemy's own bit, in what a round knows of who was in range (enemiesInGunRange)
 function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)return null;const type=ENEMY_TYPES[kind],m=craft(type.craft);
@@ -6654,7 +6685,7 @@ const _gT=[1,0,0,1,0,0],_gR=new THREE.Quaternion();
 function glassAt(u,v,f){const W=hudW/2,H=hudH/2;_gR.copy(cockpitCam.quaternion).invert();
   _gl.set((u-W)/f,(H-v)/f,-1).applyQuaternion(_gR);if(_gl.z>-.2)return false;const k=-1/_gl.z,cx=_gl.x*k,cy=_gl.y*k;
   _gl.set(1,0,0).applyQuaternion(_gR);const a=(_gl.x+cx*_gl.z)*k,b=-(_gl.y+cy*_gl.z)*k;_gl.set(0,-1,0).applyQuaternion(_gR);const c=(_gl.x+cx*_gl.z)*k,d=-(_gl.y+cy*_gl.z)*k;
-  _gT[0]=a;_gT[1]=b;_gT[2]=c;_gT[3]=d;_gT[4]=W+f*cx-a*u-c*v;_gT[5]=H-f*cy-b*u-d*v;hud.setTransform(a,b,c,d,_gT[4],_gT[5]);return true}
+  _gT[0]=a;_gT[1]=b;_gT[2]=c;_gT[3]=d;_gT[4]=W+f*cx-a*u-c*v;_gT[5]=H-f*cy-b*u-d*v;hud.setTransform(a*hudDpr,b*hudDpr,c*hudDpr,d*hudDpr,_gT[4]*hudDpr,_gT[5]*hudDpr);return true}
 function glassKeep(nk,x0,y0,x1,y1){if(nk>=IND_KEEP_MAX)return nk;const o=nk*4,K=_indKeep,T=_gT;K[o]=K[o+1]=1e9;K[o+2]=K[o+3]=-1e9;
   for(let i=0;i<4;i++){const u=i&1?x1:x0,v=i&2?y1:y0,x=T[0]*u+T[2]*v+T[4],y=T[1]*u+T[3]*v+T[5];K[o]=Math.min(K[o],x);K[o+1]=Math.min(K[o+1],y);K[o+2]=Math.max(K[o+2],x);K[o+3]=Math.max(K[o+3],y)}return nk+1}
 function drawGlass(nk,f,hdg,pitch,gs){
@@ -6665,7 +6696,7 @@ function drawGlass(nk,f,hdg,pitch,gs){
   hud.strokeStyle=hud.fillStyle=GLASS_GREEN;hud.lineWidth=Math.max(1.4,1.5*k);hud.font=px(14);hud.textBaseline='middle';
   const hy=H-.262*f,hs=6.2*k,p0=Math.round(pitch/RAD/5)*5;
   // The ladder keeps out of the heading's place.
-  hud.save();hud.beginPath();hud.rect(0,0,W*2,H*2);if(glassAt(W,hy,f)){hud.rect(W-108*k,hy-4*k,216*k,35*k);hud.setTransform(1,0,0,1,0,0)}hud.clip('evenodd');
+  hud.save();hud.beginPath();hud.rect(0,0,W*2,H*2);if(glassAt(W,hy,f)){hud.rect(W-108*k,hy-4*k,216*k,35*k);hud.setTransform(hudDpr,0,0,hudDpr,0,0)}hud.clip('evenodd');
   for(let d=p0-15;d<=p0+15;d+=5){if(Math.abs(d)>85)continue;const e=d*RAD,near=1-Math.abs(e-pitch)/(17*RAD);if(near<=0)continue;
     hud.globalAlpha=Math.min(1,near*2)*(d?.7:.9);hud.setLineDash(d<0?[7*k,5*k]:[]);
     for(const s of [-1,1]){const a0=s*(d?3.2:4)*RAD/Math.cos(e),a1=s*(d?6.6:11)*RAD/Math.cos(e);if(!at(e,a0))continue;const x0=X(),y0=Y();if(!at(e,a1))continue;const x1=X(),y1=Y();

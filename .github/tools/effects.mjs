@@ -31,7 +31,10 @@ const game = await openGame({ viewport: { width: 1280, height: 720 }, transform:
   html = splice(html, 'e.mesh.position.addScaledVector(e.straight,dt);continue}', 'e.mesh.position.addScaledVector(e.straight,dt);emitWound(e,e.mesh,e.straight,1-e.hp/e.hpMax,dt,WOUND_ENEMY);continue}');
   html = splice(html, '<script type="module">', '<script type="module">\n' + SEED);
   html = splice(html, 'while (terrainQueue.length && performance.now() < deadline) {', 'while (terrainQueue.length) {');
-  return splice(html, 'window.__g = {', `window.__x = { spawnExplosion, emitters, spawnEnemy, killEnemy, spawnBullet, contrails, contrailMesh, debrisPool, wreckPool,
+  return splice(html, 'window.__g = {', `window.__x = {
+    // Segments of contrail not yet spent.
+    trails() { let n = 0; const d = contrailData.array; for (let i = 0; i < Math.min(contrailLaid, CONTRAIL_SEGMENTS); i++) { const o = i * 18; if (contrailNow - d[o + 11] < Math.max(d[o + 7], d[o + 15])) n++; } return n; },
+    spawnExplosion, emitters, spawnEnemy, killEnemy, spawnBullet, contrailMesh, debrisPool, partPool,
     camReset() { camInit = false } };\nwindow.__g = {`);
 } });
 const p = game.page;
@@ -46,7 +49,8 @@ await p.evaluate(() => { const G = window.__g, X = window.__x, T = G.THREE;
   X.foe = (r, u, a, yaw, speed, health) => { X.spawnEnemy({}); const e = G.enemies[G.enemies.length - 1];
     e.mesh.position.set(r, u, -a).applyQuaternion(G.jet.quaternion).add(G.jet.position);
     e.mesh.quaternion.copy(G.jet.quaternion).multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw));
-    e.straight = new T.Vector3(0, 0, -speed).applyQuaternion(e.mesh.quaternion); e.velocity.copy(e.straight); e.hp = e.hpMax * health; return e; };
+    e.straight = new T.Vector3(0, 0, -speed).applyQuaternion(e.mesh.quaternion); e.velocity.copy(e.straight); e.hp = e.hpMax * health;
+    e.contrail.born = -100; e.contrail.next = 0; return e; };   // its trail starts here, not where it was spawned
   X.run(60); });
 
 const results = [];
@@ -81,17 +85,17 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
   const d = await p.evaluate(() => Math.round(window.__g.enemies[0].mesh.position.distanceTo(window.__g.camera.position)));
   const px = { trail: await differ(all, noTrail), aircraft: await differ(all, noJet), dist: d };
   check('above 3,000 m an enemy shows by its contrail: over ten times the pixels of its airframe', px.trail > 200 && px.trail > 10 * px.aircraft, px); }
-{ const r = await p.evaluate(() => { const X = window.__x, G = window.__g, of = e => X.contrails.find(c => c.owner === e), e = G.enemies[0], c = of(e), before = c.n;
-    X.killEnemy(e, 100); X.run(30); const after = c.n, ownerless = c.owner === null; G.jet.position.y = 800; X.run(780); const live = X.contrails.filter(c => c.n > 0).length;
-    X.place(0, 800, 0, 2); const low = X.foe(-250, 60, 1000, -1.35, 220, 1); X.run(180); return { before, after, ownerless, live, low: !!of(low) }; });
-  check('a trail outlasts the aircraft that drew it, then fades away', r.after > r.before / 2 && r.ownerless && r.live === 0, r);
-  check('and at 800 m there is none', !r.low); }
+{ const r = await p.evaluate(() => { const X = window.__x, G = window.__g, live = X.trails, e = G.enemies[0], before = live();
+    X.killEnemy(e, 100); X.run(30); const after = live(); G.jet.position.y = 800; X.run(20); const kept = live(); X.run(1430); const gone = live();
+    X.place(0, 800, 0, 2); X.foe(-250, 60, 1000, -1.35, 220, 1); X.run(180); return { before, after, kept, gone, low: live() }; });
+  check('a trail outlasts the aircraft that drew it, then fades away', r.after > r.before / 2 && r.kept > r.before / 2 && r.gone === 0, r);
+  check('and at 800 m there is none', r.low === 0, r.low); }
 
 // ---- impacts ----
 { const r = await p.evaluate(() => { const G = window.__g, X = window.__x, T = G.THREE, out = {};
     const find = ok => { for (let x = -6000; x < 6000; x += 100) for (let z = -6000; z < 6000; z += 100) if (ok(x, z)) return [x, z]; };
     const flat = (f) => (x, z) => [-300, 0, 300].every(a => [-300, 0, 300].every(b => f(G.ground(x + a, z + b))));
-    const calls = [], strike = G.snd.strike; G.snd.strike = (pos, water) => calls.push([pos.clone(), water]);
+    const calls = [], roundHit = G.snd.roundHit; G.snd.roundHit = (kind, pos) => calls.push([pos.clone(), kind === 'water']);
     for (const [kind, at] of [['land', find(flat(h => h > 20 && h < 300))], ['sea', find(flat(h => h <= 0))]]) {
       const [x, z] = at, g = G.ground(x, z), E = X.emitters.strike; X.run(120); X.place(x, g + 400, z + 600, 0); calls.length = 0;   // the last kind's puffs gone first
       const asked = E.requested;
@@ -100,7 +104,7 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
       const puffs = G.particles.filter(q => q.emitter === E);
       out[kind] = { rounds: calls.length, water: calls.every(c => c[1]) ? 'all' : calls.some(c => c[1]) ? 'some' : 'none', worstMiss: +Math.max(...calls.map(([v]) => Math.abs(v.y - G.ground(v.x, v.z)))).toFixed(2),
         particles: E.requested - asked, palest: +Math.min(...puffs.map(q => q.color.b)).toFixed(2) }; }
-    G.snd.strike = strike; return out; });
+    G.snd.roundHit = roundHit; return out; });
   check('every round that lands leaves a mark and a sound of its own kind', r.land.rounds === 10 && r.sea.rounds === 10 && r.land.particles === 20 && r.sea.particles === 20 && r.land.water === 'none' && r.sea.water === 'all', r);
   check('where it crossed the surface, to within 1.5 m', r.land.worstMiss < 1.5 && r.sea.worstMiss < 1.5, [r.land.worstMiss, r.sea.worstMiss]);
   check('spray is white and earth is not', r.sea.palest > .8 && r.land.palest < .5, [r.sea.palest, r.land.palest]); }
@@ -118,10 +122,10 @@ await p.evaluate(() => { const X = window.__x; X.place(0, 3300, 0, 2); X.foe(-90
     X.place(sea[0], 300, sea[1] + 400, 0); X.run(300); const I = X.emitters.impact; X.spawnExplosion(new T.Vector3(sea[0], 0, sea[1]), 18, I);
     r.white = G.particles.filter(q => q.emitter === I && q.type === 'smoke' && q.color.b > .8).length;
     X.place(0, 1500, 0, 2); const e = X.foe(0, 0, 400, .5, 240, 1); X.killEnemy(e, 100);
-    r.pieces = [...X.debrisPool, ...X.wreckPool].filter(d => d.userData.active).length; X.run(10);
+    r.pieces = [...X.debrisPool, ...X.partPool].filter(d => d.userData.active).length; X.run(10);
     r.burning = G.particles.filter(q => q.heat > .2).length;
     for (let i = 0; i < 1200; i++) { X.clear(); G.player.hp = 100; G.jet.position.y = 1500; G.frame(1 / 60, false); }
-    r.left = { pieces: [...X.debrisPool, ...X.wreckPool].filter(d => d.userData.active).length, particles: G.particles.filter(q => [E, X.emitters.debris].includes(q.emitter)).length };
+    r.left = { pieces: [...X.debrisPool, ...X.partPool].filter(d => d.userData.active).length, particles: G.particles.filter(q => [E, X.emitters.debris].includes(q.emitter)).length };
     return r; });
   check('an explosion is the same size after 1 s at 30 and 60 fps (within 10%)', Math.abs(r.at30.spread / r.at60.spread - 1) < .1, [r.at60, r.at30]);
   check('and is carried along by what blew up', r.moving.drift > 60 && r.moving.drift < 200 && r.at60.drift < 30, r.moving);

@@ -57,6 +57,12 @@ detail behind everything below; read it before starting work.**
   argument is its place in the drawing order, since none of them writes depth:
   contrails, then smoke, then whatever adds light (the default). Smoke drawn
   after a flame would cover it even where the flame is the nearer of the two.
+- **The cockpit is drawn in two parts.** Everything opaque goes into the first sliver of the
+  world's own depth buffer, before the world (`ScenePass`, `COCKPIT_DEPTH`): nothing outside
+  is then ever in front of it, and the clouds and the smoke stop at it. The glass goes last,
+  in `GlassPass`, over the clouds and the effects, and its canopy must stay one convex shell
+  (`canopyInner`) outside everything else in the cockpit: that is what makes it transparent
+  without sorting. The jet's own `canopyMat` stays opaque.
 - **Use `smoothT(k, dt)` for smoothing, never `lerp(a, b, k * dt)`.** The latter
   is frame-rate dependent and diverges outright once `k * dt` exceeds 2, which a
   single long frame is enough to trigger.
@@ -67,8 +73,17 @@ detail behind everything below; read it before starting work.**
 - **The player's aircraft is one row of `AIRCRAFT`** (`plane` is the one flying):
   its builder, its hard points, camera, rates, speed and stores. Never write a
   wingtip, a rate or a missile count as a number elsewhere. Shapes are built in
-  metres of the real aircraft, and the F-22's are published figures:
-  `airframe.mjs` measures them, so correct the shape and not the figure.
+  metres of the real aircraft, and the F-22's are published figures and the Air Force's
+  own drawing: `airframe.mjs` measures them, so correct the shape and not the figure.
+- **Damage is points and cuts, not paint and not other models.** A hit is a point in the
+  craft's own space that its skin's shader reads (`Hurt`, `SCAR_GLSL`), because one texture
+  covers both wings and one skin is shared by every craft of a type. What can come off is
+  cut out of the model once (`breakUp`) by its `breaks`, so a new aircraft or enemy
+  needs those rows, its paint through `paint()` and its skins closed. Everything a hit can
+  show is compiled at load.
+- **Never hide an object that holds a light.** Three.js compiles the number of lights into
+  every lit shader, so hiding one recompiled all of them at the moment the player died.
+  Hide the model beside it, as the crash does.
 - **An enemy's numbers come from `ENEMY_TYPES`**, scaled by `DIFF()`. Do not
   test for a type by name in the combat code: add a column. A ship or a bomber
   is long, so hits go through `touches`, and the seeker's reach through
@@ -99,11 +114,13 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Fifteen more tools in `.github/tools/` go further. They run locally, not in CI,
+Nineteen more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
-before/after comparison is done, and `--aircraft f22|j36|f47` to fly another of
-the player's aircraft (the F-22 is the default).
+before/after comparison is done, `--aircraft f22|j36|f47` to fly another of the
+player's aircraft (the F-22 is the default), and `--view cockpit` to run from the
+cockpit instead of the chase view (`ui-test.mjs`, `views.mjs` and `cockpit.mjs` see to
+the view themselves).
 
 - `soak.mjs [--minutes 10] [--pilot bot|person] [--tag name] [--screens]` — a
   bot flies the game at a fixed timestep (lead pursuit, guns, missiles, forced
@@ -131,19 +148,23 @@ the player's aircraft (the F-22 is the default).
 - `audio-check.mjs [--render]` — renders the SoundEngine offline and checks the
   mix against the engine, positional audio, Doppler, the enemy engines (heard
   over the player's, a head-on pass, which three are voiced, and their render
-  cost against the player's engine), hits on metal, earth and water and the
-  enemies' guns (told apart, near from far, and how many voices a stream of hits
+  cost against the player's engine), how the cockpit view muffles all but the
+  headset, rounds striking metal, earth and water and the enemies' guns (told apart, near
+  from far, heard when the sound would arrive, and how many voices a stream of hits
   makes), the limiter, volume, and regressions the audio has actually had.
   `--render` writes WAVs to listen to.
 - `gunsight.mjs [--dt 0.0333]` — holds the gun cross on the HUD's lead marker
-  against targets flying straight lines at 200–1,000 m and checks the rounds
+  against targets flying straight lines at 200–950 m and checks the rounds
   hit; follows every round to check that no round which left with the cue lit
   passes outside the hit radius (the cue is cautious: an unlit shot near the
   edge can still hit), at the cue's edge, at the edge of the round assist's
   cone and against a target flying at the jet; checks every round fired
   through a hard turn passes through the gun cross's point; and checks the aim
   pull brings the cross onto the marker while firing and does nothing with the
-  trigger up or the marker outside its cone. Run it after touching the
+  trigger up or the marker outside its cone; and checks the gun's reach
+  (`GUN_RANGE`): marker, cue, assist and pull work inside it and stop outside
+  it, a round fired from outside it does no harm even to a target closing head-on, rounds
+  burn out there, and a missile locks from further. Run it after touching the
   gunsight, the camera or the guns.
 - `controls.mjs` — flies the jet with a made-up mouse and gamepad through the
   game loop at 60 and 30 fps: how fast and how cleanly the nose goes to the aim,
@@ -161,12 +182,16 @@ the player's aircraft (the F-22 is the default).
   [--mouse]` the person-like pilot flies them instead, and it reports how often
   they are won, how long they take and what is left. Run the first after
   touching missions, and the second after changing an enemy.
-- `airframe.mjs [--no-render]` — measures the player's aircraft from the triangles
-  drawn: the F-22 against its published length, spans, sweeps, wing area and fin
-  cant; and for every type, that each moving surface goes the right way and
-  stays inside its stop, that skins face outward (neighbouring triangles wound
-  the same way, a positive volume), that lamps, plumes and the missile rail are
-  where the shape is, and that it reaches the rates, speed and stores of its row.
+- `airframe.mjs [--part shape|fly|surfaces] [--no-render]` — measures the player's aircraft
+  from the triangles drawn: the F-22 against its published length, spans, sweeps, wing
+  area and fin cant, and its silhouette from above, the side and the front against
+  outlines traced from the US Air Force's three-view drawing; and for every type, that each
+  moving surface goes the right way and stays inside its stop, that skins face outward
+  (neighbouring triangles wound the same way, a positive volume), that no vertex value is
+  NaN (one blacks out the frame), that lamps, plumes, the missile rail and the pilot's eye
+  are where the shape is, that it reaches the rates, speed and stores of its row, and that
+  each surface answers its key the same at 60 and 30 fps, comes back to rest and is seen to
+  move from the chase camera. `surfaces` is the slow part; run it an aircraft at a time.
   Run it after touching a shape or `AIRCRAFT`, and look at its frames.
 - `handling.mjs` — holds each control key from rest in the game loop at 60 and
   30 fps and reports the steady rate, the time to 63% of it and to 90°, and the
@@ -183,7 +208,8 @@ the player's aircraft (the F-22 is the default).
   flares and without, and reports how often they hit: an enemy missile at the
   player, who taps C inside 700 m, and the player's at an enemy held flying
   away (evading off, so flares are its only defence). Fails unless flares cut
-  the hits and missiles without them mostly hit. Run it after touching flares
+  the hits and missiles without them mostly hit, and unless a missile fired
+  from lock range catches an enemy running at top speed. Run it after touching flares
   or missile guidance.
 - `effects.mjs` — renders a frame with and without an effect and counts the
   pixels that differ: smoke from an enemy 1 km off grows with its damage and is
@@ -202,6 +228,43 @@ the player's aircraft (the F-22 is the default).
   GRAPHICS changing every buffer, across a resize; and the game with
   `USE_VOLUMETRIC_CLOUDS` off. Run it after touching the sky, the light, the
   land, the sea or the clouds, and look at its frame of each hour.
+- `battle-damage.mjs [--craft f22,j36,f47,fighter,interceptor,ace,bomber,frigate]` — hits
+  each of the player's aircraft and each type of enemy, or those named, with real rounds
+  and missiles, and checks that each round's scar is where it met the skin and on that
+  side only; that each stage costs parts on the side that has been hit hardest by then, that a falling piece
+  put back makes the craft whole, that three shot down at once each keep their own scars, and that a missile always knocks something off; that an
+  engine dies and burns; that repairs, a restart and the next enemy to fly the same model
+  leave no trace; that no skin is seen from behind, whole or broken; that nothing is
+  compiled in mid-fight; and, with the frigate, that a mission's friendly ship shows its
+  own. Writes each at five states from four sides to `.github/tools/out/`. All eight take
+  about five minutes; run those you touched, and look at them, after touching a model,
+  the hit code or the damage code.
+- `damage.mjs [--range 1000] [--enemy fighter|interceptor|ace|bomber]` — renders one enemy
+  at each damage stage 1 km away in eight views and counts the pixels it changes: fails
+  unless a dying enemy marks several times what a fresh one does, and more than a
+  crippled one. Then a tail chase at 150–450 m, failing if the smoke hides much
+  of the target; and that the stages change where they should and cost parts, a
+  fresh enemy trails nothing and smoke does not fade while paused. Writes the
+  frames and the four stages close up to `.github/tools/out/`. Run it, and look at them,
+  after touching an enemy's model, its smoke or the particle shader.
+- `contrails.mjs [--altitude 3000] [--tag name]` — renders an enemy at 3,000 m
+  from 1.5 to 15 km, crossing, going away and closing, with sky and with sea
+  behind, and counts the pixels the aircraft and its trail each change: fails
+  unless the trail is seen from further in every view, and unless an enemy
+  that has just spawned shows its trail too. Also that a trail lasts longer the
+  higher it is laid and there is none below the floor, that it does not hide
+  the target in a tail chase, that a burning enemy leaves none and a killed
+  one's stays and tapers off, that no trail still showing is overwritten, and that a restart
+  clears them. Run it, and look at its frames, after touching the contrails,
+  the sky or where enemies spawn.
+- `cockpit.mjs [--tag name]` — checks the cockpit view (V): the toggle, through
+  pause, death and restart; that the canopy is clear, crossed once by every pixel
+  and drawn the same in any order; that smoke never covers the cockpit's frame;
+  that everything behind the HUD's glass is on it and nowhere else, that its
+  symbols stay on the world when the pilot's head moves, and the ladder on the
+  horizon; that the head moves the same at any frame rate; and how large the text
+  is at 1366×625. Run it, and look at its frames, after touching the cockpit, the
+  HUD or the order of the post passes.
 - `scene.mjs [--tag name]` — a scripted, seeded fight that renders the same
   frames on every run: level flight, then a kill with the particle pool under
   heavy-fight pressure. Run it on two copies of the game with different tags
@@ -236,7 +299,8 @@ the player's aircraft (the F-22 is the default).
   reads each layout once, on the page as the cases before it left it: a
   reading over the limit is a real allocation, however intermittent (the
   12.5 B a call some runs once read was a double boxed on return from a
-  function V8 sometimes did not inline; TODO.md).
+  function V8 sometimes did not inline; TODO.md). With `--view cockpit` it checks
+  the same against the text on the HUD's glass; run both.
 
 Everything below is still on you.
 

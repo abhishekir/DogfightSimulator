@@ -34,7 +34,8 @@ point there instead of repeating it.
   file's line count, something has rewritten the file in the other convention
   and the diff is no longer reviewable.
 - **Post chain** (`EffectComposer`): `ScenePass`, then the volumetric cloud
-  pass, then `EffectsPass`, then bloom, output, FXAA, and a grade pass that does
+  pass, then `EffectsPass`, then `GlassPass` (only in the cockpit), then bloom, output,
+  FXAA, and a grade pass that does
   lens falloff, lateral chromatic aberration, an S-curve and grain. The cloud
   pass is inserted at index 1 so sunlit cloud edges bloom with everything else.
   `ScenePass` draws the opaque world into `sceneRT`, a buffer of its own with
@@ -122,8 +123,15 @@ Where the gameplay lives, for anyone changing how the game plays:
   attacked from below went on upward after the pass at 400 m/s, the player
   followed, and a fight reached 32 km. `levelOff` now caps how steeply the way
   out of a pass or an evasion may climb: freely at `FIGHT_AGL`, level 1.5 km
-  above it, downward beyond. `soak.mjs` reports the player's altitude, so drift
-  shows in the figures.
+  above it, downward beyond. When the gun's reach came down to 1,000 m, fights
+  began to climb again: past it there is no lead marker, so a pilot chases the
+  aircraft itself, and with one enemy left and no missiles a fight could last
+  minutes and go up all the while (one run reached 11 km). An enemy leaving a
+  pass had its nose up and brought it down so slowly (`turnRate` .35) that it climbed most
+  of the way out. It now brings it down faster, only when the fight is above
+  `FIGHT_AGL`: 48 fights of five minutes against one that could not be killed
+  stayed under 5.2 km, where 3 of 36 had passed 8 km. `soak.mjs`
+  reports the player's altitude, so drift shows in the figures.
 - **Flares** (`dropFlares`, `updateFlares`). A salvo is two decoys that shed
   the aircraft's speed, fall and burn out in about 2.6 s. Every missile
   tracking the aircraft that dropped it, within 2 km and with a flare inside
@@ -153,7 +161,8 @@ Where the gameplay lives, for anyone changing how the game plays:
   30 (both scaled by the difficulty), and touching the terrain is fatal in under half a second. A player round
   does 2.5 (`GUN_DAMAGE`), so a wave-1 enemy takes 16 hits; a missile does 50,
   which kills outright through wave 3. An aircraft trails smoke in proportion to
-  the damage it has taken, readable from about 1 km (`emitWound`).
+  the damage it has taken, readable from about 1 km ("Reference: enemy damage"), and
+  is scarred and loses parts where it was hit ("Reference: battle damage").
 - **Scoring and resupply** (`killEnemy`). A gun kill scores 100 and a missile
   kill 200, times the type's and the difficulty's `worth`. Every kill adds 2 missiles, up to the
   aircraft's own rack (12 for the F-22).
@@ -169,9 +178,9 @@ Where the gameplay lives, for anyone changing how the game plays:
   nose up and ↑ pushes it down, as in a flight sim, and the start and pause
   screens say so. Throttle sets the target
   speed directly, from 40 m/s to the aircraft's top speed (450 for the F-22). A missile locks after F is held for 1.5 s with a
-  target within about 32° of the nose and 1,500 m (`LOCK_CONE`, `lockRange`;
-  2,200 m for a bomber, 3,000 m for a ship: inside 1,500 m a run on a ship had
-  time for one missile),
+  target within about 32° of the nose and 2,000 m (`LOCK_CONE`, `lockRange`;
+  2,500 m for a bomber, 3,000 m for a ship, as far as the radar reaches: inside
+  1,500 m a run on a ship had time for one missile),
   and leaves only on a lock: with nothing in the seeker no lock builds, and a
   lock lost before it completes starts again. (Holding F with nothing locked
   used to fire unguided every half second; a quarter of the person-like pilot's
@@ -185,6 +194,32 @@ Where the gameplay lives, for anyone changing how the game plays:
   that, so they never reach the radar); at their old size the text was 9-12 px,
   too small in the playtest, so nothing in them is under 12 units (16.5 px at
   720p).
+- **Weapon ranges.** The gun reaches 1,000 m (`GUN_RANGE`) and a missile locks
+  inside 2,000 m (`LOCK_RANGE`), twice that, and further off at something large
+  (`lockRange`, a column of `ENEMY_TYPES`). The gun's is enforced in four
+  places that all read the one constant: a round lives `GUN_RANGE /
+  GUN_MUZZLE_SPEED` (1.54 s), so it burns out about 1,000 m ahead of a jet
+  holding its speed; the lead marker, the cue, the round assist and the aim pull
+  work only on a target inside it; a round does no harm to a target that was
+  outside it when the round was fired; and the direction indicators turn red there.
+  The third is because a target that is not running away meets a round from much
+  further off, 1,500 m (at 70% throttle) to 1,700 m if it stands still and more if
+  it is closing: the sight called it out of range and the rounds hit all the same
+  (found in review). `inGunRange` is the one rule, by the distance the HUD reads
+  out, and each round carries which enemies were inside it when it left. There are two
+  other ways to make the sight and the rounds agree. Lighting the sight for
+  whatever a round can reach would bring it on at about 1,800 m in a head-on pass,
+  close to where a missile locks. Rounds that fly 1,000 m through the air were
+  tried: the reach in a level chase fell to 680 m, and to 605 m at full throttle.
+  Inside the range, an enemy running faster than the jet can still outrun the rounds
+  (from about 800 m at the 140 m/s an *extend* has over the player); its marker
+  is dim. A player's missile flies for 8 s (`MISSILE_LIFE`), which from lock
+  range catches an enemy running at that speed 60 times in 60; at 7 s it was 10
+  in 40. The HUD boxes the nearest enemy inside lock range. Enemy rounds and
+  missiles have their own lives (`ENEMY_ROUND_LIFE`, `ENEMY_MISSILE_LIFE`).
+  Until this, everything the player saw cut in at 1,500 m, the sight and the
+  seeker alike, and rounds flew for 2.5 s, 1,640 m in a level chase and up to
+  2,760 m at a standing target: further than a missile could lock.
 - **HUD** (`drawHUD`). A 2D canvas over the 3D view, redrawn every frame. One
   type stack (`HUD_FACE`, system monospaced faces, with the font strings built
   once in `HF` and `HFB`) and one palette: `HUD_TXT` for readings, `HUD_DIM` for
@@ -210,7 +245,9 @@ Where the gameplay lives, for anyone changing how the game plays:
   it, so the guns never pointed at the middle of the screen: the old fixed
   reticle was 3–5° off the gun line, and a target held in it was missed beyond
   about 250 m. `GUN_MUZZLE_SPEED`, `GUN_ROUND_LIFE`, `GUN_HIT_RADIUS` and
-  `GUN_ORIGIN` are the ballistics the sight and the cannon share.
+  `GUN_ORIGIN` are the ballistics the sight and the cannon share. All of this is
+  the same from the cockpit (V), where part of it is drawn on the HUD's glass:
+  see "Reference: the cockpit view".
   Round assist: a round fired while the lead point is within `GUN_ASSIST` (1.5°)
   of the nose leaves aimed at the lead point. The cannon and the cue go by one
   rule, `gunAssisted(gunSolution(target))`, and the sight's ring is the larger
@@ -279,9 +316,21 @@ diff. What worked during the rendering overhaul:
   shadows against a ray through it, the sun, its glint and the brightness at
   every hour, the graphics setting. It writes a frame of each hour; look at them.
 - For the player's aircraft, `.github/tools/airframe.mjs`: the F-22 against its
-  published figures, every moving surface of every type, which way the skins face,
-  and the rates, speed and stores each row promises. Every other tool takes
-  `--aircraft f22|j36|f47` to fly another of them.
+  published figures and its outline against the Air Force's drawing from three
+  sides, every moving surface of every type and that it is seen to move from the
+  chase camera, which way the skins face, and the rates, speed and stores each row
+  promises. Every other tool takes `--aircraft f22|j36|f47` to fly another of them.
+- For how damage shows on any aircraft or ship, `.github/tools/battle-damage.mjs`: that
+  a scar is where the round struck, that what falls off is what is missing, and that a
+  repair or a restart leaves no trace.
+- For an enemy's model or its damage smoke, `.github/tools/damage.mjs`: how
+  large a mark each damage stage makes on the screen at 1 km, and how much of
+  the target its smoke hides in a tail chase.
+- For contrails, `.github/tools/contrails.mjs`: from how far a trail is seen
+  against how far the aircraft is, and that it hides no target in a tail chase.
+- For the cockpit view, `.github/tools/cockpit.mjs`: that the canopy is clear
+  and needs no sorting, and that the HUD's symbols stay on the world. Every other
+  tool takes `--view cockpit` to do its checks from inside.
 - For audio, `.github/tools/audio-check.mjs`: it renders the SoundEngine
   offline, each bus soloed, measured A-weighted, and checks the mix and the
   regressions listed in it. Ears and headphones differ; its numbers do not.
@@ -347,7 +396,9 @@ each:
 | either, at altitude (no terrain code) | 4–8 | 3–7 | under 1 |
 
 Snaps at 60 fps are 0 throughout. `--check` holds rocks under 18 and snaps
-under 5. (The rock counts first quoted for this, 13–37, were miscounted: the
+under 5. One low run over 18 is not a finding: eleven five-minute ones of the same game gave
+9–19, and eleven after the damage and the ranges came in 10–21 (means 12.9 ± 0.9 and
+14.0 ± 1.1). Repeat it before believing it. (The rock counts first quoted for this, 13–37, were miscounted: the
 tool compared the nose's turn rate where it meant the time since the last
 reversal. A third review found it.)
 
@@ -483,7 +534,7 @@ they all are without leaving the sight.
 - **Closer:** larger, and grey to yellow to red as the enemy approaches. One
   way to pick the steps is by weapon: red inside the gun's reach (the sight's
   `inRange`, about 1,000 m), yellow inside missile lock range (`LOCK_RANGE`,
-  1,500 m), grey beyond, up to the radar's 3 km. Size can grow continuously
+  1,500 m then), grey beyond, up to the radar's 3 km. Size can grow continuously
   with closeness. Fix these by play.
 - **Bearing:** the direction from the jet to the enemy, projected into the
   screen about the gun cross (behind the jet it must still point the right
@@ -511,12 +562,10 @@ still passes, and a playtest finds it useful rather than cluttered.
   (`IND_RADIUS`), or 26 px outside the gun ring where that is wider (with a
   target at 60 m the gun ring is 124 px and the indicators' ring 150 px). Arcs,
   not triangles or chevrons, so they cannot be read as either warning's arrow.
-- **Colour by weapon:** red under 1,000 m (`IND_GUN_RANGE`), yellow under
-  `LOCK_RANGE`, light grey beyond. Not the sight's `inRange`, which the task
-  above calls "about 1,000 m": it is rounds reaching the target within their
-  2.5 s life, and against a target sat still ahead it holds out to 1,750 m at
-  no throttle and 2,800 m at full (measured by `indicators.mjs`), past lock
-  range, so red would have sat outside yellow.
+- **Colour by weapon:** red under 1,000 m (`GUN_RANGE`), yellow under
+  `LOCK_RANGE` (2,000 m), light grey beyond. When this was written the gun
+  reached past lock range and red was only a label; the gun now stops where red
+  does ("Weapon ranges" under "The game loop").
 - **Size:** each arc grows from 12 to 40 px long and from 2.5 to 5 px thick as
   its enemy closes from 3 km; beyond 3 km it stays at the smallest and dims.
   Every arc has a dark band under it: without one, grey arcs vanished against
@@ -1014,8 +1063,11 @@ reads up to 18 textures a pixel, on rock; the land's maps, drawn as the camera m
 change of hour); and the trees, which also cast shadows (37,000 planted at once
 over a wooded coast).
 The smoke shader is heavier than it was too (two textures, lit by its own
-relief) but covers about as much of the screen: "Reference: explosions, smoke
-and contrails" has the overdraw.
+relief) but covers about as much of the screen: "Reference: explosions and
+smoke" has the overdraw.
+Also: the damage scars, a loop over up to 13 points at each pixel of a craft; the
+cockpit, one draw of its own and a pass for the glass; and the contrails, 3,200
+segments aged in the shader.
 
 Until it is measured there is a guard. GRAPHICS on the start and pause screens
 has HIGH and FAST (`GRAPHICS`: no MSAA, fewer pixels, coarser clouds, mirror and
@@ -1029,8 +1081,8 @@ to get there and one that draws one every few seconds takes many minutes. Ten in
 In software (SwiftShader, 1280×720, one process) a frame of the start screen takes 1.3–2.0 s
 where it took 1.0–1.5 before the world was rebuilt, and the first one 7.2 s
 where it took 5.8. That says nothing about a GPU.
-The new aircraft (18,000 triangles in 54 meshes for the F-22, where the old jet was
-9,500 in 84) add 0.2 s to the load, 1.56 to 1.76 s, and perhaps a tenth to a
+The three aircraft (12,500 triangles in 44 meshes for the F-22 now, 18,000 in 54 as it
+was then, where the old jet was 9,500 in 84) added 0.2 s to the load, 1.56 to 1.76 s, and perhaps a tenth to a
 960×540 frame in flight (1.48 to 1.63 s, three runs each, ranges that overlap);
 the jet also fills more of the screen now that the camera stays close.
 The trees' shadows, which were missing until the pull request's review, take a
@@ -1041,29 +1093,7 @@ one integrated and one discrete GPU, on HIGH and on FAST, and both rows of
 `GRAPHICS`, the 42 and the default for `USE_VOLUMETRIC_CLOUDS` are chosen from
 it.
 
-### 5. Battle damage on the airframe — P3
-
-Damage shows as smoke, and near the end flame, from the tail ("Reference:
-explosions, smoke and contrails"), and a kill leaves the aircraft's own nose,
-wings and tail falling. The airframe itself goes from pristine to that with
-nothing in between.
-
-- **Surface damage.** Scorch and soot around hit locations. The airframe
-  materials already carry procedurally generated panel normal and roughness maps
-  and the lofts carry arc-length UVs, so a damage mask blended into those maps
-  fits naturally and needs no new texture assets.
-- **Structural loss.** Pieces departing on heavy hits (`spawnDebris` and
-  `throwPiece` already do it for kills) and a flame from an engine that has been
-  killed.
-
-Reuse the particle pool rather than adding another (see "Reference: the
-particle pool").
-
-**Done when:** an aircraft that has taken hits shows scorch where it was hit,
-heavy hits knock pieces off, a killed engine trails flame, no texture assets
-are added, and the soak still drops nothing outside the trails.
-
-### 6. Wingtip vortices and contrail polish — P3
+### 5. Wingtip vortices and contrail polish — P3
 
 **Wingtip vapour** (`updatePlayer`, `// Wing vapor`) streams from both of the
 player's wingtips above 3 G, thicker, larger and longer-lived up to 7 G. Every
@@ -1082,7 +1112,7 @@ checks against the wing; an enemy's would have to be added to `ENEMY_TYPES`.
 **Done when:** a roll visibly twists the pair of wingtip contrails, and the vapour
 still grows with G.
 
-### 7. The flight model allows 30+ G — P4 (decision)
+### 6. The flight model allows 30+ G — P4 (decision)
 
 The HUD's G readout regularly shows 30–37 G in hard turns. Steady pitch rate
 reaches about 1.05 rad/s (60°/s, `.github/tools/handling.mjs`),
@@ -1127,7 +1157,7 @@ setting ("More settings"). The measurements support trying a lower rate such
 as 150°/s; they do not say what a person will prefer.
 `.github/tools/handling.mjs` says what any pair of values gives.
 
-### 8. More settings — P4
+### 7. More settings — P4
 
 The start and pause screens set the aircraft, the difficulty, the view, mouse flight, its
 speed and which way is up, the time of day and the graphics (`settings`,
@@ -1153,7 +1183,7 @@ speed and which way is up, the time of day and the graphics (`settings`,
 whichever of those other settings exist; they persist across a reload, and
 `ui-test.mjs` covers them.
 
-### 9. Cloud and water quality — P4
+### 8. Cloud and water quality — P4
 
 - Clouds are one deck of cumulus and a painted sheet of cirrus above it. There is
   no overcast, no rain and no other kind of cloud, and the deck repeats every
@@ -1166,7 +1196,7 @@ whichever of those other settings exist; they persist across a reload, and
   mirrored camera can see, a little more than the screen (`REFLECT_ZOOM`). The
   volumetric clouds are not in it; the water puts them back from the field.
 
-### 10. Small things to keep in mind — P4
+### 9. Small things to keep in mind — P4
 
 - **Not tried by hand:** a real gamepad (the checks feed the game a made-up one),
   its rumble, the mouse in Firefox and Safari, and what the new sounds are like
@@ -1289,22 +1319,14 @@ did before there was anything else (`controls.mjs` checks it).
 target (`targetView`), Tab picks the next target, and the pad's right stick
 looks round. `.github/tools/views.mjs` checks all of it.
 
-- **Cockpit** (`cockpit`, `cockpitCamera`): a frame, panel, seat rails and a
-  combining glass, fixed to the jet and drawn only from inside; the jet's own
-  canopy is hidden there. The panel is a canvas redrawn 20 times a second.
-- **The glass** (`drawGlass`) carries the pitch ladder, flight-path marker, gun
-  cross and speed and height. A symbol is put where the line from the pilot's
-  eye to what it stands for crosses the glass (`glassDir`), so it lies on that
-  thing whatever the head does; the check is zero error in 60 placements. The
-  flat HUD drops what the glass and the panel already show.
+- **Cockpit**: "Reference: the cockpit view". The jet's own canopy is hidden there,
+  and nothing in the simulation depends on the view.
 - **Target camera**: behind the jet as seen from the target. It turns at most
   200°/s, goes round the jet and never nearer than 40 m, moves in before it is
   lifted over a hill, and when the target dies waits 1.1 s, then goes on to the
   next. In the cockpit it turns the pilot's head instead, which leans to see
   past the seat.
-- **Sound in the cockpit** (`setCabin`): what is outside comes through the
-  canopy with its top taken off, 8.3 dB down for the engine, 10.8 for the gun
-  and 4.5 for an explosion; the headset tones do not change.
+- **Sound in the cockpit**: "Reference: the sound engine".
 
 ---
 
@@ -1313,7 +1335,8 @@ looks round. `.github/tools/views.mjs` checks all of it.
 Three, chosen on the start or the pause screen (`settings.aircraft`, a card each
 with a picture drawn at load). On the start screen the choice applies at once;
 in a flight it waits for the next one. All three are built once, at load
-(20–40 ms each in software), and kept in `hangar`; `takeAircraft` swaps them.
+(100–260 ms each in software, the F-22 longest), and kept in `hangar`; `takeAircraft`
+swaps them.
 
 | | roll, pitch, yaw (°/s) | top speed | missiles, flares | share of a hit |
 |---|---|---|---|---|
@@ -1333,6 +1356,9 @@ everything in the game is 2.6 times life size, as the old jet was.
 - `hull` skins a body between sections, each a few corners from the top round to
   the bottom. A corner stays sharp unless it is given a radius, which is how a
   chine and a flat underside are had.
+- `Skin` takes sheets, grids of points turned into a smooth surface. Two sheets that
+  share an edge meet in a hard one, which is how the F-22's body, measured off a
+  drawing, keeps its chines.
 - `wing` is a planform (leading and trailing edge as lines), a thickness and a
   dihedral; `panelOf` cuts a piece of it between two spans and two shares of the
   chord. The fixed wing is made of such pieces (`rigid`) and so is every control
@@ -1340,7 +1366,8 @@ everything in the game is 2.6 times life size, as the old jet was.
   `HINGE_LAP`, or daylight shows along the hinges.
 - `paintAirframe` is one picture per aircraft, drawn in metres over its plan and
   laid on from above: camouflage, doors, panel lines, and the fins' markings
-  along its foot. It is on the second set of texture coordinates (`uv1`); the
+  along its foot. An aircraft with `under` in its row has a second picture beside it
+  for its underside, as the F-22 does. It is on the second set of texture coordinates (`uv1`); the
   panel relief stays on the first.
 
 **The moving surfaces** (`poseSurfaces`) each have a row of shares: of pitch,
@@ -1354,14 +1381,23 @@ not from any source.
 
 **What the shapes rest on.**
 
-- **F-22**: published figures. 18.9 m long, 13.56 m span, 8.84 m over the
-  stabilators (Lockheed Martin's and the USAF's fact sheets); a wing of 78 m²
-  swept 42° in front and 17° forward behind (Virginia Tech's
+- **F-22**: published figures, and the US Air Force's three-view drawing of the F-22A
+  (11 April 2006, public domain:
+  [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Lockheed_Martin_F-22A_Raptor_3-view_line_drawing.jpg)).
+  18.9 m long, 13.56 m span, 8.84 m over the stabilators (Lockheed Martin's and the
+  USAF's fact sheets); a wing of 78 m² swept 42° in front and 17° forward behind
+  (Virginia Tech's
   [2011](https://archive.aoe.vt.edu/mason/Mason_f/F22Spr11.pdf) and
   [2005](https://archive.aoe.vt.edu/mason/Mason_f/F22S05.pdf) design notes); fins
-  canted 28°. `airframe.mjs` measures all of them from the triangles drawn. The
-  sections of the body, and where the hinges lie, are by eye: no three-view
-  drawing could be opened while it was made, so it has not been laid over one.
+  canted 28°. `airframe.mjs` measures all of them from the triangles drawn, and lays
+  the silhouette over outlines traced from the drawing with the wheels taken off: the
+  area both cover, over the area either does, is 99.4% from above, 98.6% from the
+  side and 85.8% from the front, and no edge strays further than 0.10, 0.16 and 0.20
+  units, of 27.8 to the length. The front is lower because most of it is thin edges.
+  The drawing's own views disagree by about 0.2 units on the height of the canopy,
+  and the model follows the side view. The paint is an impression of the two-grey
+  scheme, and the doors, vents and panel lines are placed by eye; so is the shape
+  inside the silhouettes (the curve of the back, the ducts).
 - **J-36**: estimates made from photographs, which put it at around 22 m long
   and 20 m across and disagree by several metres; a tailless double delta with
   three engines, one of its three intakes on the back
@@ -1379,7 +1415,9 @@ smooths the rest. It used to smooth all of it, and so hung back in proportion to
 speed: 46 m at rest, 122 m at Mach 1.07, where the jet was a speck.
 
 **To add one**, write a builder and a row, then run `airframe.mjs` (which takes
-every row), the UI test, and the soak and the gunsight with `--aircraft`.
+every row), `battle-damage.mjs --craft`, the UI test, and the soak and the gunsight
+with `--aircraft`. Its `breaks` say what can be shot off it ("Reference: battle
+damage"), and `eye` where its pilot sits in the cockpit all of them share.
 
 ---
 
@@ -1516,9 +1554,9 @@ how the game plays is measured with it:
   pulls. It learns the jet's turn rates by watching it turn.
 - It fires the gun while the HUD's shoot cue is lit and the mark is inside the
   ring, under 1,000 m on the range readout. It holds F when the target box (the
-  aircraft itself, not a lead marker) is near the aim point under 1,500 m, keeps
-  holding while the lock diamond shows, and lets go when it sees none or sees
-  the launch.
+  aircraft itself, not a lead marker) is near the aim point inside the game's
+  lock range, keeps holding while the lock diamond shows, and lets go when it
+  sees none or sees the launch.
 - With `--mouse` it moves the game's mouse aim instead, with the same delay and
   noise, no faster than a hand does.
 - In a mission it picks its target from the markers, as with TAB: a fighter close
@@ -1561,9 +1599,10 @@ standard error. "All" is the game after the first five playability changes;
 the two rows after that are `main` after them and the game after the next three
 ("Enemies fly twitchily", "Aim assist for the gun", with the fight held at a
 sane altitude: see "Where the fight is"); the next two are before and after the
-new explosions, smoke, contrails and impact sounds; the last two are survival
+new explosions, smoke, contrails and impact sounds; the two after them are survival
 with the enemy types and the harder waves ("Reference: missions, enemy types and
-difficulty"). The first figure is the
+difficulty"); the last two are before and after the weapon ranges, the battle damage and the
+quicker way down from a high pass were put on top of it. The first figure is the
 author's campaign; where a reviewer re-ran a variant independently, theirs
 follows after a slash.
 
@@ -1585,6 +1624,8 @@ follows after a slash.
 | then the new explosions, smoke, contrails and impact sounds | 16 | 1.46 ± 0.11 | 33 in 4 h | 9.16% | 0 | 13 of 23 inside 10 s |
 | then enemy types, new waves and a harder PILOT | 16 | 2.11 ± 0.10 | 32 in 4 h | 7.37% | 0 | 12 of 33 inside 10 s |
 | the same, flown with the mouse | 8 | 2.75 ± 0.13 | 107 in 2 h | 12.55% | 0 | 15 of 18 inside 10 s |
+| the game with three aircraft (d4d54c0), by keys again | 8 | 2.22 ± 0.08 | 25 in 2 h | 9.85% | 0 | 7 of 20 inside 10 s |
+| then the weapon ranges, battle damage and the way down | 8 | 2.13 ± 0.16 | 22 in 2 h | 11.05% | 0 | 7 of 18 inside 10 s |
 
 The two campaigns agree in direction more often than in size, and the same
 game differs between them by up to 0.2 kills a minute. Read accordingly:
@@ -1612,6 +1653,15 @@ game differs between them by up to 0.2 kills a minute. Read accordingly:
   interval −0.58 to +0.04) and was inconclusive. What is certain is the
   behaviour: a quarter of the old game's missiles left without a lock, and none
   do now.
+- **Weapon ranges (gun cut to 1,000 m, missile lock raised from 1,500 to
+  2,000 m): no change in difficulty was resolved**, then or again in the last two rows of the
+  table (10 deaths in two hours, 12 before). Eight runs each of the game
+  before (4201ab6), with the gun cut alone, and with both: 1.23 ± 0.14,
+  1.28 ± 0.10 and 1.34 ± 0.09 kills a minute, 18, 15 and 21 gun kills, and 0, 3
+  and 2 deaths, all in two hours. The difference with both, +0.11, has a 95%
+  interval of about −0.2 to +0.4, so a modest easing is not excluded. This
+  pilot never fired past 1,000 m, so it cannot say what the shorter gun costs a
+  player who did.
 - **The 210°/s roll: the pilot's results suggest a cost once the gunsight is
   in; its size is uncertain.** Both campaigns put it lowest, about 0.25 kills a
   minute under the old roll, and no difference was detected at 150°/s. The
@@ -1657,13 +1707,23 @@ ducked with them would duck itself), and held fire pulls the engine bus to
 both persisted in `localStorage`. Hiding the tab pauses the game, which
 suspends the audio clock.
 
+**In the cockpit view** every bus but the headset's goes through the canopy
+(`setCabin`, `CABIN`): a shelf above 500 Hz and a level, for the engine, the
+cannon and the world each their own. Measured, the engine drops 8 dBA and loses
+nearly all it had above 1 kHz, the cannon drops 7.5 and a blast 4.7, so the cannon
+and the enemies stand further clear of the engine than outside. (A gentle
+low-pass, the first guess, took under 3 dB off the engine: most of its energy is
+below 250 Hz.) `_setupHush` adds a quiet hush 3 dB under the engine, heard only
+inside. The change takes about 0.2 s, and outside the mix is what it was.
+
 **Positional audio.** `snd.updateListener(camera, dt)` runs once per frame after
 the camera moves. A world-space sound is built in three steps:
 
 1. `const v = this._voice(pos, bus, refDistance, follow)` — an HRTF
    `PannerNode` with the inverse distance model, behind a lowpass that stands in
    for air absorption (`22000 / (1 + d / 600)` Hz). `v.delay` is the travel
-   time from `pos`; start the sources at `currentTime + v.delay` and connect
+   time from `pos` (`_travel`, below); start the sources at `currentTime + v.delay` and
+   connect
    them to `v.input`.
 2. Push the sources' `detune` params (oscillator or `BiquadFilter`) onto
    `v.detune`. Doppler is computed from closing speed every frame and written to
@@ -1717,19 +1777,46 @@ send into one shared terrain-echo convolver that falls off more slowly with
 distance than the direct sound; level scales with `scale` (1 an enemy, 2 the
 player's crash). `impact(pos)` is the airframe striking the ground.
 
-**Hits and enemy guns.** `metalHit(target, pos, vel)` is a round on an airframe,
-`strike(pos, water)` one landing, `enemyGun(e)` an enemy firing. `_bakeImpacts`
-renders a few variants of each at load: metal is a tick, a knock and five
-inharmonic partials that ring for about 50 ms; earth a thud and falling grit;
-water a slap and spray. Measured, 94% of a metal hit is above 1 kHz, 61% of a
-splash and 2% of a thud. Each is a voice at the impact, so distance, direction
-and the delay come with it, and a low-pass of its own closes with distance much
-faster than air does (a fudge: with the air's alone a hit at 800 m was a quieter
-copy of one at 100 m; with it the ring goes and the knock stays). A cannon lands
-33 tracers a second and each voice has an HRTF panner, so one target, and one
-kind of ground, makes at most one sound every `IMPACT_GAP` (0.07 s), and an
-enemy's volley is one voice. The player hears enemy hits on their own jet the
-same way. `hitMarker()` is still the confirmation tone, dry and in the headset.
+**Rounds striking things, and enemy guns.** `hitMarker()` is a tone on the
+headset, at once, limited to one per 80 ms, and only says that a round hit. The
+blow itself is `snd.roundHit(kind, pos, vel, target)`: `metal` for an enemy,
+`dirt` or `water` for the ground (`landRound`, which also throws up the
+dust or the splash). `snd.enemyGun(enemy, pos, vel)` is called for every round an
+enemy fires, and `snd.airframeHit()` for each that hits the player, dry, since
+it is heard through the airframe.
+
+- All of them are baked at load (`_bakeStrikes`, `_bakeEnemyGun`), four or five
+  of each, clusters and volleys mixed from single ones to keep that short. Metal
+  is a 1 ms crack, a crunch and a ring of seven inharmonic modes dying in 20–50
+  ms: longer or fewer modes make it a bell. Dirt is a low thud with grit
+  pattering after it, water a slap and a wash of spray. A low-pass closes on a hit
+  with distance much faster than air does (a fudge: with the air's alone a hit at
+  800 m was a quieter copy of one at 100 m; with it the ring goes and the knock
+  stays). An enemy's round plays four reports at 27 a second, about as long as the gap to its next round
+  (0.12–0.2 s), so a volley runs together into one burst.
+- **Rate limit.** Each enemy, the ground and the sea play one strike every
+  70–105 ms (`STRIKE_GAP`), about 11 a second under a full burst. Strikes left
+  out are heard as a cluster of four in the next one. Past `STRIKES[kind].range`
+  there is no sound.
+- **One voice per source.** Sounds from one source on their way together share a
+  voice (`_shot`), and `updateListener` moves it to where each came from 60 ms
+  before it arrives. A voice each cost four times as much: one enemy under fire
+  and one firing cost 1,500–1,800 ms per 20 s of offline render, nearly all of
+  it in making panners, against about 430 ms shared.
+- **Travel time** (`_travel`, for every world sound): a listener flying at 300
+  m/s toward a sound made 500 m ahead meets it after 500 / (343 + 300) s, not
+  500 / 343. Without that, a head-on enemy's guns were heard after it had
+  passed. Flying away the time is held at d / 343, since a jet faster than sound
+  would otherwise never hear what is behind it.
+
+Measured against the engine at 70%: hits on an enemy 100 m off 10 dB above, 800
+m off 8 dB below, duller, and arriving 2 s later (listener still); rounds in the
+ground at 300 m 5 dB above and in the sea 7 dB above; an enemy firing 5 dB above
+at 300 m and 1 dB above at 500 m, where it opens fire; a round hitting the
+player 5 dB above. Under the player's own cannon, hits are heard only to about
+200 m; from further off they come through when the trigger is released, and
+`hitMarker` covers the rest. Nobody has judged these by ear yet:
+`audio-check.mjs --render` writes `strikes.wav`.
 
 **Enemy engines.** `snd.enemyEngines(enemies, dt)` runs at the end of
 `updateEnemies`. A voice (`_enemyEngine`) is two layers, against the player's
@@ -1746,15 +1833,16 @@ passes. A killed enemy's engine is heard until the sound of its end arrives,
 with its blast, keeping the Doppler shift it had.
 
 Measured (audio-check, "enemy engines"): head-on at 70% throttle, its best
-third-octave band is 4 dB above the engine and wind's at 500 m, 2 dB below at
-1 km and 6 dB below at 1.5 km, so it is heard from about 1 km, twice the range
-at which it opens fire. (The task asked for it to be heard "before the radar
-warning"; the game has none, and the radar shows every enemy inside 3 km,
-which covers the spawn ring, so the firing range stood in.) A 30 m head-on pass
-peaks 3–4 dB above the engine and is 4–5 dB louder in the left ear as it
-passes on the left, and the whine drops two octaves across it (3,047 Hz to
-762 Hz: the octave cap either way). Receding, the whine sits under the
-player's own roar in the full mix; what is heard after the pass is the roar,
+third-octave band is 3 dB above the engine and wind's at 500 m, 3 dB below at 1
+km and 7 dB below at 1.5 km (one seed; it reads within about 2 dB of the mean of
+six), so it is heard
+from about 1 km, twice the range at which it opens fire. (The task asked for it
+to be heard "before the radar warning"; the game has none, and the radar shows
+every enemy inside 3 km, which covers the spawn ring, so the firing range stood
+in.) A 30 m head-on pass peaks 3–4 dB above the engine and is 4–5 dB louder in
+the left ear as it passes on the left, and the whine drops two octaves across it
+(3,047 Hz to 762 Hz: the octave cap either way). Receding, the whine sits under
+the player's own roar in the full mix; what is heard after the pass is the roar,
 an octave down.
 
 Cost, measured as offline render time of 20 s with everything else in the engine
@@ -1791,7 +1879,7 @@ audio-check does.
 
 ---
 
-## Reference: explosions, smoke and contrails
+## Reference: explosions and smoke
 
 **Puffs.** Smoke is a camera-facing quad with one of four baked puffs
 (`createPuffAtlas`: a heap of balls, its normal, height and thickness), lit by
@@ -1810,25 +1898,14 @@ size: 55 a missile kill, 45 a gun kill, 18 a missile on a hillside. It is a flas
 glow, burning puffs that drag stops and that cool into the cloud they leave,
 sparks, and torn plates from anything of 30 or more. `carry` is the velocity of
 what blew up, and everything inherits it. Near the surface it adds a fountain
-of earth or water (`groundBurst`). A kill also throws the enemy's own nose,
-wings and tail (`spawnWreck`, three sets), some burning, and the piece with the
+of earth or water (`groundBurst`). A kill also throws what was left of the craft:
+nose, wings, tail and all (`burstApart`), some burning, and the piece with the
 engine in it blows up where it lands. Drag and lift are per second; they were
 per frame, and explosions spread further at 30 fps than at 60 (40% further in
 `effects.mjs` with that put back).
 
-**Damage smoke** (`emitWound`). From 10% damage an enemy trails a thin pale
-streak that thickens and blackens to the end, with flame at its root for the
-last third. The player's starts at 70 HP and is smaller and shorter-lived,
-because the chase camera flies through it. Seen from 1.1 km at 1280×720 it
-changes about 90 pixels at 60% health, 570 at 30% and 1,100 at 8%.
-
-**Contrails** (`layContrail`, `updateContrails`). One ribbon mesh holds every
-aircraft's. A trail's life follows the height it was laid at: none below 900 m,
-12 s from 3,400 m (a fudge: real ones need about 8 km, and the fight is lower).
-An enemy at 3,500 m and 2.4 km off shows as 850 pixels of trail and 23 of
-aircraft. The ribbon is never drawn narrower than a pixel and a half; below that
-it gets fainter instead, or it breaks into dashes. It fades out within 40–140 m
-of the camera, which otherwise flies inside the player's own.
+**Damage smoke** is under "Reference: enemy damage", and what falls off under
+"Reference: battle damage". **Contrails** have a section of their own.
 
 **Rounds landing** (`landRound`). The point where a round crossed the surface is
 found by halving its last step, within 1 m, and only within 2 km of the camera.
@@ -1846,6 +1923,194 @@ It was so before.
 
 ---
 
+## Reference: battle damage
+
+Every craft shows damage the same way, the player's three aircraft, the enemies and the
+ships, with the code under "BATTLE DAMAGE". It is only seen: nothing about it changes how
+anything flies, and a dead engine gives as much thrust as a live one.
+
+- **Scars.** Each hit leaves a point in the craft's own axes, and the skin's shader
+  (`scarsAt`) draws soot, a hole and bare metal round it, with an edge that glows for a
+  few seconds. Points rather than paint, because the paint is mirrored left to right
+  and a mark in it would show on both wings. `Hurt.hit` picks the first skin on the
+  round's path, or the nearest to it: hits are a sphere round the craft (or a line of
+  them, `touches`), so many a round that counts never touches the metal. There is room for
+  nine scars (`MAX_HITS`); after that the nearest grows.
+- **Pieces.** `breakUp` cuts each model once, along the lines its `breaks` give, ragged by
+  `RAG`. Losing a part hides those triangles and shows a torn end with its spars, and the
+  piece that falls (`throwPart`, from `partPool`) is the same triangles with the same
+  scars. Each piece in the pool has a skin of its own of every kind (`fallenSkin`): when
+  twelve of a kind were worn by turns, three kills in quick succession changed the scars
+  on pieces that were still falling. The torn ends are in every model from the start, hidden, so whatever walks a
+  model's meshes has to skip those that are not `visible`: the menu's pictures once did not.
+- **What each stage costs** is in `breaks.losses` for the player's aircraft and in
+  `stages` where an enemy is built: one part from each group, the one nearest the hits, on
+  the side that has taken the most by then. A craft hit on the left and then harder on the
+  right loses the right wing and the engine on the right, and the left stays as it was. (The
+  first stage used to settle the side for good.) A missile that costs no stage still knocks
+  something off (`loose`).
+
+| hit points | F-22 | J-36, F-47 | fighter, ace | interceptor, bomber | ships |
+|---|---|---|---|---|---|
+| over 75% | scars | scars | scars | scars | scars |
+| to 50% | a flaperon, rudder or stabilator | an elevon, elevator or canard | scars | scars | a dome or launcher |
+| to 25% | a wingtip | a wingtip | a wingtip and a canard | a wingtip and a stabilator | the mast |
+| the rest | most of that wing and a fin | most of that wing and another surface | most of that wing and the fin's top | the same | the gun and the funnel |
+
+- **The engine.** Below 45 HP (`ENGINE_DEAD_HP`) the player's outermost engine on that side
+  goes dark and trails flame. A dying enemy loses one the same way.
+- **Repairs.** Clearing a wave gives back 25 HP. The scars never stand for more hit points
+  than are missing, oldest gone first, and parts return as the stage falls.
+- **Lights.** A lamp on a lost part goes to no intensity rather than out of sight, and on
+  death only the model is hidden (`jetHurt.model`), not the jet: the number of lights is
+  compiled into every lit shader. Hiding the jet took its two lamps with it, and every lit
+  shader was compiled again at the moment of the crash.
+- **Models are lent.** Each craft's paint and geometry are made once and its parts cut
+  once; `craft(name)` lends a model to each enemy that spawns, one that is free or a new
+  clone, in a group (`e.mesh`) that stays the same object for the enemy's life, because
+  sounds, missiles and the HUD hold it. `readyCraft` builds a mission's types before it
+  starts. Built on first use, it fell on the first good burst, in the middle of a fight.
+- `hurtRnd` is the damage's own random numbers, so that being hit does not shift the ones
+  the game flies by.
+- From the cockpit view none of it can be seen on your own jet.
+
+`.github/tools/battle-damage.mjs` fires 60 rounds from all round at each. From the scar to
+where a ray along the round's path first meets the model the median is 0.35 to 0.61 craft
+units, where an aircraft spans about 20. It also draws every craft one-sided and
+two-sided, which has to look the same: the interceptor's intakes were open at the back,
+and its fins stood clear of its body.
+
+**What it costs.** Main took 2.6 s to run the page's script and 1.5 s to draw the first
+frame; this takes 3.8 and 1.1 (medians of five, SwiftShader). A profile puts 0.3 s of it
+in cutting the models and 0.25 s in painting the F-22; most of the rest is compiling at
+load what used to be compiled in the first frame. A frame's script costs the same
+(median 0.1 ms, 99th percentile 5.4 ms against 5.3).
+
+---
+
+## Reference: enemy damage
+
+An enemy's damage shows twice: on its airframe ("Reference: battle damage"), which says it
+up close, and in what it trails, which says it at range. An enemy at 1 km is under 20
+pixels across at 1280x720, too few to show a missing wing, so the airframe alone would
+not do.
+
+**Smoke** (`emitWound`) is graded, not staged: from 10% damage a thin pale streak that
+widens and blackens to the end, with flame at its root for the last third. `WOUND_ENEMY`,
+`WOUND_BIG`, `WOUND_SHIP` and `WOUND_PLAYER` hold the figures. `swell` widens the last 40%
+of it, so that dying cannot be taken for crippled.
+
+- **It leaves from where the craft is broken** (`Hurt.source`): the biggest break, or the
+  worst scar. A ship smokes from all of them. The player's leaves the dead engine; it
+  starts at 70 HP and is smaller and shorter-lived, because the chase camera flies
+  through it.
+- **It must not hide the target in a tail chase**, which is where most kills are made.
+  `drift` carries it out past the broken wing, and `puffAside` leaves out the puffs that
+  lie between the camera and the enemy that left them. With main's smoke, from the
+  tail, up to 88% of a crippled enemy and 98% of a dying one was hidden.
+- **Fire** (`emitFlame`) burns at the breaks and at the dead engine from 25%.
+
+`.github/tools/damage.mjs` measures it. Pixels changed on a 1280x720 screen by
+one enemy at 1 km, least and most over eight views (crossing, running away,
+closing, dead astern; sky and land behind):
+
+| | fresh | hit | crippled | dying | of it hidden in a tail chase |
+|---|---|---|---|---|---|
+| fighter | 39-87 | 122-299 | 258-2,338 | 492-4,776 | 24% at most |
+| with main's smoke | 39-87 | 48-121 | 96-261 | 159-986 | 98% |
+
+Nobody has judged by eye yet how early they can tell.
+
+---
+
+## Reference: contrails
+
+Every aircraft leaves one above `CONTRAIL_FLOOR` (900 m). How long it lasts grows with the
+height it was laid at (`contrailLife`): about 6 s at 2,000 m, 12 s from 3,400 m and 24 s from
+6,500 m up. (A fudge: real ones need about 8 km, and the fight is lower.)
+
+- They are not particles. `layContrail` writes straight segments into one ring
+  shared by all aircraft (`contrailData`, `CONTRAIL_SEGMENTS`); each carries the
+  time it was laid and how long it lasts, and the shader ages it against
+  `contrailNow`. So a trail outlives its aircraft, a pause freezes it, and only
+  new segments are uploaded. Eight enemies and the player at the top of the range, with a
+  whole wave replaced at once, keep about 2,000 of the 3,200 showing.
+- **They are white throughout.** Shading them, darker from below, showed less against
+  the sky at all six hours.
+- **An enemy arrives with its trail already laid** (`layApproach`), curving
+  away behind it to one side. Enemies spawn in mid-air pointing at the player,
+  so one laid only from then on is hidden behind the aircraft.
+- It is never drawn narrower than a pixel and a half; below that it gets fainter
+  instead, or it breaks into dashes. It fades close by, where the camera would fly inside
+  the player's own, and where it is seen end on, or it would hide the target in a tail
+  chase.
+- An enemy on fire (damage stage 3) lays none; its black smoke takes over.
+
+`.github/tools/contrails.mjs` measures it. Pixels changed on a 1280x720 screen
+by an enemy at 3,000 m, aircraft / trail, least and most over six views
+(crossing, going away, closing; sky and sea behind):
+
+| 1.5 km | 3 km | 6 km | 10 km | 15 km |
+|---|---|---|---|---|
+| 21-42 / 546-9,906 | 7-14 / 218-1,906 | 0-5 / 112-350 | 0-1 / 72-225 | 0 / 48-146 |
+
+Two seconds after a real spawn, 1.7-2.1 km out: 6-16 / 440-611. "Changed" means by
+over 16 of 255 in some channel; nobody has judged by eye how early they notice
+one. The cost on a real GPU is unmeasured.
+
+---
+
+## Reference: the cockpit view
+
+V changes between the chase view and the cockpit, and so does pressing the pad's right
+stick, except while paused; the choice is a setting and is kept. A crash is always seen
+from outside, and a restart goes back to the view the player chose. Nothing in the
+simulation depends on the view. One cockpit serves all three aircraft, each with its own
+pilot's eye (`eye` in its row).
+
+- **The camera** is the pilot's eye, fixed to the jet and rolling with it. The load
+  moves the head up to 1 cm sideways, 1.2 cm down and 2 cm back, through `smoothT`; more
+  than that took readouts off the glass. The right stick and the target camera (T) turn
+  the head (`head`), which leans out to see past the seat.
+- **The cockpit is a scene of its own** (`cockpitScene`), in metres from the eye, drawn in
+  two parts. What is opaque goes in before the world, in the first 0.01% of the same
+  depth buffer (`ScenePass`, `COCKPIT_DEPTH`): it has the world's anti-aliasing, nothing
+  outside is in front of it, the clouds and the smoke stop at it, and what it hides is not
+  shaded. The glass goes last (`GlassPass`), over the clouds and the effects.
+- **The canopy needs no sorting** because there is one layer of it.
+  `canopyInner` is a convex shell seen only from inside, so each pixel crosses it
+  once; then comes the combiner, always nearer. The jet's own canopy (`canopyMat`)
+  is still opaque, for the chase view, and is hidden from inside. The shell must
+  stay outside the windscreen bow, or it cuts through it.
+- **The HUD is still drawn by `drawHUD`** on its canvas, so the sight, the
+  indicators and the warnings are the same code in both views. `hudToGlass` then
+  takes the part that lies behind the glass off the canvas and gives it to the
+  combiner's shader, which reads it at the pixel's place on the *screen*. The
+  symbols therefore stay on the world, focused at infinity as a real HUD's are,
+  while the glass moves under them with the pilot's head and its edge cuts them
+  off. What lies outside the glass (a far target's box, the wave banner, the kill
+  notifications) stays an overlay, as a helmet sight would show it.
+- **Flight symbols** (`drawGlass`) replace the heading tape, the attitude indicator
+  and the corner panels: a pitch ladder on the real horizon, the flight-path marker,
+  heading, speed, altitude, throttle, missiles and flares. Each text is a keep-out for the
+  direction indicators. The radar, the stores and the fight's figures are on three
+  displays in the panel (`drawDisplays`). With the head turned, whatever it has left behind
+  comes back on the overlay, speed and height beside the heading tape. Two lamps on the
+  glareshield light for a missile and for a failing hull.
+- Text is sized for a 1366x625 window: at least 12 px on the glass and about 15 px
+  on the displays. The corner panels were found too small at 9-12 px.
+- Its light is the hour's (`cockpitLight`), as everything's is.
+
+`.github/tools/cockpit.mjs` checks it: the canopy lets 98.7% of the light through
+and the HUD's glass 77%, every pixel crosses the canopy once wherever the head is,
+drawing its triangles in the opposite order changes nothing, and a head movement
+that moves the glass 31 px leaves the symbols where they were. `views.mjs` checks that
+they lie on what they stand for, and `indicators.mjs --view cockpit` the text on the glass.
+
+Not settled: nobody has flown it yet, and its cost on a real GPU is unmeasured.
+
+---
+
 ## Reference: the particle pool
 
 `spawnP(emitter, ...)` takes from a fixed pool of `MAX_PARTICLES` (720). Every
@@ -1856,10 +2121,11 @@ and fails if any emitter not flagged as a trail is refused a particle.
 - **Trail emitters** (`missileTrail`, `wound`, `debris`, `strike` and
   `flareSmoke`) share a cap of `MAX_TRAIL_PARTICLES` (460) and may not take the
   last `PARTICLE_EFFECT_RESERVE` (160) free entries. They are refused some of
-  their requests in a heavy fight, by design: over sixteen 15-minute runs of the
-  person-like pilot, 0.2% of `missileTrail`'s (1.3% in the worst run), 0.6% of
-  `flareSmoke`'s (3.2%) and under 0.1% of the rest's. The fewest particles free
-  was 120.
+  their requests in a heavy fight, by design: over eight 15-minute runs of the
+  person-like pilot, 3.0% of `wound`'s (6.7% in the worst run; the smoke that tells an
+  enemy's state at range asks for three times what main's did), 1.8% of `flareSmoke`'s
+  (5.0%), 0.4% of `missileTrail`'s (0.6%) and 0.1% of `debris`'s. The fewest particles free
+  was 125, and nothing outside the trails was refused.
 - **Every other emitter** takes from the whole pool, and if it finds the pool
   empty it evicts the most faded trail particle (lowest `life / maxLife`)
   rather than being dropped. It can still be dropped if the pool is full and

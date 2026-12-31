@@ -13,7 +13,7 @@
  * how close its straight path passes the target, worked out from the round's and the
  * target's own positions and velocities, not from the sight.
  *
- * 1. On the marker. Trigger held for 1.5 s at 200-1,000 m, the target flying away, across
+ * 1. On the marker. Trigger held for 1.5 s at 200-950 m, the target flying away, across
  *    the nose at up to 120 m/s, or climbing and closing. Fails if any case lands no hits, or
  *    the cue is not lit.
  * 2. The cue's edge. The cue is lit when rounds from both muzzles, 2.5 m either side of the
@@ -26,13 +26,13 @@
  *    the cue is when the round leaves), and every round passing well inside it, by twice
  *    the muzzle offset and that frame, must have left lit.
  * 3. High closure. A target flying at the jet, 600 m/s faster than level with it, from
- *    1,400 m: every round's path must pass inside the hit radius with the cue lit. How many
+ *    950 m: every round's path must pass inside the hit radius with the cue lit. How many
  *    of them the game counts as hits is reported, not checked: rounds are tested against
  *    the target once a frame, and at this closure and 30 fps a round can cross the whole
  *    hit radius between two frames ("Rounds can pass through a target between frames" in
  *    TODO.md). Run with --dt 0.0333 to see it.
  * 4. Round assist, when the page has one (GUN_ASSIST): rounds fired with the lead point
- *    inside the assist's cone are aimed at it, and the cue shows the same rule. At 1,000 m,
+ *    inside the assist's cone are aimed at it, and the cue shows the same rule. At 900 m,
  *    where the cone is wider than the hit radius: held 0.9 of the cone's angle off the
  *    marker, in four directions, every round must leave lit and pass inside the hit radius,
  *    and most must hit; held 1.1 of it off, every round must leave unlit and pass outside,
@@ -55,6 +55,15 @@
  *    dive over hills, on a path that clears the ground without the pull, the pull must not
  *    take the jet into it (it turns the nose down only with 150 m clear ahead). (Sections 1-5 run with it held off:
  *    they put the cross exactly where they mean it to be.)
+ * 7. The gun's reach, when the page names one (GUN_RANGE). Against targets level with the jet,
+ *    running from it, standing still and closing, at three throttles, the furthest range the
+ *    sight calls in range is found, which must be GUN_RANGE but for a runner. 30 m inside it the
+ *    marker and the cue must be lit and rounds hit, and just beyond it there must be no cue and
+ *    no hit, though the rounds get there. Then the trigger is held while a target 1,600 m off is
+ *    met: only rounds that left with the sight saying in range may hurt it. Beyond the edge the
+ *    nose is not pulled and rounds are not aimed; a target inside GUN_RANGE but running too fast
+ *    to catch keeps its marker, out of reach, with no cue. Rounds burn out GUN_RANGE from the
+ *    jet, whatever its speed, and a missile locks at a longer range.
  *
  * --dt runs the simulation at another frame time (1/30 for 30 fps). Exits 1 on a failed
  * check or a page error.
@@ -67,7 +76,7 @@ const transform = html => {
   // A target that flies a straight line: an enemy given `straight` skips its AI.
   html = splice(html, "for(let i=enemies.length-1;i>=0;i--){const e=enemies[i];if(!e.alive)continue;e.prevPosition.copy(e.mesh.position);",
     "for(let i=enemies.length-1;i>=0;i--){const e=enemies[i];if(!e.alive)continue;e.prevPosition.copy(e.mesh.position);if(e.straight){e.mesh.position.addScaledVector(e.straight,dt);continue}");
-  html = splice(html, 'e.hp-=GUN_DAMAGE;e.wasHit=true;', 'e.hp-=GUN_DAMAGE;e.wasHit=true;window.__hits=(window.__hits||0)+1;');
+  html = splice(html, 'e.hp-=GUN_DAMAGE;e.wasHit=true;', 'e.hp-=GUN_DAMAGE;e.wasHit=true;b.userData.hitIt=true;window.__hits=(window.__hits||0)+1;');
   // The aim pull, when the page has one, is held off (window.__noPull) except in section 6:
   // the other sections put the cross exactly where they mean it to be.
   for (const fire of ["ctl.fire", "keys['Space']"]) { const PULL = `if(${fire}&&GUN_PULL_MAX>0){`;   // the second: before ctl
@@ -76,7 +85,7 @@ const transform = html => {
   return splice(html, 'window.__g = {', `window.__x = { gunSight, GUN_ORIGIN, commandedSpeed, GUN_MUZZLE_SPEED, GUN_HIT_RADIUS, GUN_MUZZLE_OFFSET,
   assist: typeof GUN_ASSIST === 'number' ? GUN_ASSIST : 0, gunSolution: typeof gunSolution === 'function' ? gunSolution : null,
   pull: typeof GUN_PULL_CONE === 'number' && GUN_PULL_MAX > 0 ? { cone: GUN_PULL_CONE, gain: GUN_PULL_GAIN, max: GUN_PULL_MAX } : null,
-  updatePlayer, updateParticles };\nwindow.__g = {`);
+  updatePlayer, updateParticles, GUN_RANGE: typeof GUN_RANGE === 'number' ? GUN_RANGE : null };\nwindow.__g = {`);
 };
 const game = await openGame({ transform, viewport: { width: 1280, height: 720 } });
 const p = game.page;
@@ -88,7 +97,8 @@ const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'pas
 
 // Page helpers: a target on a straight line, and holding the gun cross on (or off) its marker.
 await p.evaluate(() => {
-  const G = window.__g, T = G.THREE, X = window.__x, SPEED = 327;
+  const G = window.__g, T = G.THREE, X = window.__x;
+  G.player.throttle = 0.7; const SPEED = X.commandedSpeed();   // the aircraft's own, or its rounds would gain on it at another rate
   const m = new T.Matrix4(), up = new T.Vector3(0, 1, 0), M = new T.Vector3(), P = new T.Vector3(), ray = new T.Vector3(), d = new T.Vector3(), q = new T.Quaternion();
   window.__t = {
     SPEED,
@@ -151,7 +161,7 @@ await p.evaluate(() => {
 
 // [start range m, target velocity relative to the jet's line of flight: right, up, forward m/s]
 const CASES = [];
-for (const r of [200, 400, 600, 800, 1000]) for (const v of [[0, 0, 0], [60, 0, 0], [120, 0, 0], [80, 40, -60]]) CASES.push([r, v]);
+for (const r of [200, 400, 600, 800, 950]) for (const v of [[0, 0, 0], [60, 0, 0], [120, 0, 0], [80, 40, -60]]) CASES.push([r, v]);
 const rows = await p.evaluate(([cases, dt]) => {
   const G = window.__g, t = window.__t, out = [];
   for (const [range, vel] of cases) {
@@ -165,7 +175,7 @@ const rows = await p.evaluate(([cases, dt]) => {
 console.log(`holding the gun cross on the lead marker for 1.5 s at ${(1 / DT).toFixed(0)} fps (target velocity relative to the jet's: right, up, away m/s)`);
 const line = r => `  ${String(r.range).padStart(5)} m  [${r.vel.map(v => String(v).padStart(4)).join(',')}]  ${String(r.hits).padStart(4)} hits of ${String(r.rounds).padStart(3)} rounds  ${String(Math.round(100 * r.hits / Math.max(r.rounds, 1))).padStart(3)}%   cue lit ${String(Math.round(100 * r.cueLit)).padStart(3)}%`;
 for (const r of rows) console.log(line(r));
-for (const r of [200, 400, 600, 800, 1000]) { const at = rows.filter(x => x.range === r);
+for (const r of [200, 400, 600, 800, 950]) { const at = rows.filter(x => x.range === r);
   check(`hits at ${r} m in every case`, at.every(x => x.hits > 0), at.map(x => `${x.hits}/${x.rounds}`)); }
 check('the cue is lit while the cross is held on the marker (over 90% of the time)', rows.every(x => x.cueLit > 0.9), rows.map(x => x.cueLit));
 
@@ -200,14 +210,14 @@ check('sweeping the cross through the marker: no round that left lit passes outs
 const fast = await p.evaluate(dt => {
   const G = window.__g, t = window.__t, R = window.__x.GUN_HIT_RADIUS, out = [];
   for (const vel of [[0, 0, -600], [80, 0, -600], [0, 60, -600]]) {
-    const e = t.target(1400, vel); G.frame(dt, false);
+    const e = t.target(950, vel); G.frame(dt, false);
     const r = t.shoot(e, 1.2, dt);
-    out.push({ range: 1400, vel, rounds: r.rounds.length, within: r.rounds.filter(x => x.miss < R).length, lit: r.rounds.filter(x => x.cue).length,
+    out.push({ range: 950, vel, rounds: r.rounds.length, within: r.rounds.filter(x => x.miss < R).length, lit: r.rounds.filter(x => x.cue).length,
       hits: r.hits, cueLit: r.cueLit, endRange: r.endRange });
   }
   return out;
 }, DT);
-console.log(`\nhigh closure: a target flying at the jet from 1,400 m, on the marker for 1.2 s at ${(1 / DT).toFixed(0)} fps`);
+console.log(`\nhigh closure: a target flying at the jet from 950 m, on the marker for 1.2 s at ${(1 / DT).toFixed(0)} fps`);
 for (const r of fast) console.log(line(r) + `   paths inside the radius ${r.within}/${r.rounds}`);
 check('at high closure every round leaves lit and its path passes inside the hit radius',
   fast.every(x => x.rounds > 50 && x.within === x.rounds && x.lit === x.rounds), fast.map(x => `${x.within}/${x.rounds}`));
@@ -220,12 +230,12 @@ if (ASSIST > 0) {
   const a = await p.evaluate(([dt, A]) => {
     const G = window.__g, t = window.__t, R = window.__x.GUN_HIT_RADIUS, out = { inside: [], outside: [] };
     for (const [name, k] of [['inside', 0.9], ['outside', 1.1]]) for (const dir of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
-      const e = t.target(1000, [60, 0, 0]); G.frame(dt, false);
+      const e = t.target(900, [60, 0, 0]); G.frame(dt, false);
       const r = t.shoot(e, 1, dt, () => t.hold(k * A, dir));
       out[name].push({ dir: Math.round(dir * 180 / Math.PI), rounds: r.rounds.length, lit: r.rounds.filter(x => x.cue).length,
         dark: r.rounds.filter(x => x.dark).length, within: r.rounds.filter(x => x.miss < R).length, hits: r.hits });
     }
-    let e = t.target(1000, [60, 0, 0]); G.frame(dt, false);
+    let e = t.target(900, [60, 0, 0]); G.frame(dt, false);
     const r = t.shoot(e, 4, dt, time => { const k = (time / 4 * 2 - 1) * 1.6; t.hold(Math.abs(k) * A || 1e-6, k < 0 ? 3 * Math.PI / 2 : Math.PI / 2); });
     const lit = r.rounds.filter(x => x.cue);
     out.sweep = { rounds: r.rounds.length, lit: lit.length, litPassingOutside: lit.filter(x => x.miss > R + 60 * dt).length,
@@ -237,7 +247,7 @@ if (ASSIST > 0) {
     }
     G.keys.Space = false; return out;
   }, [DT, ASSIST]);
-  console.log(`\nround assist ${(ASSIST * 180 / Math.PI).toFixed(2)} deg, at 1,000 m against a target crossing at 60 m/s`);
+  console.log(`\nround assist ${(ASSIST * 180 / Math.PI).toFixed(2)} deg, at 900 m against a target crossing at 60 m/s`);
   check('held 0.9 of the cone off the marker: every round leaves lit and passes inside the hit radius, and most hit',
     a.inside.every(x => x.rounds > 50 && x.lit === x.rounds && x.within === x.rounds && x.hits > x.rounds / 2), a.inside);
   check('held 1.1 of the cone off the marker: every round leaves unlit and passes outside the hit radius, and none hit',
@@ -328,6 +338,82 @@ if (PULL) {
   check('firing at a low target in a shallow dive, the pull never takes the jet into the ground (five paths that clear it without the pull, and that the pull would end without its guard)',
     pull.low.length === 5 && pull.low.every(l => l.with.contactAt === null), pull.low);
 } else console.log('\nno aim pull in this page (GUN_PULL_CONE): its checks skipped');
+
+// 7. The gun's reach, when the page names one.
+const RANGE = await p.evaluate(() => window.__x.GUN_RANGE);
+if (RANGE) {
+  const reach = await p.evaluate(([dt, RANGE, A]) => {
+    const G = window.__g, T = G.THREE, t = window.__t, X = window.__x, out = { cases: [] };
+    const m = new T.Matrix4(), up = new T.Vector3(0, 1, 0), F = new T.Vector3(), side = new T.Quaternion();
+    // The jet at a throttle and the target `range` ahead, `i` frames in, flying away at `run` m/s
+    // (towards the jet if negative). The nose goes `off` radians beside the lead point itself:
+    // beyond the range the sight has no marker to hold.
+    let e, V; const pose = (thr, run, range, i = 0, off = 0) => { G.player.throttle = thr; V = X.commandedSpeed(); G.jet.position.set(0, 1500, -V * i * dt); G.player.velocity.set(0, 0, -V);
+      e.mesh.position.set(0, 1500, -range - run * i * dt); e.straight.set(0, 0, -run); e.velocity.copy(e.straight);
+      const s = X.gunSolution(e); G.jet.quaternion.setFromRotationMatrix(m.lookAt(s.muzzle, s.lead, up));
+      if (off) G.jet.quaternion.multiply(side.setFromAxisAngle(up, off)); G.player.pitchRate = G.player.yawRate = G.player.rollRate = 0; };
+    const target = () => { e = t.target(500, [0, 0, 0]); };
+    // The furthest the sight says a target flying that way is in range.
+    const edge = (thr, run) => { let a = 50, b = 6000; while (b - a > .5) { const c = (a + b) / 2; pose(thr, run, c); if (X.gunSolution(e).reach) a = c; else b = c; } return a; };
+    // `frames` of fire at it from there, then nothing until the last round is spent.
+    const at = (thr, run, range, frames = 3, off = 0, pull = false, stray = () => 0) => {
+      target(); window.__noPull = !pull; window.__hits = 0; G.player.gunSpin = 1;
+      const live = new Set(G.bullets.filter(b => b.userData.active)), r = { range: Math.round(range), rounds: 0, marker: 0, inRange: 0, cue: 0, frames, worstOffNoseDeg: 0, nosePulledDeg: 0 };
+      for (let i = 0; i < frames + Math.round(2.6 / dt); i++) { const firing = i < frames; pose(thr, run, range + stray(i), i, off); F.set(0, 0, -1).applyQuaternion(G.jet.quaternion);
+        if (firing) { const s = X.gunSight(); if (s.lead) r.marker++; if (s.inRange) r.inRange++; if (s.cue) r.cue++; }
+        G.keys.Space = firing; G.frame(dt, false);
+        if (firing) r.nosePulledDeg = Math.max(r.nosePulledDeg, F.angleTo(new T.Vector3(0, 0, -1).applyQuaternion(G.jet.quaternion)) * 180 / Math.PI);
+        for (const b of G.bullets) { if (!b.userData.active || b.userData.isEnemy || live.has(b)) continue; live.add(b); r.rounds++;
+          r.worstOffNoseDeg = Math.max(r.worstOffNoseDeg, F.angleTo(b.userData.vel) * 180 / Math.PI); }
+        for (const b of [...live]) if (!b.userData.active) live.delete(b); }
+      G.keys.Space = false; r.hits = window.__hits; window.__noPull = true;
+      r.worstOffNoseDeg = +r.worstOffNoseDeg.toFixed(3); r.nosePulledDeg = +r.nosePulledDeg.toFixed(3); return r; };
+    // Outside is clear of the hit radius, and of what the two close and a round flies in those frames.
+    const clear = run => 40 + 1100 * dt + Math.max(0, V - run) * 4 * dt;
+    target();
+    for (const thr of [0, .7, 1]) for (const [name, run] of [['level with the jet', null], ['running 140 m/s faster', 'fast'], ['standing still', 0], ['closing at 200 m/s', -200], ['closing at 400 m/s', -400]]) {
+      target(); pose(thr, 0, 500); const v = run === null ? V : run === 'fast' ? V + 140 : run, far = edge(thr, v);
+      out.cases.push({ name: `${name}, jet at ${Math.round(V)}`, run: v, edge: Math.round(far), inside: at(thr, v, far - 30), outside: at(thr, v, far + clear(v)) }); }
+    // Rounds on their way while it goes over the edge and back, both ways round.
+    out.over = [[RANGE - 20, 60], [RANGE + 40, -60]].map(([range, by]) => at(0, 0, range, 3, 0, false, i => i > 6 && i < 12 ? by : 0).hits);
+    // Trigger held from 1,600 m until it is 600 m off: did each round hit, and did it leave with the sight saying in range?
+    // (The jet flies on for a frame between the sight's reading and the round, so that much further does not count.)
+    const run = (thr, v) => { target(); window.__noPull = true; G.player.gunSpin = 1; const live = new Map(), r = { rounds: 0, early: 0, earlyHits: 0, inRange: 0, inRangeHits: 0, firstHitFrom: 0 };
+      for (let i = 0; i < Math.round(12 / dt); i++) { const gap = 1600 - (V - v) * i * dt; if (i && gap < 100) break; pose(thr, v, 1600, i); if (!i) r.start = Math.round(e.mesh.position.distanceTo(G.jet.position));
+        const s = X.gunSight(), d = e.mesh.position.distanceTo(G.jet.position); G.keys.Space = d > 600; G.frame(dt, false);
+        for (const b of G.bullets) if (b.userData.active && !b.userData.isEnemy && !live.has(b)) { live.set(b, { on: s.inRange, d }); b.userData.hitIt = false; r.rounds++; if (s.inRange) r.inRange++; else r.early++; }
+        for (const [b, q] of live) if (!b.userData.active) { live.delete(b); if (b.userData.hitIt) { if (q.on) r.inRangeHits++; else if (q.d > RANGE + V * dt + 1) r.earlyHits++; r.firstHitFrom = Math.max(r.firstHitFrom, Math.round(q.d)); } } }
+      G.keys.Space = false; return r; };
+    out.runs = [[1, 0], [.7, 0], [.7, -200], [1, -400], [.7, 200]].map(q => run(...q));
+    pose(.7, 0, 500); const level = V, far = edge(.7, level);
+    out.outsideAssist = at(.7, level, far + clear(level), Math.round(1 / dt), A * 0.6, true);
+    out.runner = at(.7, level + 140, RANGE - 60);
+    // How far from the jet a round gets, the jet holding its speed, at several throttles.
+    out.burnout = [0, 0.7, 1].map(thr => { target(); for (const q of G.enemies) q.alive = false; let far = 0, dist = 0; G.player.throttle = thr; const v = X.commandedSpeed();
+      for (let i = 0; i < Math.round(4 / dt); i++) { dist += v * dt; G.jet.position.set(0, 1500, -dist); G.jet.quaternion.identity(); G.player.velocity.set(0, 0, -v); G.player.throttle = thr;
+        G.keys.Space = i < Math.round(1 / dt); G.frame(dt, false);
+        for (const b of G.bullets) if (b.userData.active && !b.userData.isEnemy) far = Math.max(far, b.position.distanceTo(G.jet.position)); }
+      G.keys.Space = false; return Math.round(far); });
+    out.lockRange = G.lockRange;
+    return out;
+  }, [DT, RANGE, ASSIST || Math.PI / 180]);
+  const all = (r, k) => r[k] === r.frames, none = (r, k) => r[k] === 0, on = r => all(r, 'marker') && all(r, 'inRange') && all(r, 'cue') && r.hits > 0, off = r => none(r, 'inRange') && none(r, 'cue') && r.rounds > 2 && r.hits === 0;
+  console.log(`\nthe gun's reach: ${RANGE} m; a missile locks inside ${reach.lockRange} m`);
+  console.log('  a target                                    the sight\'s edge   hits of rounds 30 m inside it, and beyond it');
+  for (const c of reach.cases) console.log(`  ${c.name.padEnd(42)} ${String(c.edge).padStart(6)} m           ${c.inside.hits} of ${c.inside.rounds}, ${c.outside.hits} of ${c.outside.rounds}`);
+  check('the sight and the cannon agree on what is in range, however the target flies: inside the sight\'s edge the marker and the cue are lit and rounds hit, beyond it no cue and none do',
+    reach.cases.every(c => on(c.inside) && off(c.outside)), reach.cases.filter(c => !on(c.inside) || !off(c.outside)).map(c => [c.name, c.inside, c.outside]));
+  check('a target that goes over the edge and back while rounds are on their way is hurt by those fired in range, and not by those fired out of it', reach.over[0] > 2 && reach.over[1] === 0, reach.over);
+  check('that is GUN_RANGE on the range readout, unless the target runs too fast for a round to reach', reach.cases.every(c => /140/.test(c.name) ? c.edge < RANGE : Math.abs(c.edge - RANGE) <= 2), reach.cases.map(c => c.edge));
+  // At 30 fps a round can cross a closing target between two frames (section 3).
+  check('a target met from 1,600 m with the trigger held is hurt only by rounds that left with the sight saying in range, and by nearly all of those',
+    reach.runs.every(r => r.early > 20 && r.earlyHits === 0 && r.inRange > 20 && r.inRangeHits >= (DT > .02 ? .5 : .9) * r.inRange), reach.runs);
+  check('beyond the edge neither the round assist nor the aim pull acts',
+    reach.outsideAssist.rounds > 50 && reach.outsideAssist.worstOffNoseDeg < 0.01 && reach.outsideAssist.nosePulledDeg < 0.01, reach.outsideAssist);
+  check('a target nearer than GUN_RANGE but running too fast to catch keeps its marker, out of reach, with no cue', all(reach.runner, 'marker') && off(reach.runner), reach.runner);
+  check('rounds burn out at that distance from the jet at any throttle (give or take the muzzle\'s 15 m and a frame of the round\'s flight and the jet\'s)', reach.burnout.every(d => Math.abs(d - RANGE) <= 15 + (1100 + 450) * DT), reach.burnout);
+  check('a missile locks from further than the gun reaches', reach.lockRange > RANGE, [reach.lockRange, RANGE]);
+} else console.log('\nno GUN_RANGE in this page: the checks of the gun\'s reach skipped');
 
 await game.close();
 const failed = results.filter(ok => !ok).length, errors = [...game.errors];

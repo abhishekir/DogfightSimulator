@@ -87,7 +87,7 @@ async function rules(p, mine) {
       ship: m && m.ally ? m.ally.hp : null, screen: vis('game-over'), title: document.getElementById('end-title').textContent, menu: vis('blocker'),
       medals: JSON.parse(localStorage.getItem('skystrike.progress') || '{"medals":{}}').medals, name: m && m.def.id }; });
   // Kill what is up, by the game's own route: a missile's worth of damage at a time.
-  const wipe = () => p.evaluate(() => { const G = window.__g; for (const e of [...G.enemies]) { const b = G.bullets.find(b => !b.userData.active); e.hp = 1; b.userData.active = true; b.userData.isEnemy = false; b.userData.life = 1; b.userData.vel.set(0, 0, 0); b.position.copy(e.mesh.position); b.position.y += 3; } G.frame(1 / 60, false); });
+  const wipe = () => p.evaluate(() => { const G = window.__g; for (const e of [...G.enemies]) { const b = G.bullets.find(b => !b.userData.active); e.hp = 1; b.userData.active = true; b.userData.isEnemy = false; b.userData.near = -1; b.userData.life = 1; b.userData.vel.set(0, 0, 0); b.position.copy(e.mesh.position); b.position.y += 3; } G.frame(1 / 60, false); });
   const defs = await p.evaluate(() => window.__g.missions.map(m => ({ id: m.id, ally: !!m.ally, phases: m.phases.map(q => Object.entries(q.foes).flatMap(([k, n]) => Array(n).fill(k)).sort().join(' ')) })));
   for (const [i, d] of defs.entries()) {
     if (!mine(i)) continue;

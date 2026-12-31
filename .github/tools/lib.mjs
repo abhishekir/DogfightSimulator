@@ -12,7 +12,8 @@
  * index.html, which is how a before/after comparison is done: check out the old file
  * somewhere and point a run at it.
  *
- * Every tool also takes `--aircraft f22|j36|f47` to fly another of the player's types.
+ * Every tool also takes `--aircraft f22|j36|f47` to fly another of the player's types, and
+ * `--view cockpit` to start in the cockpit view instead of behind the jet.
  */
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -92,6 +93,10 @@ window.__g = {
   // How many enemy engines may be voiced at once (0 on a copy of the game without them).
   engineVoices: typeof ENEMY_ENGINE_VOICES === 'number' ? ENEMY_ENGINE_VOICES : 0,
   spawnMissile: typeof spawnMissile === 'function' ? spawnMissile : null,
+  // How far out a missile locks, and how far onto this enemy (1,500 m on a copy of the game from
+  // before that had a name).
+  lockRange: typeof LOCK_RANGE === 'number' ? LOCK_RANGE : 1500,
+  lockRangeOf(e){return typeof lockRange==='function'?lockRange(e):this.lockRange},
   start(){document.getElementById('blocker').style.display='none';gameStarted=true;if(typeof selected!=='undefined')selected=-1;startGame()},   // the endless waves, not a mission
   restart(){startGame()},
   MAX_BULLETS, MAX_PLAYER_HP, MAX_PARTICLES,
@@ -138,6 +143,7 @@ export async function openGame({ transform = h => h, viewport = { width: 640, he
   let source = await readFile(page, 'utf8');
   const aircraft = arg('aircraft', '');
   if (aircraft) source = splice(source, "aircraft: 'f22' };", `aircraft: '${aircraft}' };`);
+  if (arg('view', '') === 'cockpit') source = splice(source, 'cockpit: false, time:', 'cockpit: true, time:');
   const html = transform(source);
   const { chromium } = await import(process.env.SMOKE_PLAYWRIGHT || 'playwright');
   const server = createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(html); });

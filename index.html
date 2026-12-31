@@ -5117,35 +5117,54 @@ function createCarrier(){
     const finL=new THREE.Mesh(new THREE.BoxGeometry(.35,2.6,3.2),mJet);finL.position.set(-1.5,1.4,5.4);finL.rotation.z=.26;jg.add(finL);
     const finR=finL.clone();finR.position.x=1.5;finR.rotation.z=-.26;jg.add(finR);g.add(jg)}
   g.userData.radar=rSpin;return g}
+const missionPropPool={carrier:null,buoys:[],ships:[],beams:[]};
 function clearMissionProps(){for(const p of missionProps)scene.remove(p.mesh);missionProps.length=0;activeCarrier=null;carrierRearmCd=0}
 function spawnMissionProps(kind){
   clearMissionProps();if(!kind)return;
   if(kind==='buoys'||kind==='carrier'){
     if(kind==='carrier'){
       const p=findSea(playerJet.position.x+_fwd.x*900,playerJet.position.z+_fwd.z*900,450,4200)||findSea(0,0,500);
-      if(p){const m=createCarrier();placeShip(m,p);scene.add(m);
+      if(p){const m=missionPropPool.carrier||(missionPropPool.carrier=createCarrier());placeShip(m,p);scene.add(m);
         activeCarrier={mesh:m,name:'VANGUARD'};missionProps.push({kind:'carrier',mesh:m,phase:0})}}
     for(let i=0;i<6;i++){const a=(i/6)*Math.PI*2+.4,d=1200+i*420;
       const p=findSea(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,2400);
-      if(!p)continue;const m=createChannelBuoy(i%2===0);m.position.set(p.x,WATER_LEVEL,p.z);scene.add(m);
+      if(!p)continue;const m=missionPropPool.buoys[i]||(missionPropPool.buoys[i]=createChannelBuoy(i%2===0));
+      m.position.set(p.x,WATER_LEVEL,p.z);m.rotation.set(0,0,0);scene.add(m);
       missionProps.push({kind:'buoy',mesh:m,phase:i*1.1})}}
   else if(kind==='convoy'&&mission&&mission.ally){
-    const ap=mission.ally.mesh.position,aq=mission.ally.mesh.quaternion;
+    const ap=mission.ally.mesh.position,aq=mission.ally.mesh.quaternion;let si=0;
     for(const [sx,sz] of [[-260,310],[280,390]]){
       const off=new THREE.Vector3(sx,0,sz).applyQuaternion(aq).add(ap);
       const p=openSea(off.x,off.z,140)?off:findSea(off.x,off.z,180,1800);if(!p)continue;
-      const m=createSupplyShip();m.position.set(p.x,WATER_LEVEL,p.z);m.quaternion.copy(aq);scene.add(m);
+      const m=missionPropPool.ships[si]||(missionPropPool.ships[si]=createSupplyShip());si++;
+      m.position.set(p.x,WATER_LEVEL,p.z);m.quaternion.copy(aq);scene.add(m);
       missionProps.push({kind:'ship',mesh:m,phase:sx*.01})}}
   else if(kind==='searchlights'){
+    let bi=0;
     for(let i=0;i<5;i++){const a=(i/5)*Math.PI*2+.3,d=1500+(i%2)*900;
       const p=findLand(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,3600);
-      if(!p)continue;const g=new THREE.Group();g.position.set(p.x,p.y+2,p.z);
-      const base=new THREE.Mesh(new THREE.CylinderGeometry(4,6,5,8),radarDarkMat);g.add(base);
-      const lens=new THREE.Mesh(new THREE.SphereGeometry(2.6,10,8),searchLampMat);lens.position.y=3.2;g.add(lens);
-      const pivot=new THREE.Group();pivot.position.y=3;
-      const beam=asEffect(new THREE.Mesh(_beamGeo,searchBeamMat));pivot.add(beam);g.add(pivot);scene.add(g);
-      missionProps.push({kind:'beam',mesh:g,pivot,phase:i*1.35,speed:.28+(i%3)*.11})}}
+      if(!p)continue;
+      let entry=missionPropPool.beams[bi];
+      if(!entry){const g=new THREE.Group();
+        const base=new THREE.Mesh(new THREE.CylinderGeometry(4,6,5,8),radarDarkMat);g.add(base);
+        const lens=new THREE.Mesh(new THREE.SphereGeometry(2.6,10,8),searchLampMat);lens.position.y=3.2;g.add(lens);
+        const pivot=new THREE.Group();pivot.position.y=3;pivot.rotation.order='YXZ';
+        const beam=asEffect(new THREE.Mesh(_beamGeo,searchBeamMat));pivot.add(beam);g.add(pivot);
+        entry=missionPropPool.beams[bi]={mesh:g,pivot}}
+      bi++;entry.mesh.position.set(p.x,p.y+2,p.z);scene.add(entry.mesh);
+      missionProps.push({kind:'beam',mesh:entry.mesh,pivot:entry.pivot,phase:i*1.35,speed:.28+(i%3)*.11})}}
 }
+const CARRIER_DECK_Y=22.6;
+function insideCarrier(mesh){
+  if(playerJet.position.distanceToSquared(mesh.position)>210*210)return false;
+  const p=mesh.worldToLocal(_bmT.copy(playerJet.position));
+  if(p.y<CARRIER_DECK_Y+2.4){
+    if(Math.abs(p.x)<33&&p.z>-166&&p.z<162)return true;
+    const dx=p.x+31,dz=p.z-14,c=Math.cos(.16),s=Math.sin(.16);
+    if(Math.abs(dx*c+dz*s)<14&&Math.abs(-dx*s+dz*c)<98)return true}
+  if(p.x>18&&p.x<35&&p.z>9&&p.z<59&&p.y<52)return true;
+  if(p.x>19&&p.x<34&&p.z>28&&p.z<44&&p.y<73)return true;
+  return false}
 function updateMissionProps(dt){
   if(carrierRearmCd>0)carrierRearmCd=Math.max(0,carrierRearmCd-dt);
   for(const p of missionProps){
@@ -5154,9 +5173,10 @@ function updateMissionProps(dt){
     else if(p.kind==='ship'){p.mesh.position.y=WATER_LEVEL+.32*Math.sin(gameTime*.65+p.phase)}
     else if(p.kind==='carrier'){p.mesh.position.y=WATER_LEVEL+.20*Math.sin(gameTime*.45);
       if(p.mesh.userData.radar)p.mesh.userData.radar.rotation.y+=1.45*dt;
-      if(!gameOver&&carrierRearmCd<=0&&(player.hp<MAX_PLAYER_HP||player.missileAmmo<plane.missiles||player.flares<plane.flares)){
-        const dx=playerJet.position.x-p.mesh.position.x,dz=playerJet.position.z-p.mesh.position.z;
-        if(dx*dx+dz*dz<340*340&&playerJet.position.y<155&&playerJet.position.y>20){
+      if(!gameOver&&insideCarrier(p.mesh)){player.hp=0;continue}
+      if(!gameOver&&player.hp>0&&carrierRearmCd<=0&&(player.hp<MAX_PLAYER_HP||player.missileAmmo<plane.missiles||player.flares<plane.flares)){
+        const lp=p.mesh.worldToLocal(_bmT.copy(playerJet.position)),deckClear=lp.y-CARRIER_DECK_Y;
+        if(lp.x*lp.x+lp.z*lp.z<340*340&&deckClear>=6&&deckClear<=135){
           carrierRearmCd=30;resupply();radioSay('VANGUARD: Deck pass confirmed — missiles, flares & hull topped off!',6)}}}
     else if(p.kind==='beam'){p.pivot.rotation.y=gameTime*p.speed+p.phase;p.pivot.rotation.x=.24+.22*Math.sin(gameTime*(p.speed*1.3)+p.phase)}
   }
@@ -5851,18 +5871,36 @@ const ENEMY_TYPES={
   // Fortified island hilltop SAM battery: locks on high-flying jets; use ridges to break line of sight.
   sam:{name:'SAM',craft:'sam',hp:90,speed:0,skill:0,turn:0,roll:0,worth:4,hit:22,half:0,blast:32,flares:0,big:true,ground:true,mark:true,tall:24,rad:26,act:actSam},
   // Offshore fuel & radar platform: heavy industrial fortress with CIWS flak and volatile fuel spheres.
-  rig:{name:'RIG',craft:'rig',hp:235,speed:0,skill:0,turn:0,roll:0,worth:9,hit:36,half:28,blast:44,flares:0,big:true,ship:true,static:true,mark:true,tall:76,rad:38,act:actRig},
+  rig:{name:'RIG',craft:'rig',hp:235,speed:0,skill:0,turn:0,roll:0,worth:9,hit:36,half:28,blast:44,flares:0,big:true,ship:true,static:true,mark:true,tall:76,rad:38,act:actRig,
+    volumes:[{box:[40,37.2,0,14,3.5,14]}]},
   frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,mark:true,tall:52,rad:24,act:sailShip},
   // Heavy 260m Aegis guided-missile flagship cruiser: dual AA turrets and paired high-altitude SAMs.
   cruiser:{name:'CRUISER',craft:'cruiser',hp:340,speed:0,skill:0,turn:0,roll:0,worth:14,hit:26,half:112,blast:44,flares:0,big:true,ship:true,mark:true,tall:64,rad:30,act:sailCruiser},
   // Coastal early-warning radar & comms station: amplifies enemy BVR network until its dish is wrecked.
   radar:{name:'RADAR',craft:'radar',hp:110,speed:0,skill:0,turn:0,roll:0,worth:5,hit:24,half:0,blast:36,flares:0,big:true,ground:true,ecm:true,mark:true,tall:30,rad:28,act:actRadar},
   // 165 m flying-wing aerial arsenal fortress: 6 engines, twin CIWS turrets and paired heavy missiles.
-  arsenal:{name:'ARSENAL',craft:'arsenal',hp:380,speed:0,skill:.5,turn:.14,roll:.14,worth:18,hit:28,half:68,blast:48,flares:8,big:true,boss:true,mark:true,act:flyArsenal}};
-const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3(),_hitA=new THREE.Vector3(),_hitB=new THREE.Vector3();
-// Whether point p is inside what counts as hitting e (capsule along +/-half, plus a ship/rig/SAM's superstructure).
+  arsenal:{name:'ARSENAL',craft:'arsenal',hp:380,speed:0,skill:.5,turn:.14,roll:.14,worth:18,hit:28,half:44,blast:48,flares:8,big:true,boss:true,mark:true,act:flyArsenal,
+    volumes:[{a:[12,0,5],b:[79,1,32],r:16,part:'wingR'},{a:[-12,0,5],b:[-79,1,32],r:16,part:'wingL'}]}};
+const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3(),_hitA=new THREE.Vector3(),_hitB=new THREE.Vector3(),
+  _hitQ=new THREE.Quaternion(),_hitL0=new THREE.Vector3(),_hitL1=new THREE.Vector3(),_hitVa=new THREE.Vector3(),_hitVb=new THREE.Vector3(),_hitU=new THREE.Vector3();
+// Swept segment (p0 -> p1) vs axis-aligned box [cx +/- hx, cy +/- hy, cz +/- hz]; earliest t in [0, 1] or -1.
+function sweptBoxHitTime(p0,p1,cx,cy,cz,hx,hy,hz){
+  let u0=0,u1=1;
+  for(let i=0;i<3;i++){
+    const o=i===0?p0.x:i===1?p0.y:p0.z,d=(i===0?p1.x:i===1?p1.y:p1.z)-o,c=i===0?cx:i===1?cy:cz,h=i===0?hx:i===1?hy:hz;
+    if(Math.abs(d)<1e-8){if(o<c-h||o>c+h)return -1}
+    else{let s0=(c-h-o)/d,s1=(c+h-o)/d;if(s0>s1){const t=s0;s0=s1;s1=t}if(s0>u0)u0=s0;if(s1<u1)u1=s1;if(u0>u1)return -1}}
+  return u0}
+// Whether point p is inside what counts as hitting e (capsule along +/-half, superstructure cylinder, and extra local-space volumes).
 function touches(e,p){const t=e.type,c=e.mesh.position;
   if(t.tall){_hitP.subVectors(p,c);if(Math.hypot(_hitP.x,_hitP.z)<(t.rad||24)&&_hitP.y>=-4&&_hitP.y<t.tall)return true}
+  if(t.volumes){
+    _hitQ.copy(e.mesh.quaternion).invert();_hitL0.subVectors(p,c).applyQuaternion(_hitQ);
+    for(let i=0;i<t.volumes.length;i++){const v=t.volumes[i];if(v.part&&e.hurt&&e.hurt.lost.has(v.part))continue;
+      if(v.box){const b=v.box;if(Math.abs(_hitL0.x-b[0])<=b[3]&&Math.abs(_hitL0.y-b[1])<=b[4]&&Math.abs(_hitL0.z-b[2])<=b[5])return true}
+      else{_hitVa.set(v.a[0],v.a[1],v.a[2]);_hitVb.set(v.b[0],v.b[1],v.b[2]);_hitU.subVectors(_hitVb,_hitVa);
+        const len2=_hitU.lengthSq()||1,s=THREE.MathUtils.clamp(_hitL1.subVectors(_hitL0,_hitVa).dot(_hitU)/len2,0,1);
+        if(_hitL1.addScaledVector(_hitU,-s).length()<v.r)return true}}}
   if(!t.half)return p.distanceTo(c)<t.hit;
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_hitP.subVectors(p,c);const s=THREE.MathUtils.clamp(_hitP.dot(_hitF),-t.half,t.half);
   return _hitP.addScaledVector(_hitF,-s).length()<t.hit}
@@ -5891,7 +5929,7 @@ function sweptCylinderHitTime(q0,d,axis,minA,maxA,radius){
 // plus a frigate's vertical superstructure cylinder.
 function sweptEnemyHitTime(start,end,e,radius){
   const t=e.type;
-  if(!t.half&&!t.tall)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
+  if(!t.half&&!t.tall&&!t.volumes)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
   _hitA.subVectors(start,e.prevPosition);
   _hitB.subVectors(end,e.mesh.position).sub(_hitA);
@@ -5913,6 +5951,23 @@ function sweptEnemyHitTime(start,end,e,radius){
     _hitB.subVectors(end,e.mesh.position).sub(_hitA);
     const hs=sweptCylinderHitTime(_hitA,_hitB,_axisY,-2,t.tall,Math.max(radius,t.rad||24));
     if(hs>=0&&hs<best)best=hs;
+  }
+  if(t.volumes){
+    _hitQ.copy(e.mesh.quaternion).invert();
+    _hitL0.subVectors(start,e.prevPosition).applyQuaternion(_hitQ);
+    _hitL1.subVectors(end,e.mesh.position).applyQuaternion(_hitQ);
+    const extra=Math.max(0,radius-t.hit)*.35;
+    for(let i=0;i<t.volumes.length;i++){const v=t.volumes[i];if(v.part&&e.hurt&&e.hurt.lost.has(v.part))continue;
+      if(v.box){const b=v.box,pad=1.5+extra;
+        const hb=sweptBoxHitTime(_hitL0,_hitL1,b[0],b[1],b[2],b[3]+pad,b[4]+pad,b[5]+pad);
+        if(hb>=0&&hb<best)best=hb}
+      else{_hitVa.set(v.a[0],v.a[1],v.a[2]);_hitVb.set(v.b[0],v.b[1],v.b[2]);
+        _hitU.subVectors(_hitVb,_hitVa);const L=_hitU.length();if(L>1e-4)_hitU.divideScalar(L);
+        _hitA.subVectors(_hitL0,_hitVa);_hitB.subVectors(_hitL1,_hitL0);
+        const rEff=v.r+extra;
+        let hv=sweptCylinderHitTime(_hitA,_hitB,_hitU,0,L,rEff);if(hv>=0&&hv<best)best=hv;
+        hv=movingSphereHitTime(_hitL0,_hitL1,_hitVa,_hitVa,rEff);if(hv>=0&&hv<best)best=hv;
+        hv=movingSphereHitTime(_hitL0,_hitL1,_hitVb,_hitVb,rEff);if(hv>=0&&hv<best)best=hv}}
   }
   return best<Infinity?best:-1}
 let enemyBits=0;   // each enemy's own bit, in what a round knows of who was in range (enemiesInGunRange)
@@ -6693,7 +6748,7 @@ function seaHeading(p){let best=0,far=-1;for(let k=0;k<16;k++){const a=k*Math.PI
 function placeShip(mesh,p){mesh.position.set(p.x,WATER_LEVEL,p.z);mesh.quaternion.setFromAxisAngle(_axisY,seaHeading(p))}
 
 function startMission(def){
-  mission={def,phase:-1,state:'intro',t:3.2,time:0,queue:[],delay:0,ally:null,lost:0,rearm:0};
+  mission={def,phase:-1,state:'intro',t:3.2,time:0,queue:[],delay:0,ally:null,lost:0,rearm:0,ciwsCd:0,ciwsN:0};
   playerJet.position.y=900;player.prevPosition.copy(playerJet.position);
   player.throttle=.6;player.velocity.set(0,0,-commandedSpeed()).applyQuaternion(playerJet.quaternion);
   if(def.ally){const p=findSea(0,0,500),m=craft('ally');placeShip(m,p);scene.add(m);mission.ally={mesh:m,hurt:m.hurt,alive:true,hp:100,hpMax:100,name:def.ally,woundT:0,velocity:new THREE.Vector3()}}
@@ -6748,7 +6803,7 @@ function runMission(dt){
         let tgt=null,best=3400*3400;
         for(let i=0;i<enemies.length;i++){const x=enemies[i];if(!x.alive||!x.type.raid)continue;const d2=x.mesh.position.distanceToSquared(m.ally.mesh.position);if(d2<best){best=d2;tgt=x}}
         if(tgt){
-          m.ciwsCd=.09;if(++m.ciwsN>6){m.ciwsN=0;m.ciwsCd=1.1+Math.random()*.7}
+          m.ciwsCd=.09;if((m.ciwsN=(m.ciwsN||0)+1)>6){m.ciwsN=0;m.ciwsCd=1.1+Math.random()*.7}
           _bmT.set(0,26,-38).applyQuaternion(m.ally.mesh.quaternion).add(m.ally.mesh.position);
           _bmD.subVectors(tgt.mesh.position,_bmT).normalize();
           _bmD.x+=(Math.random()-.5)*.09;_bmD.y+=(Math.random()-.5)*.09;_bmD.z+=(Math.random()-.5)*.09;_bmD.normalize();
@@ -6981,8 +7036,7 @@ function actSam(e,dt,dist,toPN){
   const p=e.mesh.position;e.velocity.set(0,0,0);
   if(playerJet.position.distanceToSquared(p)<900)player.hp=0;
   turret(e,dist,toPN,850,.1,true,0,14,1.6);
-  const clear=playerJet.position.y>p.y+35&&missileTerrainHitTime(_bmT.set(p.x,p.y+18,p.z),playerJet.position)===Infinity;
-  if(e.missileCooldown<=0&&dist>600&&dist<3800&&clear&&!e.hurt.lost.has('launcher')){
+  if(e.missileCooldown<=0&&dist>600&&dist<3800&&playerJet.position.y>p.y+35&&!e.hurt.lost.has('launcher')&&missileTerrainHitTime(_bmT.set(p.x,p.y+18,p.z),playerJet.position)===Infinity){
     _bmT.set(9.5,16,-3.5).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.65).setY(Math.max(toPN.y,0)+.9).normalize();
     const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
     if(m){e.missileCooldown=(7.5+Math.random()*4.5)*DIFF().pace;m.userData.maxSpeed+=145;m.userData.trackEnergy=1.55;snd.missileLaunch(m)}else e.missileCooldown=1}

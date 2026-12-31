@@ -694,7 +694,7 @@ class SoundEngine {
     const cents = 1200 * Math.log2(ratio);
     for (const p of v.detune) p.value = cents;
   }
-  silence() {
+  silence(hard = false) {
     if (!this.ctx) return;
     for (const g of [this.roarGain, this.rumbleGain, this.whineGain, this.abGain, this.crackleGain,
                      this.windGain, this.hush, this.seekGain, this.seekHiss, this.warnGain, this.mslGain]) g.gain.value = 0;
@@ -705,6 +705,10 @@ class SoundEngine {
     this._engines.length = 0;
     // Missile motors follow pool entries that stop updating when the game ends.
     for (const v of this.voices) if (v.follow && v.release) { v.follow = null; v.release(); }
+    if (hard) {
+      for (const v of this.voices) try { v.pan.disconnect(); } catch {}
+      this.voices.length = 0;
+    }
   }
   // Pausing freezes the whole audio clock, so sounds in flight resume where they stopped.
   pause(on) { if (this.ctx) (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); }
@@ -1110,9 +1114,9 @@ window.addEventListener('keydown', e => {
   // Where the mouse is held (pointer lock), the browser takes Esc to let go of it, and the game
   // pauses on that; a browser that passes the key on as well must not have it undo the pause.
   if (e.code === 'Escape' && performance.now() - mouse.lostAt > 300) togglePause();
-  if (e.code === 'KeyM' && !e.repeat) { snd.toggleMute(); audioToastUntil = performance.now() + 1500; }
-  if (e.code === 'Minus' || e.code === 'NumpadSubtract') { snd.setVolume(snd.volume - .1); audioToastUntil = performance.now() + 1500; }
-  if (e.code === 'Equal' || e.code === 'NumpadAdd') { snd.setVolume(snd.volume + .1); audioToastUntil = performance.now() + 1500; }
+  if (e.code === 'KeyM' && !e.repeat) { snd.toggleMute(); audioToastUntil = performance.now() + 1500; if (typeof drawOptions === 'function') drawOptions(); }
+  if (e.code === 'Minus' || e.code === 'NumpadSubtract') { snd.setVolume(snd.volume - .1); audioToastUntil = performance.now() + 1500; if (typeof drawOptions === 'function') drawOptions(); }
+  if (e.code === 'Equal' || e.code === 'NumpadAdd') { snd.setVolume(snd.volume + .1); audioToastUntil = performance.now() + 1500; if (typeof drawOptions === 'function') drawOptions(); }
   if (!e.repeat && playing()) { if (e.code === 'KeyV') toggleCockpit(); if (e.code === 'KeyT') toggleTargetCam(); if (e.code === 'Tab') nextTarget(); }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -1154,7 +1158,7 @@ window.addEventListener('wheel', e => { if (!playing() || !settings.mouse) retur
 // The gamepad, in the browser's standard layout. Buttons that act once are read on the way
 // down, in pollPad, which runs every frame, paused or not; the sticks and the held ones are
 // read by readControls.
-const PAD_DEAD = .14, pad = { p: null, was: [], woke: false };
+const PAD_DEAD = .14, pad = { p: null, was: [], woke: false, blockFire: false };
 const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, START: 9, R3: 11, RIGHT: 15 };
 const padHeld = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.pressed || b.value > .5 : false; };
 const padValue = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.value : 0; };
@@ -1165,11 +1169,12 @@ function padAxis(i) { const v = pad.p && pad.p.axes[i] || 0, a = Math.min((Math.
 function pollPad() {
   pad.p = null;
   if (navigator.getGamepads) for (const p of navigator.getGamepads()) if (p && p.connected && (!pad.p || p.mapping === 'standard' && pad.p.mapping !== 'standard')) pad.p = p;
-  if (!pad.p) { pad.was.length = 0; return; }
+  if (!pad.p) { pad.was.length = 0; pad.blockFire = false; return; }
   const down = i => { const h = padHeld(i), d = h && pad.was[i] === false; pad.was[i] = h; return d; };
   const start = down(PAD.START), a = down(PAD.A), y = down(PAD.Y), r3 = down(PAD.R3), right = down(PAD.RIGHT);
+  if (!padHeld(PAD.A)) pad.blockFire = false;
   if (playing()) { if (start) togglePause(); if (y) toggleTargetCam(); if (r3) toggleCockpit(); if (right) nextTarget(); }
-  else if (start || a) menuGo();
+  else if (start || a) { if (a) pad.blockFire = true; menuGo(); }
 }
 function rumble(ms, strong, weak) { const v = ctl.by === 'pad' && pad.p && pad.p.vibrationActuator;
   if (v && v.playEffect) try { v.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {}); } catch {} }
@@ -1185,9 +1190,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && !pa
 // sound at the first of either.
 for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, () => { if (playing() && snd.ctx && snd.ctx.state === 'suspended') snd.ctx.resume(); });
 
+let worldElapsed = 0, pauseOffset = 0, pauseAt = 0, lastFrameDt = 1/60;
 function togglePause() {
   if (!gameStarted || gameOver) return;
   paused = !paused;
+  if (paused) pauseAt = clock.getElapsedTime();
+  else pauseOffset += Math.max(0, clock.getElapsedTime() - pauseAt);
   snd.pause(paused);
   document.getElementById('pause').style.display = paused ? 'flex' : 'none';
   if (paused) unlockMouse(); else { document.activeElement?.blur(); lockMouse(); }
@@ -1196,7 +1204,20 @@ function togglePause() {
 
 const hudCanvas = document.getElementById('hud-canvas');
 const hud = hudCanvas.getContext('2d');
-function resizeHUD() { hudCanvas.width = window.innerWidth; hudCanvas.height = window.innerHeight; }
+let hudW = window.innerWidth, hudH = window.innerHeight, hudDpr = 1, _dmgGrad = null, _gGrad = null;
+function resizeHUD() {
+  hudW = window.innerWidth; hudH = window.innerHeight;
+  hudDpr = Math.min(window.devicePixelRatio || 1, 2);
+  hudCanvas.width = Math.max(1, Math.round(hudW * hudDpr));
+  hudCanvas.height = Math.max(1, Math.round(hudH * hudDpr));
+  hudCanvas.style.width = `${hudW}px`; hudCanvas.style.height = `${hudH}px`;
+  hud.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
+  const cx = hudW / 2, cy = hudH / 2;
+  _dmgGrad = hud.createRadialGradient(cx, cy, hudH * .25, cx, cy, hudH * .7);
+  _dmgGrad.addColorStop(0, 'rgba(180,0,0,0)'); _dmgGrad.addColorStop(1, 'rgba(180,0,0,1)');
+  _gGrad = hud.createRadialGradient(cx, cy, hudH * .2, cx, cy, hudH * .6);
+  _gGrad.addColorStop(0, 'rgba(0,0,0,0)'); _gGrad.addColorStop(1, 'rgba(0,0,0,1)');
+}
 resizeHUD();
 
 /* ═══════════════════ RENDERER ═══════════════════ */
@@ -1204,7 +1225,7 @@ scene = new THREE.Scene();
 camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 1, 45000);
 renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, graphics.ratio));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.66;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1297,6 +1318,7 @@ composer.addPass(fxaaPass);
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(gradePass);
 let postBufferHeight = Math.round(window.innerHeight * postRatio);
+let volumetricClouds = null, reflectRT = null;
 function syncPostResolution(w, h) {
   const bw = Math.round(w * postRatio), bh = Math.round(h * postRatio);
   postBufferHeight = bh;
@@ -1308,8 +1330,9 @@ window.addEventListener('resize', () => {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
-  reflectRT.setSize(Math.round(w * graphics.reflect), Math.round(h * graphics.reflect));
-  syncPostResolution(w, h); syncOceanPixelAngle(); resizeHUD();
+  if (reflectRT) reflectRT.setSize(Math.round(w * graphics.reflect), Math.round(h * graphics.reflect));
+  syncPostResolution(w, h); if (typeof syncOceanPixelAngle === 'function') syncOceanPixelAngle(); if (typeof resizeHUD === 'function') resizeHUD();
+  if (paused && reflectRT) renderWaterReflection();
 });
 
 /* ═══════════════════ SHARED GLSL: SIMPLEX (matches SimplexNoise above) ═══════════════════ */
@@ -1560,9 +1583,9 @@ function skyOverhead(sunUp, mie) { const E = [0, 0, 0]; let n = 0;
 // the true one is a fraction of a degree and reads as a line.
 const SKY_HAZE_BAND = 0.055;
 const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: Object.assign({ uDisc: { value: 1 }, uStars: { value: 0 }, uCirrus: { value: 0 }, uMoon: { value: 0 }, uHigh: { value: null }, uDrift: { value: 0 }, uEnv: { value: 0 } }, atmoUniforms),
+  uniforms: Object.assign({ uDisc: { value: 1 }, uStars: { value: 0 }, uCirrus: { value: 0 }, uMoon: { value: 0 }, uHigh: { value: null }, uDrift: { value: 0 }, uEnv: { value: 0 }, uReflectPass: { value: 0 } }, atmoUniforms),
   vertexShader: `varying vec3 vDir;void main(){vec4 w=modelMatrix*vec4(position,1.);vDir=w.xyz-cameraPosition;gl_Position=projectionMatrix*viewMatrix*w;gl_Position.z=gl_Position.w;}`,
-  fragmentShader: `varying vec3 vDir;uniform float uDisc,uStars,uCirrus,uMoon,uDrift,uEnv;uniform sampler2D uHigh;
+  fragmentShader: `varying vec3 vDir;uniform float uDisc,uStars,uCirrus,uMoon,uDrift,uEnv,uReflectPass;uniform sampler2D uHigh;
     ${atmosphereGLSL}
     float hash3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
     void main(){
@@ -1592,7 +1615,7 @@ const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: fals
           float sea=texture2D(uHigh,m*.18+.2).r*.6+texture2D(uHigh,m*.5+.7).r*.4;col=mix(col,vec3(.92,.94,1.)*(1.5-1.35*smoothstep(.35,.75,sea)),(1.-smoothstep(.94,1.02,r))*uDisc);}
         col+=uSunLight*(.7*pow(max(c,0.),900.)+.22*pow(max(c,0.),60.))*uDisc;
       }else col+=uSunLight*uDisc*(34.*smoothstep(.999978,.999988,c)+2.2*pow(max(c,0.),2600.)+.55*pow(max(c,0.),260.));
-      gl_FragColor=vec4(col,1.);}`
+      gl_FragColor=vec4(col,uReflectPass>.5?0.:1.);}`
 });
 const sky = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), skyMat); sky.scale.setScalar(44000); sky.frustumCulled = false; scene.add(sky);
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -1627,6 +1650,7 @@ function setTime(id) {
   cloudShadowUniforms.uCloudCut.value = t.clear;
   skyLutH = -1; updateSkyTable();
   if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, 0, .01, 1000); scene.environment = envRT.texture;
+  if (volumetricClouds) volumetricClouds.seen = false;
   skyVersion++;
 }
 let skyVersion = 0;   // counts the changes, for what is baked from the sun
@@ -2113,18 +2137,12 @@ const waterMat = new THREE.ShaderMaterial({
 
     // Where a reflected ray pierces the cloud deck, tinted by the same coverage field the
     // volumetric layer is carved from, so sea and sky agree about where the clouds are.
-    vec3 reflectedSky(vec3 dir,vec3 from){
-      vec3 c=skyDome(dir);
-      if(dir.y>.03){
-        float tc=(uCloudRefY-from.y)/dir.y;
-        if(tc>0.){
-          float cov=cloudCoverAt(from.xz+dir.xz*tc);
-          // Grazing reflections reach clouds tens of kilometres out, where haze has them.
-          cov*=1.-smoothstep(9000.,24000.,tc);
-          c=mix(c,uCloudRefColor*(uSunLight*.55+uSkyLight*.45),cov*.88);
-        }
-      }
-      return c;
+    float reflectedCloud(vec3 dir,vec3 from){
+      if(dir.y<=.03)return 0.;
+      float tc=(uCloudRefY-from.y)/dir.y;
+      if(tc<=0.)return 0.;
+      // Grazing reflections reach clouds tens of kilometres out, where haze has them.
+      return cloudCoverAt(from.xz+dir.xz*tc)*(1.-smoothstep(9000.,24000.,tc));
     }
 
     void main(){
@@ -2179,16 +2197,21 @@ const waterMat = new THREE.ShaderMaterial({
       float F=.02+.98*pow(1.-NoV,5.);
 
       vec3 R=reflect(-V,N);
-      vec3 refl=reflectedSky(R,vWorldPos);
+      float rCov=reflectedCloud(R,vWorldPos);
+      vec3 cloudCol=uCloudRefColor*(uSunLight*.55+uSkyLight*.45);
+      vec3 refl=mix(skyDome(R),cloudCol,rCov*.88);
       // Mirror pass, distorted by the wave slope. It sees a little more than the screen does
       // (REFLECT_ZOOM), so the distortion has somewhere to land at the edges: falling back to the
-      // sky there drew bright stripes down both sides of a low sun's sea.
+      // sky there drew bright stripes down both sides of a low sun's sea. Open sky writes alpha 0
+      // in the mirror pass so the shared cloud deck reflects on the sea even below 1,700 m, while
+      // hills, trees, ships and aircraft stay crisp in front of the clouds.
       if(uReflectStrength>0.){
         vec2 ruv=vReflectCoord.xy/max(vReflectCoord.w,1e-4);
         ruv+=grad*(0.9/max(dist*0.02,1.0));
         float valid=step(0.0,vReflectCoord.w)*uReflectStrength;
-        vec3 planar=texture2D(uReflectTex,clamp(ruv,0.001,0.999)).rgb;
-        refl=mix(refl,planar,valid*(1.0-vEdge));
+        vec4 planar=texture2D(uReflectTex,clamp(ruv,0.001,0.999));
+        vec3 pCol=mix(planar.rgb,cloudCol,rCov*.88*(1.-clamp(planar.a,0.,1.)));
+        refl=mix(refl,pCol,valid*(1.0-vEdge));
       }
 
       // Sub-pixel slope that fell out of the normal widens the specular lobe with distance.
@@ -2565,7 +2588,11 @@ terrainMaterial.onBeforeCompile = (shader) => {
       // its whole height. Blending the three axis projections by the surface normal keeps the
       // texel density even however steep the ground gets.
       vec4 triplanar(sampler2D t,vec3 p,vec3 n,float scale){vec3 w=pow(abs(n),vec3(4.));w/=(w.x+w.y+w.z);
-        return texture2D(t,p.zy*scale)*w.x+texture2D(t,p.xz*scale)*w.y+texture2D(t,p.xy*scale)*w.z;}
+        vec4 s=vec4(0.);
+        if(w.x>.02)s+=texture2D(t,p.zy*scale)*w.x;
+        if(w.y>.02)s+=texture2D(t,p.xz*scale)*w.y;
+        if(w.z>.02)s+=texture2D(t,p.xy*scale)*w.z;
+        return s;}
       void main() {`)
     .replace('#include <color_fragment>', `
       vec3 gP=vGroundWorld,gN;float gSun,gSky,gRough=.95;
@@ -2582,12 +2609,15 @@ terrainMaterial.onBeforeCompile = (shader) => {
         float dry=smoothstep(60.,300.,h+(B.w-.5)*190.+g1*60.-(B.z-.5)*260.);
         vec3 col=mix(mix(${soilColor(0x4f5e31)},${soilColor(0x666c3e)},smoothstep(-.12,.12,m0)),mix(${soilColor(0x756b45)},${soilColor(0x5d533c)},smoothstep(-.1,.14,m0+g1*.3)),dry);
         col*=1.+rough*.9;
-        // Woods.
-        vec4 crown=texture2D(uCrowns,gP.xz/128.);
-        float tree=smoothstep(.34,.52,B.x+(crown.b-.45)*.22+g1*.18);
-        if(tree>.003){
-          vec3 leaf=mix(${soilColor(0x2a3d1e)},${soilColor(0x4a5c2b)},clamp(crown.a*.8+m0*1.3+.1,0.,1.));leaf=mix(leaf,${soilColor(0x2f4030)},smoothstep(150.,330.,h)*.7);
-          col=mix(col,leaf*(.28+1.05*crown.b),tree);bump=mix(bump,(crown.rg-.5)*1.7,tree);gSky*=mix(1.,.45+.75*crown.b,tree);
+        // Woods: skip the crown fetch on bare rock, snow and beach where B.x is zero.
+        float tree=0.;
+        if(B.x>.08){
+          vec4 crown=texture2D(uCrowns,gP.xz/128.);
+          tree=smoothstep(.34,.52,B.x+(crown.b-.45)*.22+g1*.18);
+          if(tree>.003){
+            vec3 leaf=mix(${soilColor(0x2a3d1e)},${soilColor(0x4a5c2b)},clamp(crown.a*.8+m0*1.3+.1,0.,1.));leaf=mix(leaf,${soilColor(0x2f4030)},smoothstep(150.,330.,h)*.7);
+            col=mix(col,leaf*(.28+1.05*crown.b),tree);bump=mix(bump,(crown.rg-.5)*1.7,tree);gSky*=mix(1.,.45+.75*crown.b,tree);
+          }
         }
         // Bare rock where it is too steep for soil, broken stone at the foot of it.
         float rock=smoothstep(.27,.40,slope+rough*.16-(B.z-.5)*.12)*smoothstep(4.,22.,h+g1*14.),scree=smoothstep(.17,.27,slope+rough*.12+(B.z-.5)*.10)*smoothstep(110.,260.,h+g1*60.)*(1.-tree);
@@ -4259,12 +4289,12 @@ function syncCockpit(){
   cockpitCam.fov=Math.atan(cockpitTan())*360/Math.PI;cockpitCam.aspect=camera.aspect;cockpitCam.updateProjectionMatrix();cockpitCam.updateMatrixWorld()}
 // Where a point in the pilot's axes is on the HUD's canvas, in _cp.x and .y. One beside or behind
 // the eye is sent far off the same edge of the screen that it left by.
-function cockpitPoint(x,y,z){const w=hudCanvas.width/2,h=hudCanvas.height/2,f=h/cockpitTan();
+function cockpitPoint(x,y,z){const w=hudW/2,h=hudH/2,f=h/cockpitTan();
   _cp.set(x,y,z).applyMatrix4(cockpitCam.matrixWorldInverse);const d=Math.max(-_cp.z,.03);_cp.x=w+f*_cp.x/d;_cp.y=h-f*_cp.y/d;return _cp}
 // Which of the three displays are on the screen, a bit each from the left: 7 with all of them. A
 // margin keeps one from coming and going while the head is held where it is half out of the picture.
 let mfdSeen=7;
-function displaysInView(){const w=hudCanvas.width,h=hudCanvas.height;let seen=0;
+function displaysInView(){const w=hudW,h=hudH;let seen=0;
   for(let i=0;i<3;i++){const m=mfdSeen>>i&1?-.03:.02;let on=true;
     for(const s of [-1,1]){const y=MFD_Y+s*MFD_SIZE*.35,p=cockpitPoint((i-1)*MFD_X+s*MFD_SIZE*.45,y,panelZ(y));on=on&&p.x>w*m&&p.x<w*(1-m)&&p.y>h*m&&p.y<h*(1-m)}
     if(on)seen|=1<<i}
@@ -4279,19 +4309,20 @@ function glassOutline(){
     combPoint((sx*(hw-rr)+Math.cos(t)*rr)/hw,((sy*(hh-rr)+Math.sin(t)*rr)/hh+1)/2,_cp);const {x,y}=cockpitPoint(_cp.x,_cp.y,_cp.z);
     glassEdge[i*2]=x;glassEdge[i*2+1]=y;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
   glassBox[0]=x0;glassBox[1]=y0;glassBox[2]=x1;glassBox[3]=y1;_cp.set(0,0,COMB_Z0).applyMatrix4(cockpitCam.matrixWorldInverse);
-  return _cp.z<-.05&&x1>0&&y1>0&&x0<hudCanvas.width&&y0<hudCanvas.height}
+  return _cp.z<-.05&&x1>0&&y1>0&&x0<hudW&&y0<hudH}
 function glassPath(){hud.beginPath();for(let i=0;i<glassEdge.length;i+=2)if(i)hud.lineTo(glassEdge[i],glassEdge[i+1]);else hud.moveTo(glassEdge[0],glassEdge[1]);hud.closePath()}
 // Takes what drawHUD has just drawn behind the glass off its canvas and puts it on the glass.
 function hudToGlass(){
-  const f=hudCanvas.height/2/cockpitTan(),x0=Math.max(glassBox[0],0),y0=Math.max(glassBox[1],0),x1=Math.min(glassBox[2],hudCanvas.width),y1=Math.min(glassBox[3],hudCanvas.height);
+  const f=hudH/2/cockpitTan(),x0=Math.max(glassBox[0],0),y0=Math.max(glassBox[1],0),x1=Math.min(glassBox[2],hudW),y1=Math.min(glassBox[3],hudH);
   // Room for the glass wherever the load moves the head; more once the head has turned and the
   // glass, toward the edge of the picture, is drawn out by the perspective.
   let W=Math.ceil(f*1.0)+8,H=Math.ceil(f*.68)+8;if(x1-x0>W)W=Math.ceil((x1-x0)/256)*256+8;if(y1-y0>H)H=Math.ceil((y1-y0)/256)*256+8;
-  if(glassFor!==f){glassFor=f;glassCanvas.width=glassCanvas.height=1}
-  if(glassCanvas.width<W||glassCanvas.height<H){glassCanvas.width=Math.max(W,glassCanvas.width);glassCanvas.height=Math.max(H,glassCanvas.height);glassTex.dispose()}
-  W=glassCanvas.width;H=glassCanvas.height;
+  const pW=Math.round(W*hudDpr),pH=Math.round(H*hudDpr);
+  if(glassFor!==f*hudDpr){glassFor=f*hudDpr;glassCanvas.width=glassCanvas.height=1}
+  if(glassCanvas.width<pW||glassCanvas.height<pH){glassCanvas.width=Math.max(pW,glassCanvas.width);glassCanvas.height=Math.max(pH,glassCanvas.height);glassTex.dispose()}
+  W=glassCanvas.width/hudDpr;H=glassCanvas.height/hudDpr;
   const rx=Math.floor((x0+x1-W)/2),ry=Math.floor((y0+y1-H)/2);
-  glassCtx.globalCompositeOperation='copy';glassCtx.drawImage(hudCanvas,-rx,-ry);glassTex.needsUpdate=true;
+  glassCtx.globalCompositeOperation='copy';glassCtx.drawImage(hudCanvas,-Math.round(rx*hudDpr),-Math.round(ry*hudDpr));glassTex.needsUpdate=true;
   hud.save();glassPath();hud.clip();hud.clearRect(x0-1,y0-1,x1-x0+2,y1-y0+2);hud.restore();
   combinerUniforms.uRect.value.set(rx,ry,W,H)}
 let glassFor=0;
@@ -4300,7 +4331,7 @@ let glassFor=0;
 class GlassPass extends Pass {
   constructor(){super();this.needsSwap=false;this.enabled=false}
   render(renderer,writeBuffer,readBuffer){
-    const w=hudCanvas.width,h=hudCanvas.height;combinerUniforms.uScreen.value.set(w/readBuffer.width,h/readBuffer.height,w,h);
+    const w=hudW,h=hudH;combinerUniforms.uScreen.value.set(w/readBuffer.width,h/readBuffer.height,w,h);
     const autoClear=renderer.autoClear;renderer.autoClear=false;cockpitCam.layers.set(COCKPIT_GLASS);
     renderer.setRenderTarget(this.renderToScreen?null:readBuffer);renderer.clearDepth();
     renderer.render(cockpitScene,cockpitCam);renderer.autoClear=autoClear;cockpitCam.layers.enable(0)}
@@ -5080,11 +5111,25 @@ const ENEMY_TYPES={
   // Flies straight for what it has come to hit, and guards its tail with a turret.
   bomber:{name:'BOMBER',craft:'bomber',hp:50,speed:0,skill:0,turn:.16,roll:.16,worth:5,hit:20,half:42,blast:32,flares:4,big:true,raid:true,mark:true,act:flyBomber},
   frigate:{name:'FRIGATE',craft:'frigate',hp:205,speed:0,skill:0,turn:0,roll:0,worth:8,hit:22,half:80,blast:36,flares:0,big:true,ship:true,mark:true,act:sailShip}};
-const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3();
-// Whether point p is inside what counts as hitting e.
+const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3(),_hitA=new THREE.Vector3(),_hitB=new THREE.Vector3();
+// Whether point p is inside what counts as hitting e (capsule along +/-half, plus a frigate's superstructure).
 function touches(e,p){const t=e.type,c=e.mesh.position;if(!t.half)return p.distanceTo(c)<t.hit;
   _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_hitP.subVectors(p,c);const s=THREE.MathUtils.clamp(_hitP.dot(_hitF),-t.half,t.half);
-  return _hitP.addScaledVector(_hitF,-s).length()<t.hit}
+  if(_hitP.addScaledVector(_hitF,-s).length()<t.hit)return true;
+  if(t.ship){_hitP.subVectors(p,c);return Math.hypot(_hitP.x,_hitP.z)<24&&_hitP.y>=0&&_hitP.y<52}
+  return false}
+// Swept hit time [0, 1] of segment (start -> end) against a moving enemy's hull capsule (or sphere).
+function sweptEnemyHitTime(start,end,e,radius){
+  const t=e.type;
+  if(!t.half)return movingSphereHitTime(start,end,e.prevPosition,e.mesh.position,radius);
+  _hitF.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
+  const n=t.ship?5:3;let best=Infinity;
+  for(let k=0;k<n;k++){const off=((k/(n-1))*2-1)*t.half;
+    _hitA.copy(e.prevPosition).addScaledVector(_hitF,off);_hitB.copy(e.mesh.position).addScaledVector(_hitF,off);
+    const h=movingSphereHitTime(start,end,_hitA,_hitB,radius);if(h>=0&&h<best)best=h}
+  if(t.ship){_hitA.copy(e.prevPosition);_hitA.y+=28;_hitB.copy(e.mesh.position);_hitB.y+=28;
+    const h=movingSphereHitTime(start,end,_hitA,_hitB,Math.max(radius,22));if(h>=0&&h<best)best=h}
+  return best<Infinity?best:-1}
 let enemyBits=0;   // each enemy's own bit, in what a round knows of who was in range (enemiesInGunRange)
 function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)return null;const type=ENEMY_TYPES[kind],m=craft(type.craft);
   const a=Math.random()*Math.PI*2,d=1500+Math.random()*800;
@@ -5119,14 +5164,15 @@ function emitMuzzle(pos){let p;_xPos.copy(pos).addScaledVector(_fwd,5);
   if(p=spawnP(emitters.muzzle,_xPos,_xStill,.05,0xffc878,5+Math.random()*2.5)){p.color.multiplyScalar(2.5);p.carry.copy(player.velocity);p.grow=0;p.hold=3}
   if(p=spawnP(emitters.muzzle,_xPos,_xStill,.05,0xffa850,1.1+Math.random()*.5)){p.color.multiplyScalar(5);p.carry.copy(player.velocity);p.grow=0;p.hold=3;p.streak.copy(_fwd).multiplyScalar(7+Math.random()*5)}}
 function emitMissileLaunch(pos,dir,isEnemy){
-  const back=dir.clone().normalize().negate();
-  spawnP(emitters.launch,pos,back.clone().multiplyScalar(30),.18,0xffffff,7);
-  for(let i=0;i<8;i++){const v=back.clone().multiplyScalar(40+Math.random()*60);
-    v.x+=(Math.random()-.5)*35;v.y+=(Math.random()-.5)*35;v.z+=(Math.random()-.5)*35;
-    spawnP(emitters.launch,pos,v,.12+Math.random()*.18,isEnemy?0xff4422:0xffaa33,1.5+Math.random()*2.5)}
-  for(let i=0;i<5;i++){const v=back.clone().multiplyScalar(15+Math.random()*25);
-    v.x+=(Math.random()-.5)*15;v.y+=(Math.random()-.5)*15;v.z+=(Math.random()-.5)*15;
-    spawnP(emitters.launch,pos,v,.8+Math.random()*.7,0x888888,1.8+Math.random()*2,'smoke')}
+  _xPos.copy(dir).normalize().negate();
+  _xDir.copy(_xPos).multiplyScalar(30);
+  spawnP(emitters.launch,pos,_xDir,.18,0xffffff,7);
+  for(let i=0;i<8;i++){_xDir.copy(_xPos).multiplyScalar(40+Math.random()*60);
+    _xDir.x+=(Math.random()-.5)*35;_xDir.y+=(Math.random()-.5)*35;_xDir.z+=(Math.random()-.5)*35;
+    spawnP(emitters.launch,pos,_xDir,.12+Math.random()*.18,isEnemy?0xff4422:0xffaa33,1.5+Math.random()*2.5)}
+  for(let i=0;i<5;i++){_xDir.copy(_xPos).multiplyScalar(15+Math.random()*25);
+    _xDir.x+=(Math.random()-.5)*15;_xDir.y+=(Math.random()-.5)*15;_xDir.z+=(Math.random()-.5)*15;
+    spawnP(emitters.launch,pos,_xDir,.8+Math.random()*.7,0x888888,1.8+Math.random()*2,'smoke')}
   if(!isEnemy){screenShake=Math.max(screenShake,.3);fovPulse=Math.max(fovPulse,.12)}
 }
 const _missileTrailPos=new THREE.Vector3(),_missileTrailVel=new THREE.Vector3(),_missileTrailBack=new THREE.Vector3(),_missileSteer=new THREE.Vector3();
@@ -5240,7 +5286,7 @@ function updateCamera(dt){
     }else{
       camSwing=false;
       // The pad's right stick looks round: it swings the camera about the jet.
-      const tP=plane.camera.clone(),tL=plane.look.clone();
+      const tP=_camP.copy(plane.camera),tL=_camD.copy(plane.look);
       head.yaw+=(-ctl.lookX*2.6-head.yaw)*smoothT(8,dt);head.pitch+=(-ctl.lookY*1.1-head.pitch)*smoothT(8,dt);
       if(Math.abs(head.yaw)+Math.abs(head.pitch)>.002){_camQ.setFromAxisAngle(_axisY,head.yaw).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch));tP.applyQuaternion(_camQ);tL.applyQuaternion(_camQ)}
       tP.applyQuaternion(playerJet.quaternion).add(jw);tL.applyQuaternion(playerJet.quaternion).add(jw);
@@ -5386,7 +5432,7 @@ function gunAssisted(sol){return GUN_ASSIST>0&&sol.solved&&sol.reach&&sol.off<=G
 function hudPoint(v,w,h){const p=_gsP.copy(v).project(camera);return p.z<1?{x:(p.x*.5+.5)*w,y:(-p.y*.5+.5)*h}:null}
 const _gunCrossAt=new THREE.Vector3();   // the cross in the world, for the pointer to it when it is off the screen
 function gunSight(){
-  const w=hudCanvas.width,h=hudCanvas.height;
+  const w=hudW,h=hudH;
   camera.updateMatrixWorld();
   const target=gunTarget();
   const out={cross:null,crossOn:true,ring:0,target,range:GUN_SIGHT_RANGE,tof:GUN_SIGHT_RANGE/(commandedSpeed()+GUN_MUZZLE_SPEED),inRange:false,box:null,lead:null,cue:false};
@@ -5426,12 +5472,17 @@ const _mR=new THREE.Vector3(),_mU=new THREE.Vector3(),_mF=new THREE.Vector3(),_m
 function moveAim(dt){
   const f=(window.innerHeight/2)/Math.tan(camera.fov*Math.PI/360),s=settings.sens/f,a=mouse.aim;
   _mD.copy(a);
-  _mR.set(1,0,0).applyQuaternion(camera.quaternion);_mU.set(0,1,0).applyQuaternion(camera.quaternion);
+  _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
+  // With Target Camera active the camera can look sideways or astern, which would twist or invert
+  // mouse steering; steer in the horizon-levelled jet frame whenever the camera is off-nose.
+  if(targetCam){
+    _mR.crossVectors(_mF,_axisY);if(_mR.lengthSq()<1e-5)_mR.set(1,0,0).applyQuaternion(playerJet.quaternion);else _mR.normalize();
+    _mU.crossVectors(_mR,_mF).normalize();
+  }else{_mR.set(1,0,0).applyQuaternion(camera.quaternion);_mU.set(0,1,0).applyQuaternion(camera.quaternion)}
   a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-mouse.dx*s)).applyQuaternion(_mQ.setFromAxisAngle(_mR,(settings.invert?1:-1)*mouse.dy*s));
   // A and D still turn the jet: they carry the aim round with them.
   const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*plane.yaw*dt));
   if(Math.abs(a.y)>AIM_STEEP){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
-  _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   const off=_mF.angleTo(a);if(off>AIM_LEAD){_mW.crossVectors(_mF,a).normalize();a.copy(_mF).applyQuaternion(_mQ.setFromAxisAngle(_mW,AIM_LEAD))}
   a.normalize();
   // How fast the aim is being swept, smoothed: the turn the jet needs while it keeps up.
@@ -5469,7 +5520,7 @@ function readControls(dt){
   mouse.wake*=Math.exp(-4*dt);mouse.dx=mouse.dy=0;
   ctl.throttle=k('KeyW')-k('KeyS')+padValue(PAD.RT)-padValue(PAD.LT);
   if(mouse.wheel){player.throttle=THREE.MathUtils.clamp(player.throttle+mouse.wheel*.06,0,1);mouse.wheel=0}
-  ctl.fire=!!keys['Space']||mouse.left||padHeld(PAD.A);ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X);ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B);
+  ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A));ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X);ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B);
   ctl.lookX=padAxis(2);ctl.lookY=padAxis(3);
 }
 function updatePlayer(dt){
@@ -5507,8 +5558,13 @@ function updatePlayer(dt){
   _tmpV1.copy(_fwd).multiplyScalar(speed);player.velocity.lerp(_tmpV1,smoothT(2,dt));
   if(playerJet.position.y>5)player.velocity.y-=18*dt;
   _tmpV1.copy(player.velocity).multiplyScalar(dt);playerJet.position.add(_tmpV1);
+  // Normal (lift) G: acceleration perpendicular to the velocity vector so slamming throttle in
+  // straight level flight does not trigger blackout, wingtip vapour or combat flaps.
   _tmpV1.copy(player.velocity).sub(player.prevVelocity).divideScalar(Math.max(dt,.001));
-  gForce=_tmpV1.length()/9.81+1;
+  const curSpd=player.velocity.length();
+  if(curSpd>1){_gunDir.copy(player.velocity).divideScalar(curSpd);_tmpV1.addScaledVector(_gunDir,-_tmpV1.dot(_gunDir))}
+  const rawG=_tmpV1.length()/9.81+1;
+  gForce+=(rawG-gForce)*smoothT(14,dt);
   const gH=getGroundHeight(playerJet.position.x,playerJet.position.z)+5;
   const onGround=playerJet.position.y<gH;if(onGround&&!player.onGround)snd.impact(playerJet.position);player.onGround=onGround;
   if(onGround){playerJet.position.y=gH;player.hp-=250*dt;screenShake=2}
@@ -5575,8 +5631,8 @@ function updatePlayer(dt){
     const fwd=_fwd;
     const maxLockProgress=missilePool.some(m=>!m.userData.active)?1:LOCK_WAIT_PROGRESS;
     let best=null,bestD=LOCK_CONE,outOfRange=false;
-    for(const e of enemies){if(!e.alive)continue;const dir=new THREE.Vector3().subVectors(e.mesh.position,playerJet.position).normalize();
-      const dot=dir.dot(fwd),dist=e.mesh.position.distanceTo(playerJet.position);
+    for(const e of enemies){if(!e.alive)continue;_tmpV1.subVectors(e.mesh.position,playerJet.position);const dist=_tmpV1.length();
+      if(dist<1e-4)continue;const dot=_tmpV1.dot(fwd)/dist;
       if(dot>LOCK_CONE&&dist>=lockRange(e))outOfRange=true;
       if(dot>bestD&&dist<lockRange(e)){bestD=dot;best=e}}
     // Seeker signal: stronger the more centred and the closer the target.
@@ -5587,8 +5643,8 @@ function updatePlayer(dt){
     else{lockTarget=null;lockProgress=0}
     if(lockTarget&&lockProgress>=1&&player.missileCooldown<=0){
       const launchSide=player.missileSide;
-      const mp=new THREE.Vector3(launchSide*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-      const launched=spawnMissile(mp,fwd.clone(),player.velocity,lockTarget,false,launchSide);
+      _gunPos.set(launchSide*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+      const launched=spawnMissile(_gunPos,fwd,player.velocity,lockTarget,false,launchSide);
       if(launched){lockProgress=0;player.missileCooldown=.5;player.missileSide*=-1;player.missileAmmo--;snd.missileLaunch(launched);
         if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}
       else lockProgress=LOCK_WAIT_PROGRESS}
@@ -5597,10 +5653,10 @@ function updatePlayer(dt){
   if(rackEmptyFlash>0)rackEmptyFlash=Math.max(rackEmptyFlash-dt,0);
 
   // Speed lines
-  if(player.throttle>.7)for(const sl of speedLines)if(!sl.userData.active&&Math.random()<.35){
-    const off=new THREE.Vector3((Math.random()-.5)*70,(Math.random()-.5)*45,-45-Math.random()*35).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    const end=off.clone().add(_fwd.clone().multiplyScalar(-25));const ar=sl.geometry.attributes.position.array;
-    ar[0]=off.x;ar[1]=off.y;ar[2]=off.z;ar[3]=end.x;ar[4]=end.y;ar[5]=end.z;sl.geometry.attributes.position.needsUpdate=true;
+  if(player.throttle>.7)for(const sl of speedLines)if(!sl.userData.active&&Math.random()<smoothT(25,dt)){
+    _gunPos.set((Math.random()-.5)*70,(Math.random()-.5)*45,-45-Math.random()*35).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+    _gunAimAt.copy(_gunPos).addScaledVector(_fwd,-25);const ar=sl.geometry.attributes.position.array;
+    ar[0]=_gunPos.x;ar[1]=_gunPos.y;ar[2]=_gunPos.z;ar[3]=_gunAimAt.x;ar[4]=_gunAimAt.y;ar[5]=_gunAimAt.z;sl.geometry.attributes.position.needsUpdate=true;
     sl.userData.active=true;sl.userData.life=.12+Math.random()*.1;sl.material.opacity=.25*player.throttle;sl.visible=true;break}
 
   // Vapour off the wingtips above 3 g, thickening to 7: puffs 30 a second, each drawn out to the next.
@@ -5834,6 +5890,7 @@ function hitAlly(at,vel){const s=mission.ally;s.hp-=40;s.hurt.hit(at,vel,40);s.h
 // How the mission came out, 1 to 3.
 function missionMedal(){return 1+(mission.time<=mission.def.par?1:0)+((mission.ally?mission.ally.hp>=100:player.hp>=MAX_PLAYER_HP*.6)?1:0)}
 
+const _eToP=new THREE.Vector3(),_eToPN=new THREE.Vector3(),_eRight=new THREE.Vector3(),_eTmpA=new THREE.Vector3(),_eTmpB=new THREE.Vector3(),_eTmpC=new THREE.Vector3(),_ePRight=new THREE.Vector3();
 function updateEnemies(dt){
   runTimers(dt);updateHulks(dt);
   if(mission)runMission(dt);else{
@@ -5844,12 +5901,13 @@ function updateEnemies(dt){
   // Staggered spawning during active wave
   if(waveSpawned<waveTotal&&enemies.length<MAX_ENEMIES){waveSpawnDelay-=dt;
     if(waveSpawnDelay<=0){spawnEnemy(getWaveConfig(waveNumber),waveKind(waveNumber,waveSpawned));waveSpawned++;waveSpawnDelay=.8+Math.random()*.4}}}
+  _ePRight.crossVectors(_fwd,_axisY);if(_ePRight.lengthSq()<.001)_ePRight.set(1,0,0);else _ePRight.normalize();
   for(let i=enemies.length-1;i>=0;i--){const e=enemies[i];if(!e.alive)continue;e.prevPosition.copy(e.mesh.position);
     e.stateTimer+=dt;e.fireCooldown-=dt;e.missileCooldown-=dt;e.evadeCooldown=Math.max(0,e.evadeCooldown-dt);
-    const toP=new THREE.Vector3().subVectors(playerJet.position,e.mesh.position);const dist=toP.length();
-    const toPN=toP.clone().normalize();
+    _eToP.subVectors(playerJet.position,e.mesh.position);const dist=_eToP.length();
+    if(dist>1e-4)_eToPN.copy(_eToP).divideScalar(dist);else _eToPN.set(0,0,-1);
     _eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
-    const facingPlayer=_eFwd.dot(toPN);
+    const facingPlayer=_eFwd.dot(_eToPN);
 
     const type=e.type;
     // Flares: once one of the player's missiles is tracking it inside FLARE_REACT_RANGE, after a
@@ -5864,41 +5922,43 @@ function updateEnemies(dt){
         e.flareCooldown=FLARE_ENEMY_INTERVAL}}
 
     // A bomber and a ship have their own business (flyBomber, sailShip), not a dogfight's.
-    if(type.act){type.act(e,dt,dist,toPN);
+    if(type.act){type.act(e,dt,dist,_eToPN);
       if(e.left){e.alive=false;scene.remove(e.mesh);enemies.splice(i,1)}continue}
 
     // Hits during cooldown remain queued for the next available evade.
     if(e.wasHit&&e.state!=='evade'&&e.evadeCooldown<=0){e.wasHit=false;
       transitionEnemy(e,'evade',1.1+Math.random()*1.1);e.evadeCooldown=2.5;
-      const right=new THREE.Vector3(1,0,0).applyQuaternion(e.mesh.quaternion);
-      const up=new THREE.Vector3(0,1,0).applyQuaternion(e.mesh.quaternion);
+      _eRight.set(1,0,0).applyQuaternion(e.mesh.quaternion);
+      _eTmpA.set(0,1,0).applyQuaternion(e.mesh.quaternion);
       const r=Math.random();
       if(r<.33) // Barrel roll
-        e.evadeDir.copy(right).multiplyScalar(Math.random()>.5?1:-1).add(up.clone().multiplyScalar(.7)).add(_eFwd.clone().multiplyScalar(.5)).normalize();
+        e.evadeDir.copy(_eRight).multiplyScalar(Math.random()>.5?1:-1).addScaledVector(_eTmpA,.7).addScaledVector(_eFwd,.5).normalize();
       else if(r<.66) // Split-S dive
-        e.evadeDir.copy(_eFwd).negate().add(new THREE.Vector3(0,-1,0)).normalize();
+        e.evadeDir.copy(_eFwd).negate().setY(-1 - _eFwd.y).normalize();
       else // Hard climb
-        e.evadeDir.set(0,1,0).add(_eFwd.clone().multiplyScalar(.3)).add(right.multiplyScalar((Math.random()-.5)*.5)).normalize();
+        e.evadeDir.set(0,1,0).addScaledVector(_eFwd,.3).addScaledVector(_eRight,(Math.random()-.5)*.5).normalize();
     }
 
     // Near misses can trigger an evade, but the cooldown preserves clear attack windows.
     if(e.state!=='evade'&&e.state!=='extend'&&e.evadeCooldown<=0){
       for(const b of bulletPool){if(!b.userData.active||b.userData.isEnemy)continue;
-        const tb=new THREE.Vector3().subVectors(b.position,e.mesh.position);
-        if(tb.length()<60){const bd=b.userData.vel.clone().normalize();
-          if(bd.dot(tb.normalize())<-.6){transitionEnemy(e,'evade',1.1+Math.random()*1.1);e.evadeCooldown=2.5;
-            const cr=new THREE.Vector3().crossVectors(bd,tb);
-            if(cr.lengthSq()<.001)cr.set(0,1,0);else cr.normalize();
-            e.evadeDir.copy(cr).multiplyScalar(Math.random()>.5?1:-1).add(new THREE.Vector3(0,.5,0)).normalize();break}}}}
+        _eTmpA.subVectors(b.position,e.mesh.position);
+        const d2=_eTmpA.lengthSq();
+        if(d2<3600&&d2>1e-4){_eTmpA.divideScalar(Math.sqrt(d2));
+          _eTmpB.copy(b.userData.vel).normalize();
+          if(_eTmpB.dot(_eTmpA)<-.6){transitionEnemy(e,'evade',1.1+Math.random()*1.1);e.evadeCooldown=2.5;
+            _eTmpC.crossVectors(_eTmpB,_eTmpA);
+            if(_eTmpC.lengthSq()<.001)_eTmpC.set(0,1,0);else _eTmpC.normalize();
+            e.evadeDir.copy(_eTmpC).multiplyScalar(Math.random()>.5?1:-1);e.evadeDir.y+=.5;e.evadeDir.normalize();break}}}}
 
     // Incoming missile detection -> trigger evade
     if(e.state!=='evade'&&e.evadeCooldown<=0){
       for(const m of missilePool){if(!m.userData.active||m.userData.isEnemy)continue;
-        const tm=new THREE.Vector3().subVectors(m.position,e.mesh.position);const md=tm.length();
-        if(md<250){const mdir=m.userData.vel.clone().normalize();
-          if(mdir.dot(tm.normalize())<-.5){transitionEnemy(e,'evade',1.2+Math.random());e.evadeCooldown=2.5;
-            const perp=new THREE.Vector3().crossVectors(mdir,new THREE.Vector3(0,1,0)).normalize();
-            e.evadeDir.copy(perp).multiplyScalar(Math.random()>.5?1:-1).add(new THREE.Vector3(0,.8,0)).normalize();break}}}}
+        _eTmpA.subVectors(m.position,e.mesh.position);const md2=_eTmpA.lengthSq();
+        if(md2<62500&&md2>1e-4){_eTmpA.divideScalar(Math.sqrt(md2));_eTmpB.copy(m.userData.vel).normalize();
+          if(_eTmpB.dot(_eTmpA)<-.5){transitionEnemy(e,'evade',1.2+Math.random());e.evadeCooldown=2.5;
+            _eTmpC.crossVectors(_eTmpB,_axisY);if(_eTmpC.lengthSq()<1e-5)_eTmpC.set(1,0,0);else _eTmpC.normalize();
+            e.evadeDir.copy(_eTmpC).multiplyScalar(Math.random()>.5?1:-1);e.evadeDir.y+=.8;e.evadeDir.normalize();break}}}}
 
     // Any close merge becomes a fixed-vector extension, preventing another turn into the player.
     const breakDistance=e.state==='attack'?type.off:Math.max(type.off,ENEMY_BREAK_DISTANCE);
@@ -5907,15 +5967,12 @@ function updateEnemies(dt){
     // Commit to discrete attack passes so enemies do not settle into endless turn fights.
     let turnRate=1.5;
     if(e.state==='inbound'){
-      const playerFwd=_fwd;
-      const playerRight=new THREE.Vector3().crossVectors(playerFwd,_axisY);
-      if(playerRight.lengthSq()<.001)playerRight.set(1,0,0);else playerRight.normalize();
-      _eTarget.copy(playerJet.position).addScaledVector(playerFwd,500).addScaledVector(playerRight,e.passSide*220);
+      _eTarget.copy(playerJet.position).addScaledVector(_fwd,500).addScaledVector(_ePRight,e.passSide*220);
       _eTarget.y+=100+enemyAltitudeBias();
-      ensureEnemyHorizontalTargetDistance(_eTarget,playerRight,e.passSide,ENEMY_INBOUND_TARGET_DISTANCE);
+      ensureEnemyHorizontalTargetDistance(_eTarget,_ePRight,e.passSide,ENEMY_INBOUND_TARGET_DISTANCE);
       _eTarget.y=Math.max(_eTarget.y,getGroundHeight(_eTarget.x,_eTarget.z)+120);
-      const playerBearing=playerFwd.dot(toPN);
-      const catchupWeight=THREE.MathUtils.smoothstep(playerFwd.dot(toPN),-.2,.8);
+      const playerBearing=_fwd.dot(_eToPN);
+      const catchupWeight=THREE.MathUtils.smoothstep(playerBearing,-.2,.8);
       e.speedCmd=enemyPositioningSpeed(e,dist,1.1,catchupWeight);turnRate=1+e.skill*.35;
       const presentationReady=playerBearing<-.55&&dist>500;
       if(presentationReady&&dist<type.reach+e.aggression*200)beginEnemyAttack(e);
@@ -5927,16 +5984,16 @@ function updateEnemies(dt){
       if(facingPlayer>.45)e.attackAligned=true;
       if(dist<ENEMY_GUN_RANGE&&facingPlayer>.85&&e.fireCooldown<=0){
         e.fireCooldown=.12+.08*(1-e.skill);e.burstCount++;
-        const bs=350+e.skill*100,shootDir=new THREE.Vector3();
-        aimAtPlayer(shootDir,e.mesh.position,bs,Math.min((ENEMY_LEAD+(1-ENEMY_LEAD)*e.skill)*DIFF().aim,1),.01+.03*(1-e.skill));
-        _eMuzzle.copy(e.mesh.position).addScaledVector(_eFwd,12);spawnBullet(_eMuzzle,shootDir,bs,true);snd.enemyGun(e,_eMuzzle,e.velocity);
+        const bs=350+e.skill*100;
+        aimAtPlayer(_eTmpA,e.mesh.position,bs,Math.min((ENEMY_LEAD+(1-ENEMY_LEAD)*e.skill)*DIFF().aim,1),.01+.03*(1-e.skill));
+        _eMuzzle.copy(e.mesh.position).addScaledVector(_eFwd,12);spawnBullet(_eMuzzle,_eTmpA,bs,true);snd.enemyGun(e,_eMuzzle,e.velocity);
         if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=(1.5+Math.random()*2*(1-e.aggression))*DIFF().pace;e.burstCount=0}
       }
       const ms=type.msl;
       if(e.aggression>ms.nerve&&dist<ms.max&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
-        const mp=e.mesh.position.clone().add(_eFwd.clone().multiplyScalar(12));
-        const carrierVelocity=_eFwd.clone().multiplyScalar(e.currentSpeed);
-        const launched=spawnMissile(mp,_eFwd.clone(),carrierVelocity,{mesh:playerJet,alive:!gameOver},true);
+        _eTmpA.copy(e.mesh.position).addScaledVector(_eFwd,12);
+        _eTmpB.copy(_eFwd).multiplyScalar(e.currentSpeed);
+        const launched=spawnMissile(_eTmpA,_eFwd,_eTmpB,{mesh:playerJet,alive:!gameOver},true);
         if(launched){e.paired=ms.pair&&!e.paired;e.missileCooldown=e.paired?.9:(ms.every+Math.random()*ms.spread)*DIFF().pace;snd.missileLaunch(launched)}
       }
       const reachedAttackPoint=e.mesh.position.distanceTo(e.attackPoint)<140;
@@ -5951,15 +6008,12 @@ function updateEnemies(dt){
       if(e.stateTimer>e.stateDuration&&dist>ENEMY_REENGAGE_DISTANCE)beginEnemyReposition(e);
     }else if(e.state==='reposition'){
       // Stay inside the forward view corridor while setting up the next pass.
-      const playerFwd=_fwd;
-      const playerRight=new THREE.Vector3().crossVectors(playerFwd,_axisY);
-      if(playerRight.lengthSq()<.001)playerRight.set(1,0,0);else playerRight.normalize();
-      _eTarget.copy(playerJet.position).addScaledVector(playerFwd,e.repositionForward)
-        .addScaledVector(playerRight,e.passSide*e.repositionLateral);
+      _eTarget.copy(playerJet.position).addScaledVector(_fwd,e.repositionForward)
+        .addScaledVector(_ePRight,e.passSide*e.repositionLateral);
       _eTarget.y+=e.repositionHeight+enemyAltitudeBias();
-      ensureEnemyHorizontalTargetDistance(_eTarget,playerRight,e.passSide,ENEMY_REPOSITION_TARGET_DISTANCE);
+      ensureEnemyHorizontalTargetDistance(_eTarget,_ePRight,e.passSide,ENEMY_REPOSITION_TARGET_DISTANCE);
       _eTarget.y=Math.max(_eTarget.y,getGroundHeight(_eTarget.x,_eTarget.z)+120);
-      const playerBearing=playerFwd.dot(toPN);
+      const playerBearing=_fwd.dot(_eToPN);
       e.speedCmd=enemyPositioningSpeed(e,dist,.95+e.aggression*.08,1);turnRate=.75+e.skill*.35;
       const enemyAhead=playerBearing<-.65;
       if(e.stateTimer>2&&enemyAhead&&dist>ENEMY_REENGAGE_DISTANCE&&dist<type.reach+250)beginEnemyAttack(e);
@@ -5971,8 +6025,8 @@ function updateEnemies(dt){
 
     flyEnemy(e,_eTarget,dt,turnRate);
     // Exhaust, out of whichever of its engines still runs.
-    if(Math.random()<.3){const n=e.hurt.shape.engines,i=Math.floor(Math.random()*n.length),ep=e.hurt.place(n[i],new THREE.Vector3());
-      if(i!==e.hurt.engineOut)spawnP(emitters.enemyExhaust,ep,_eFwd.clone().multiplyScalar(-15),.2+Math.random()*.3,0xff6600,.3+Math.random()*.6)}
+    if(Math.random()<smoothT(14,dt)){const n=e.hurt.shape.engines,idx=Math.floor(Math.random()*n.length),ep=e.hurt.place(n[idx],_eTmpA);
+      if(idx!==e.hurt.engineOut){_eTmpB.copy(_eFwd).multiplyScalar(-15);spawnP(emitters.enemyExhaust,ep,_eTmpB,.2+Math.random()*.3,0xff6600,.3+Math.random()*.6)}}
     if(dist>2800&&e.state!=='inbound')transitionEnemy(e,'inbound')}
   // How fast each one is moving this frame, which the gunsight leads by.
   if(dt>0)for(const e of enemies)if(e.alive)e.velocity.subVectors(e.mesh.position,e.prevPosition).divideScalar(dt);
@@ -6100,21 +6154,28 @@ function landRound(b,dt){if(b.position.distanceToSquared(camera.position)>2000*2
   _rndB.y=getGroundHeight(_rndB.x,_rndB.z);const water=_rndB.y<=WATER_LEVEL;emitStrike(_rndB,water);snd.roundHit(water?'water':'dirt',_rndB)}
 function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)continue;b.userData.life-=dt;
   if(b.userData.life<=0){b.userData.active=false;b.visible=false;continue}
+  _rndA.copy(b.position);
   _tmpV1.copy(b.userData.vel).multiplyScalar(dt);b.position.add(_tmpV1);
   _tmpV1.copy(b.position).add(b.userData.vel);b.lookAt(_tmpV1);
-  if(b.userData.isEnemy){if(b.position.distanceTo(playerJet.position)<10){const hp=5*DIFF().dmg*plane.harm;player.hp-=hp;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
+  if(b.userData.isEnemy){if(!gameOver){const ht=movingSphereHitTime(_rndA,b.position,player.prevPosition,playerJet.position,10);
+    if(ht>=0){b.position.lerpVectors(_rndA,b.position,ht);const hp=5*DIFF().dmg*plane.harm;player.hp-=hp;rumble(120,.5,.8);b.userData.active=false;b.visible=false;
     emitHit(jetHurt.hit(b.position,_rndB.subVectors(b.userData.vel,player.velocity),hp,_rndA),b.userData.vel,player.velocity);snd.airframeHit();
-    screenShake=.5;hitFlash=.15}}
-  else{for(const e of enemies){if(!e.alive)continue;if(touches(e,b.position)){
-    if(!(b.userData.near&e.bit)){b.userData.active=false;b.visible=false;break}   // spent
-    // Rounds count as hits anywhere within GUN_HIT_RADIUS; the scar and the sparks go where it met
-    // the skin, or passed nearest to it.
-    e.hp-=GUN_DAMAGE;e.wasHit=true;e.hurt.hit(b.position,_rndB.subVectors(b.userData.vel,e.velocity),GUN_DAMAGE,_rndA);
-    if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA,b.userData.vel,e.velocity);
-    b.userData.active=false;b.visible=false;snd.hitMarker();snd.roundHit('metal',b.position,e.velocity,e);
-    if(e.hp<=0)killEnemy(e,100);break}}}
+    screenShake=.5;hitFlash=.15}}}
+  else{let hitEnemy=null,firstT=Infinity;
+    for(const e of enemies){if(!e.alive)continue;const ht=sweptEnemyHitTime(_rndA,b.position,e,e.type.hit);
+      if(ht>=0&&ht<firstT){hitEnemy=e;firstT=ht}}
+    if(hitEnemy){const e=hitEnemy;b.position.lerpVectors(_rndA,b.position,firstT);
+      if(!(b.userData.near&e.bit)){b.userData.active=false;b.visible=false}   // spent
+      else{
+        // Rounds count as hits anywhere within GUN_HIT_RADIUS; the scar and the sparks go where it met
+        // the skin, or passed nearest to it.
+        e.hp-=GUN_DAMAGE;e.wasHit=true;e.hurt.hit(b.position,_rndB.subVectors(b.userData.vel,e.velocity),GUN_DAMAGE,_rndA);
+        if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA,b.userData.vel,e.velocity);
+        b.userData.active=false;b.visible=false;snd.hitMarker();snd.roundHit('metal',b.position,e.velocity,e);
+        if(e.hp<=0)killEnemy(e,100)}}}
   if(b.userData.active&&b.position.y<getGroundHeight(b.position.x,b.position.z)){if(b.visible)landRound(b,dt);b.userData.active=false;b.visible=false}}}
 
+const _mslToT=new THREE.Vector3(),_mslVelD=new THREE.Vector3();
 function updateMissiles(dt){
   let activeMissiles=0;for(const m of missilePool)if(m.userData.active)activeMissiles++;
   for(const m of missilePool){if(!m.userData.active)continue;m.userData.life-=dt;
@@ -6127,14 +6188,14 @@ function updateMissiles(dt){
     if(u.vel.lengthSq()<1e-8)u.vel.copy(_missileSteer);else u.vel.setLength(desiredSpeed)}
   const tgt=u.target;
   if(tgt&&tgt.alive&&u.tracking){
-    const toT=new THREE.Vector3().subVectors(tgt.mesh.position,m.position).normalize();
-    const velDir=u.vel.clone().normalize();
-    const offAngle=Math.acos(THREE.MathUtils.clamp(velDir.dot(toT),-1,1));
+    _mslToT.subVectors(tgt.mesh.position,m.position).normalize();
+    _mslVelD.copy(u.vel).normalize();
+    const offAngle=Math.acos(THREE.MathUtils.clamp(_mslVelD.dot(_mslToT),-1,1));
     // Drain tracking energy based on turn angle - sharp turns drain faster
     u.trackEnergy-=offAngle*dt*1.2;
     if(u.trackEnergy<=0||offAngle>1.2){u.tracking=false}// lost lock - flies straight
     else{const spd=u.vel.length(),turnRate=smoothT(2.2+motor*1.8,dt);
-      u.vel.lerp(toT.multiplyScalar(spd),turnRate).normalize().multiplyScalar(spd)}
+      u.vel.lerp(_mslToT.multiplyScalar(spd),turnRate).normalize().multiplyScalar(spd)}
   }
   _tmpV1.copy(m.position).add(u.vel);m.lookAt(_tmpV1);
   _missileStepStart.copy(m.position);_missileStepDelta.copy(u.vel).multiplyScalar(dt);m.position.add(_missileStepDelta);
@@ -6142,14 +6203,16 @@ function updateMissiles(dt){
   const flicker=.8+Math.random()*.4;u.flame.scale.set(flicker,flicker,.75+motor*.75);
   u.glow.scale.set(5+motor*3*flicker,5+motor*3*flicker,1);
   if(!u.isEnemy){let hitEnemy=null,firstHitTime=Infinity;
-    for(const e of enemies){if(!e.alive)continue;const hitTime=movingSphereHitTime(_missileStepStart,m.position,e.prevPosition,e.mesh.position,e.type.blast);
+    for(const e of enemies){if(!e.alive)continue;const hitTime=sweptEnemyHitTime(_missileStepStart,m.position,e,e.type.blast);
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
       hitEnemy.hp-=50;hitEnemy.wasHit=true;hitEnemy.hurt.hit(m.position,_rndB.subVectors(u.vel,hitEnemy.velocity),50);hitEnemy.hurt.blown=true;u.active=false;m.visible=false;
       if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
-  if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){if(m.position.distanceTo(u.target.mesh.position)<45){u.active=false;m.visible=false;hitAlly(m.position,u.vel)}}
-  else if(u.active&&u.isEnemy){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
+  if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){
+    const ap=u.target.mesh.position,hitTime=movingSphereHitTime(_missileStepStart,m.position,ap,ap,48);
+    if(hitTime>=0&&hitTime<terrainHitTime){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);u.active=false;m.visible=false;hitAlly(m.position,u.vel)}}
+  else if(u.active&&u.isEnemy&&!gameOver){const hitTime=movingSphereHitTime(_missileStepStart,m.position,player.prevPosition,playerJet.position,15);if(hitTime>=0&&hitTime<terrainHitTime){
     m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,hitTime);
     const hp=30*DIFF().dmg*plane.harm;player.hp-=hp;jetHurt.hit(m.position,_rndB.subVectors(u.vel,player.velocity),hp);jetHurt.blown=true;rumble(350,1,.7);m.userData.active=false;m.visible=false;spawnExplosion(m.position,25,emitters.impact,player.velocity);snd.explosion(m.position,.6);screenShake=1.5;hitFlash=.2}
   }
@@ -6223,13 +6286,16 @@ function updateContrails(dt){
     contrailData.addUpdateRange(from*18,first*18);if(n>first)contrailData.addUpdateRange(0,(n-first)*18)}}
 function resetContrails(){contrailNow+=60;playerContrail.life=0;playerContrail.next=0}   // every one laid is now spent
 
+const _thP=new THREE.Vector3(),_thV=new THREE.Vector3();
 function updateThreatDetection(){incomingThreat=false;
   let md=MISSILE_WARN_RANGE;missileThreat=0;
   for(const m of missilePool){const u=m.userData;if(!u.active||!u.isEnemy||!u.tracking||!u.target||u.target.mesh!==playerJet)continue;
     const d=m.position.distanceTo(playerJet.position);if(d<md){md=d;missileThreat=d;missileThreatDir.subVectors(m.position,playerJet.position).normalize()}}
   for(const b of bulletPool){if(!b.userData.active||!b.userData.isEnemy)continue;
-    const tp=new THREE.Vector3().subVectors(playerJet.position,b.position);const d=tp.length();
-    if(d>120)continue;if(b.userData.vel.clone().normalize().dot(tp.normalize())>.88){incomingThreat=true;threatPos.copy(b.position);break}}}
+    _thP.subVectors(playerJet.position,b.position);const d2=_thP.lengthSq();
+    if(d2>14400||d2<1e-4)continue;
+    const d=Math.sqrt(d2);_thP.divideScalar(d);_thV.copy(b.userData.vel).normalize();
+    if(_thV.dot(_thP)>.88){incomingThreat=true;threatPos.copy(b.position);break}}}
 
 function updateKillNotifications(dt){for(let i=killNotifications.length-1;i>=0;i--){killNotifications[i].timer-=dt;if(killNotifications[i].timer<=0)killNotifications.splice(i,1)}}
 
@@ -6250,7 +6316,7 @@ const _hudV=new THREE.Vector3();
 // refreshes the matrix with this frame's position, so a missing update would leave only the
 // rotation a frame behind (a review measured 0.4 degrees at worst).
 const HB_A=0,HB_FRONT=1,HB_X=2,HB_Y=3,_hb=new Float64Array(4),_hbV=new THREE.Vector3();
-function hudBearing(p,ox,oy){const w=hudCanvas.width,h=hudCanvas.height,f=(h/2)/Math.tan(camera.fov*Math.PI/360);
+function hudBearing(p,ox,oy){const w=hudW,h=hudH,f=(h/2)/Math.tan(camera.fov*Math.PI/360);
   _hbV.copy(p).applyMatrix4(camera.matrixWorldInverse);
   if(_hbV.z<-1){const sx=w/2+f*_hbV.x/-_hbV.z,sy=h/2-f*_hbV.y/-_hbV.z;
     _hb[HB_FRONT]=1;_hb[HB_X]=sx;_hb[HB_Y]=sy;_hb[HB_A]=Math.atan2(sx-ox,-(sy-oy))}
@@ -6442,7 +6508,7 @@ function drawIndicatorsOnTop(){const I=_ind,n=I.n;let any=false;
     hud.strokeStyle='#001018';hud.strokeText(t,x,y);hud.fillStyle=I.col[i];hud.fillText(t,x,y)}
   hud.restore()}
 function drawEnemyIndicators(gs,nearest,nk){
-  const w=hudCanvas.width,h=hudCanvas.height,gx=gs.cross.x,gy=gs.cross.y;
+  const w=hudW,h=hudH,gx=gs.cross.x,gy=gs.cross.y;
   const R=Math.min(Math.max(IND_RADIUS,gs.ring+IND_GAP),h*.42),I=_ind;
   _indF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   let n=0;
@@ -6585,7 +6651,7 @@ function glassText(t,x,y){const c=hud.strokeStyle,w=hud.lineWidth;hud.shadowBlur
 // how the perspective leans and stretches there, to first order. Nothing at all with the head
 // straight, so the text is as sharp as any other. False with the point beside the eye or behind it.
 const _gT=[1,0,0,1,0,0],_gR=new THREE.Quaternion();
-function glassAt(u,v,f){const W=hudCanvas.width/2,H=hudCanvas.height/2;_gR.copy(cockpitCam.quaternion).invert();
+function glassAt(u,v,f){const W=hudW/2,H=hudH/2;_gR.copy(cockpitCam.quaternion).invert();
   _gl.set((u-W)/f,(H-v)/f,-1).applyQuaternion(_gR);if(_gl.z>-.2)return false;const k=-1/_gl.z,cx=_gl.x*k,cy=_gl.y*k;
   _gl.set(1,0,0).applyQuaternion(_gR);const a=(_gl.x+cx*_gl.z)*k,b=-(_gl.y+cy*_gl.z)*k;_gl.set(0,-1,0).applyQuaternion(_gR);const c=(_gl.x+cx*_gl.z)*k,d=-(_gl.y+cy*_gl.z)*k;
   _gT[0]=a;_gT[1]=b;_gT[2]=c;_gT[3]=d;_gT[4]=W+f*cx-a*u-c*v;_gT[5]=H-f*cy-b*u-d*v;hud.setTransform(a,b,c,d,_gT[4],_gT[5]);return true}
@@ -6593,7 +6659,7 @@ function glassKeep(nk,x0,y0,x1,y1){if(nk>=IND_KEEP_MAX)return nk;const o=nk*4,K=
   for(let i=0;i<4;i++){const u=i&1?x1:x0,v=i&2?y1:y0,x=T[0]*u+T[2]*v+T[4],y=T[1]*u+T[3]*v+T[5];K[o]=Math.min(K[o],x);K[o+1]=Math.min(K[o+1],y);K[o+2]=Math.max(K[o+2],x);K[o+3]=Math.max(K[o+3],y)}return nk+1}
 function drawGlass(nk,f,hdg,pitch,gs){
   // No letter is under 12 px, so in a small window the rows stand further apart than the glass's scale.
-  const k=f/514,fs=n=>Math.max(12,Math.round(n*k)),px=n=>`bold ${fs(n)}px ${HUD_FACE}`,az=Math.atan2(_fwd.x,-_fwd.z),W=hudCanvas.width/2,H=hudCanvas.height/2;
+  const k=f/514,fs=n=>Math.max(12,Math.round(n*k)),px=n=>`bold ${fs(n)}px ${HUD_FACE}`,az=Math.atan2(_fwd.x,-_fwd.z),W=hudW/2,H=hudH/2;
   const seen=()=>{_gl.transformDirection(camera.matrixWorldInverse);return _gl.z<-.2},at=(e,a)=>{_gl.set(Math.cos(e)*Math.sin(az+a),Math.sin(e),-Math.cos(e)*Math.cos(az+a));return seen()};
   const X=()=>W+f*_gl.x/-_gl.z,Y=()=>H-f*_gl.y/-_gl.z;
   hud.strokeStyle=hud.fillStyle=GLASS_GREEN;hud.lineWidth=Math.max(1.4,1.5*k);hud.font=px(14);hud.textBaseline='middle';
@@ -6681,10 +6747,10 @@ function drawDisplays(){
   g.strokeStyle='#ffc03a';g.lineWidth=5;g.beginPath();g.moveTo(-42,0);g.lineTo(-16,0);g.lineTo(-10,8);g.moveTo(42,0);g.lineTo(16,0);g.lineTo(10,8);g.stroke();
   mfdTex.needsUpdate=true}
 // Hull damage, a hit and load, each a wash over the whole view.
-function drawVignettes(w,h){const cx=w/2,cy=h/2;
-  if(player.hp<70){const i=1-player.hp/70;const g=hud.createRadialGradient(cx,cy,h*.25,cx,cy,h*.7);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(180,0,0,${i*.35})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}
+function drawVignettes(w,h){
+  if(player.hp<70){hud.save();hud.globalAlpha=(1-player.hp/70)*.35;hud.fillStyle=_dmgGrad;hud.fillRect(0,0,w,h);hud.restore()}
   if(hitFlash>0){hud.fillStyle=`rgba(255,100,50,${hitFlash*.3})`;hud.fillRect(0,0,w,h)}
-  if(gForce>3){const i=Math.min((gForce-3)/5,1);const g=hud.createRadialGradient(cx,cy,h*.2,cx,cy,h*.6);g.addColorStop(0,'transparent');g.addColorStop(1,`rgba(0,0,0,${i*.5})`);hud.fillStyle=g;hud.fillRect(0,0,w,h)}}
+  if(gForce>3){hud.save();hud.globalAlpha=Math.min((gForce-3)/5,1)*.5;hud.fillStyle=_gGrad;hud.fillRect(0,0,w,h);hud.restore()}}
 // The radar: nose up, contacts to 3 km. Drawn on the HUD, or on the cockpit's middle display, so
 // the canvas is a parameter, and `k`, how much larger its marks and letters are there.
 function drawRadar(hud,rX,rY,rR,k=1){
@@ -6711,7 +6777,7 @@ function drawRadar(hud,rX,rY,rR,k=1){
     _hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
     hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
     hud.fillStyle=HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k);hud.lineTo(-3.2*k,3.2*k);hud.lineTo(3.2*k,3.2*k);hud.closePath();hud.fill();hud.restore();
-    if(px*px+pz*pz<640000&&Math.sin(Date.now()*.008)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7*k,0,Math.PI*2);hud.stroke()}}
+    if(px*px+pz*pz<640000&&Math.sin(gameTime*8)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7*k,0,Math.PI*2);hud.stroke()}}
   // The ship we are guarding: a square, on the rim when she is further off.
   if(mission&&mission.ally&&mission.ally.alive){const p=mission.ally.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,q=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
     hud.fillStyle=HUD_ALLY;hud.fillRect(rX+(pz*fX-px*fZ)*q-3.5*k,rY-(px*fX+pz*fZ)*q-3.5*k,7*k,7*k)}
@@ -6723,7 +6789,7 @@ function drawRadar(hud,rX,rY,rR,k=1){
     hud.moveTo(mx,my-3*k);hud.lineTo(mx+3*k,my);hud.lineTo(mx,my+3*k);hud.lineTo(mx-3*k,my);hud.closePath();hud.fill()}
 }
 function drawHUD(){
-  const w=hudCanvas.width,h=hudCanvas.height;hud.clearRect(0,0,w,h);
+  const w=hudW,h=hudH;hud.clearRect(0,0,w,h);
   if(!gameStarted||(gameOver&&deathCamTimer<=0))return;
   // In the cockpit the washes go on last, over the HUD, so that they do not go onto its glass.
   // There, the glass and the three displays have all that the chase view's tape, radar and corner
@@ -6786,7 +6852,7 @@ function drawHUD(){
       if(gs.crossOn&&d>gs.ring+16){hud.strokeStyle='rgba(255,255,255,.28)';hud.lineWidth=1;hud.beginPath();hud.moveTo(gs.cross.x+dx/d*(gs.ring+4),gs.cross.y+dy/d*(gs.ring+4));hud.lineTo(m.x-dx/d*10,m.y-dy/d*10);hud.stroke()}}}
 
   drawMarkers(w,h,nearest);
-  if(nearest&&nearest.alive){const sp=nearest.mesh.position.clone().project(camera);
+  if(nearest&&nearest.alive){const sp=_hudV.copy(nearest.mesh.position).project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;hud.strokeStyle=overE?'#ff0000':'#ff8800';hud.lineWidth=1.5;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=8;const dd=nearest.mesh.position.distanceTo(playerJet.position),ppm=h/2/Math.tan(camera.fov*Math.PI/360)/dd,s=Math.max(overE?20:26,Math.min(nearest.type.half*ppm*.8,h*.24));
       hud.beginPath();hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s+10,sy-s);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s-10,sy-s);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s-10,sy+s);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s+10,sy+s);
       hud.moveTo(sx-s,sy-s);hud.lineTo(sx-s,sy-s+10);hud.moveTo(sx+s,sy-s);hud.lineTo(sx+s,sy-s+10);hud.moveTo(sx+s,sy+s);hud.lineTo(sx+s,sy+s-10);hud.moveTo(sx-s,sy+s);hud.lineTo(sx-s,sy+s-10);line();
@@ -6796,7 +6862,7 @@ function drawHUD(){
       const left=gs.target===nearest&&(gs.lead?gs.lead.x>sx:lockTarget===nearest),lx=left?sx-s-5:sx+s+5;hud.textAlign=left?'right':'left';
       if(nearest.type!==ENEMY_TYPES.fighter)text(nearest.type.name,lx,sy-19);text(`${Math.round(dd)} m`,lx,sy-4);text(`HP ${Math.ceil(nearest.hp)}`,lx,sy+11);hud.textAlign='left';hud.shadowBlur=0}}
 
-  if(lockTarget&&lockTarget.alive){const sp=lockTarget.mesh.position.clone().project(camera);
+  if(lockTarget&&lockTarget.alive){const sp=_hudV.copy(lockTarget.mesh.position).project(camera);
     if(sp.z<1){const sx=(sp.x*.5+.5)*w,sy=(-sp.y*.5+.5)*h;const sz=45*(1-lockProgress*.6);
       hud.strokeStyle=lockProgress>=1?'#ff0000':'#ffcc00';hud.lineWidth=2;hud.shadowColor=hud.strokeStyle;hud.shadowBlur=12;
       hud.beginPath();hud.moveTo(sx,sy-sz);hud.lineTo(sx+sz,sy);hud.lineTo(sx,sy+sz);hud.lineTo(sx-sz,sy);hud.closePath();line();
@@ -6818,10 +6884,9 @@ function drawHUD(){
   if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
     hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);mslA=_hb[HB_A];
     nk=indKeepArrow(nk,cx,cy,mslA,78,62,9,0)}
-  // The banner's timer steps here, once a frame, and whether it and its second line show is
-  // decided once from it, for its keep-out and its painting below alike: stepped at the
-  // painting, the keep-out kept room for a second line one frame after it stopped (a review).
-  if(waveDisplayTimer>0)waveDisplayTimer-=1/60;
+  // The banner's timer steps here, once a frame (by dt, or 0 while paused), and whether it and its
+  // second line show is decided once from it, for its keep-out and its painting below alike.
+  if(waveDisplayTimer>0&&!paused)waveDisplayTimer-=lastFrameDt;
   const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:mission?(bannerSub?1:0):waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
   if(bnOn&&nk<IND_KEEP_MAX){bannerExtent();const sub=bnSub,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
@@ -6916,12 +6981,12 @@ function drawHUD(){
   if(!(mfds&2))drawRadar(hud,cx,h-105,85);
   if(mission)drawObjective(w,h);
 
-  if(player.hp<30){hud.fillStyle=Math.sin(Date.now()*.01)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,hcY);hud.textAlign='left'}
-  if(playerJet.position.y<60){hud.fillStyle=Math.sin(Date.now()*.015)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[1],cx,puY);hud.textAlign='left'}
+  if(player.hp<30){hud.fillStyle=Math.sin(gameTime*10)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,hcY);hud.textAlign='left'}
+  if(playerJet.position.y<60){hud.fillStyle=Math.sin(gameTime*15)>0?'#ff8800':'transparent';hud.font=HUD_LATE_FONT[1];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[1],cx,puY);hud.textAlign='left'}
   // The two warnings' text boxes, at yInc and yMsl (worked out above, before the indicators).
   if(incomingThreat){
     hud.fillStyle='rgba(0,0,0,.5)';hud.fillRect(cx-65,yInc,130,28);
-    hud.fillStyle=Math.sin(Date.now()*.02)>0?'#ff0000':'#ff4400';hud.font=HFB[20];
+    hud.fillStyle=Math.sin(gameTime*20)>0?'#ff0000':'#ff4400';hud.font=HFB[20];
     hud.shadowColor='#ff0000';hud.shadowBlur=15;hud.textAlign='center';hud.fillText('INCOMING',cx,yInc+20);hud.textAlign='left';hud.shadowBlur=0;
     // Its chevron, 43-55 px out, would cross its own text with the box moved up for MISSILE;
     // the missile warning has its own arrow, so the chevron waits until that clears.
@@ -6933,7 +6998,7 @@ function drawHUD(){
 
   // Missile warning: an enemy missile tracking the player. The prompt says what to do about it,
   // and the arrow points where it is coming from.
-  if(missileThreat>0){const on=Math.sin(Date.now()*.03)>0,y0=yMsl;
+  if(missileThreat>0){const on=Math.sin(gameTime*30)>0,y0=yMsl;
     hud.fillStyle='rgba(0,0,0,.55)';hud.fillRect(cx-90,y0,180,44);
     hud.textAlign='center';hud.font=HFB[20];hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.shadowColor='#ff0000';hud.shadowBlur=12;hud.fillText(`MISSILE ${Math.round(missileThreat)}m`,cx,y0+20);hud.shadowBlur=0;
@@ -6996,12 +7061,19 @@ function endCamera(dt){
   camera.lookAt(deathCamCenter);
   if(deathCamTimer<=0)showEnd()}
 
+function resetJetVisuals(){
+  for(const m of playerJet.userData.plumes){m.visible=false;m.rotation.x=0}
+  for(const n of playerJet.userData.nozzles){n.node.rotation.x=0;for(const [f,s] of n.flaps)f.rotation.x=s*.24}
+  nozzleGlowMat.color.setRGB(.12,.04,.01);
+  nozzleLinerMat.emissive.copy(nozzleGlowMat.color).multiplyScalar(.22);
+  if(player.stick){player.stick.pitch=player.stick.roll=player.stick.yaw=player.stick.pull=player.stick.brake=0}
+  poseSurfaces(0,0,0,0,0)}
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
-function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
+function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeAircraft(settings.aircraft);resetJetVisuals();player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
   playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);
-  rebuildWorldAround(playerJet.position.x,playerJet.position.z);
+  rebuildWorldAround(playerJet.position.x,playerJet.position.z);if(volumetricClouds)volumetricClouds.seen=false;
   score=0;kills=0;gameTime=0;gameOver=false;paused=false;camInit=false;screenShake=0;hitFlash=0;gForce=1;fovPulse=0;
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
@@ -7014,6 +7086,7 @@ function resetGame(){showCockpit(false);takeAircraft(settings.aircraft);player.h
   resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(partPool);
   document.getElementById('game-over').style.display='none';
   document.getElementById('pause').style.display='none';
+  worldElapsed=pauseOffset=pauseAt=0;
   clock=new THREE.Clock()}
 
 function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','ace']);
@@ -7049,7 +7122,8 @@ function drawOptions(){
   for(const el of document.querySelectorAll('.planes'))el.innerHTML=cards;
   const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
   const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
-    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])]);
+    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])])+
+    `<div><label>SOUND</label><button data-vol="-1">−</button><b>${settings.muted?'MUTED':Math.round(settings.volume*100)+'%'}</b><button data-vol="1">+</button><button data-mute="1"${settings.muted?' class="on"':''}>MUTE</button></div>`;
   for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
 function drawMenu(){
   const next=nextMission();setTime(hourFor(next));const card=(i,no,name,brief,mark)=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p><em>${mark}</em></button>`;
@@ -7057,7 +7131,7 @@ function drawMenu(){
     card(-1,'∞','SURVIVAL','Wave after wave, each harder than the last, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'');
   $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
 function launch(i){keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
-function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence();if(paused){paused=false}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
+function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
 function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
   $('end-title').textContent=won?'MISSION COMPLETE':endKind==='lost'?`${m.ally.name} LOST`:'AIRCRAFT DESTROYED';$('game-over').classList.toggle('won',won);
@@ -7071,12 +7145,14 @@ $('pause').addEventListener('click',()=>{togglePause()});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();const d=b.dataset;
   // The button lets go of the keyboard, or Space in flight would press it again. But one pressed from
   // the keyboard (no clicks: detail 0) on a screen that stays keeps its place, though drawOptions makes it anew.
-  const home=e.detail===0&&(d.set||d.sens)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
+  const home=e.detail===0&&(d.set||d.sens||d.vol||d.mute)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
   if(d.fly!==undefined)launch(+d.fly);
-  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='aircraft'&&!gameStarted)takeAircraft(settings.aircraft);
-    // Paused, only the picture is drawn again, so the shadows on the land are baked here.
-    if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused)landMaps.update()}drawOptions()}
+  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='aircraft'&&!gameStarted){takeAircraft(settings.aircraft);resetJetVisuals()}
+    // Paused, only the picture is drawn again, so the shadows on the land and sea mirror are updated here.
+    if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused){landMaps.update();renderWaterReflection()}}drawOptions()}
   else if(d.sens){settings.sens=Math.round(THREE.MathUtils.clamp(settings.sens+.1*d.sens,.3,3)*10)/10;saveSettings();drawOptions()}
+  else if(d.vol){settings.muted=false;settings.volume=Math.round(THREE.MathUtils.clamp(settings.volume+.1*d.vol,0,1)*10)/10;snd.applyVolume();saveSettings();drawOptions()}
+  else if(d.mute){settings.muted=!settings.muted;snd.applyVolume();saveSettings();drawOptions()}
   else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu();
   if(home)home.querySelectorAll('button')[at].focus()},true);
 // Enter on the keyboard, and A or Start on the pad, do what a click on the screen does; with a
@@ -7220,7 +7296,7 @@ const cloudMarchShader = {
           float od = 0.0, lt = 0.0, ls = 26.0;
           for (int k = 0; k < 5; k++) { vec3 q = p + uSunDir * (lt + ls * 0.6); vec2 f = cloudFieldAt(q.xz); if (f.x > 0.0) od += cloudDensity(q, f, lod + float(k) * 0.7, k < 2) * ls; lt += ls; ls *= 2.1; }
           od *= uDensity;
-          float h = min(up / 900.0, 1.0), open = 1.0 - 0.62 * smoothstep(0.0, 0.8, field.x * (1.0 - up * up / field.y));
+          float h = min(up / 900.0, 1.0), open = 1.0 - 0.62 * smoothstep(0.0, 0.8, field.x * (1.0 - up * up / max(field.y, 1.0)));
           vec3 lit = uSunLight * 1.42 * dot(lobes * vec3(1.0, 0.50, 0.30), exp(-od * vec3(1.0, 0.32, 0.10)))
                    + sky * (0.26 + 0.50 * h) * open + ground * (1.0 - 0.75 * h);
           float a = 1.0 - exp(-dens * dt * uDensity), w = trans * a;
@@ -7364,8 +7440,8 @@ class VolumetricCloudPass extends Pass {
   }
 }
 
-const volumetricClouds = new VolumetricCloudPass(
-  Math.round(window.innerWidth * postRatio), Math.round(window.innerHeight * postRatio));
+volumetricClouds = USE_VOLUMETRIC_CLOUDS ? new VolumetricCloudPass(
+  Math.round(window.innerWidth * postRatio), Math.round(window.innerHeight * postRatio)) : null;
 // Straight after the scene and before bloom, so a sunlit edge blooms like the rest of it.
 // Draws the effects layer over the cloud composite, into the same buffer, against the depth
 // the composite carried across.
@@ -7399,7 +7475,7 @@ composer.insertPass(glassPass, USE_VOLUMETRIC_CLOUDS ? 3 : 2);
 // trace in the water. This renders the world once more from a camera mirrored through the
 // surface, at half resolution (GRAPHICS), and the water samples it projectively. An oblique near plane
 // clips everything below the waterline out of that pass so submerged ground is not reflected.
-const reflectRT = new THREE.WebGLRenderTarget(
+reflectRT = new THREE.WebGLRenderTarget(
   Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect),
   { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: true, generateMipmaps: false });
@@ -7409,7 +7485,7 @@ reflectCam.layers.enable(FX_LAYER);
 const reflectTextureMatrix = new THREE.Matrix4();
 const _rTarget = new THREE.Vector3(), _rUp = new THREE.Vector3(), _rFwd = new THREE.Vector3();
 const _rPlane = new THREE.Plane(), _rClip = new THREE.Vector4(), _rQ = new THREE.Vector4();
-const _rNormal = new THREE.Vector3(0, 1, 0);
+const _rNormal = new THREE.Vector3(0, 1, 0), _rSavedCam = new THREE.Vector3();
 const REFLECT_CLIP_BIAS = 0.004;
 
 const REFLECT_ZOOM = .87;
@@ -7457,11 +7533,21 @@ function renderWaterReflection() {
   const prevShadowAuto = renderer.shadowMap.autoUpdate;
   renderer.shadowMap.autoUpdate = false;      // the main pass already built this frame's map
   water.visible = false;
+  // In cockpit view the jet's canopy is hidden from the main camera; restore it for the mirror so the jet reflects intact.
+  const restoreCanopy = inCockpit;
+  if (restoreCanopy) { for (const m of playerJet.userData.canopy) m.visible = true; }
+  // Use the mirrored camera for atmosphere & horizon haze so the reflected sky and distant hills match the water Fresnel.
+  _rSavedCam.copy(atmoUniforms.uCamPos.value);
+  atmoUniforms.uCamPos.value.copy(reflectCam.position);
+  skyMat.uniforms.uReflectPass.value = 1;
   renderer.setRenderTarget(reflectRT);
   renderer.clear();
   fxCloudUniforms.uFxOn.value = 0;
   renderer.render(scene, reflectCam);
   renderer.setRenderTarget(null);
+  skyMat.uniforms.uReflectPass.value = 0;
+  atmoUniforms.uCamPos.value.copy(_rSavedCam);
+  if (restoreCanopy) { for (const m of playerJet.userData.canopy) m.visible = false; }
   water.visible = true;
   renderer.shadowMap.autoUpdate = prevShadowAuto;
 }
@@ -7470,10 +7556,12 @@ function renderWaterReflection() {
 function applyGraphics() {
   const want = GRAPHICS[settings.graphics] || (slowRun ? GRAPHICS.fast : GRAPHICS.high); if (want === graphics) return;
   graphics = want; postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
-  sceneRT.samples = graphics.msaa; sceneRT.dispose(); composer.setPixelRatio(postRatio); volumetricClouds.setSize(sceneRT.width, sceneRT.height);
+  renderer.setPixelRatio(postRatio);
+  sceneRT.samples = graphics.msaa; sceneRT.dispose(); composer.setPixelRatio(postRatio); if (volumetricClouds) volumetricClouds.setSize(sceneRT.width, sceneRT.height);
   reflectRT.setSize(Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect));
   sunLight.shadow.mapSize.set(graphics.shadow, graphics.shadow); if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
   dressTrees(); syncPostResolution(window.innerWidth, window.innerHeight); syncOceanPixelAngle();
+  if (paused) renderWaterReflection();
 }
 function dressTrees() { treeUniforms.uTreeFade.value.set(TREE_FADE_NEAR * graphics.reach, TREE_FADE_FAR * graphics.reach, graphics.trees, 0); }
 dressTrees();
@@ -7491,22 +7579,25 @@ const _sunOffset = new THREE.Vector3();
 // Prevailing wind. The clouds ride it and their shadows track them across the ground, which
 // is most of what gives a landscape this size a sense of scale and weather.
 const CLOUD_WIND = new THREE.Vector2(11.5, -6.2);
+// World animation clock: advances only when unpaused, so waves, clouds and sky freeze cleanly on pause
+// while still honouring an injected elapsed time when unpaused (e.g. deterministic render harnesses).
 function updateWorldAnchors(elapsed){
+  const t = paused ? worldElapsed : (worldElapsed = elapsed - pauseOffset);
   cloudShadowUniforms.uCloudShadowXf.value.set(
     1 / CLOUD_FIELD_TILE,
-    -CLOUD_WIND.x * elapsed / CLOUD_FIELD_TILE,
-    -CLOUD_WIND.y * elapsed / CLOUD_FIELD_TILE);
+    -CLOUD_WIND.x * t / CLOUD_FIELD_TILE,
+    -CLOUD_WIND.y * t / CLOUD_FIELD_TILE);
   atmoUniforms.uCamPos.value.copy(camera.position);
   // The FOV moves every frame with throttle and the fire pulse (60-80 degrees), so the
   // ocean's pixel footprint has to follow it here; computed only at load and resize, it
   // ran up to a quarter too small at full throttle and fine ripples aliased back in.
   syncOceanPixelAngle();
-  gradePass.uniforms.uTime.value = elapsed;
-  volumetricClouds.time = elapsed;
-  waterMat.uniforms.uTime.value = elapsed;
+  gradePass.uniforms.uTime.value = t;
+  if (volumetricClouds) volumetricClouds.time = t;
+  waterMat.uniforms.uTime.value = t;
   water.position.x = camera.position.x; water.position.z = camera.position.z;
   sky.position.copy(camera.position);
-  skyMat.uniforms.uDrift.value = elapsed * .00006;
+  skyMat.uniforms.uDrift.value = t * .00006;
   sunLight.position.copy(_sunOffset.copy(sunDirection).multiplyScalar(1500).add(playerJet.position));
   sunLight.target.position.copy(playerJet.position);
 }
@@ -7514,6 +7605,7 @@ function animate(){requestAnimationFrame(animate);
   pollPad();
   if (paused) { updateWorldAnchors(clock.getElapsedTime()); drawHUD(); composer.render(); return; }
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
+  lastFrameDt=dt;
   if(gameStarted&&!gameOver){
     watchFrameRate(dt);gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateDamage(dt);updateFlares(dt);
     updateParticles(dt);updateDebris(dt);updateSpeedLines(dt);updateContrails(dt);

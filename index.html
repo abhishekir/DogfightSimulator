@@ -6581,9 +6581,10 @@ function triggerSpecial(){
     radioSay(`J-36: Multi-lock BVR salvo away — ${n} targets engaged!`,4.5);
     for(let k=1;k<n;k++){const tgt=cands[k][1];later(k*.12,()=>{fireSalvoShot(tgt)})}}
 }
-// Allied F-22 Wingman VIPER-2: flies starboard echelon in standby; fires a 2-missile salvo on player [Q] command.
-const wingman={mesh:null,vel:new THREE.Vector3(),cd:0,attackT:0,target:null,active:false,wasDown:false};
-const _wmGoal=new THREE.Vector3(),_wmDir=new THREE.Vector3(),_wmQ=new THREE.Quaternion(),_wmM=new THREE.Matrix4();
+// Allied F-22 Wingman VIPER-2: flies starboard echelon in standby; peels out to line up a viable
+// 2-missile salvo on player [Q] command, charging its cooldown & callout only once shot 1 launches.
+const wingman={mesh:null,vel:new THREE.Vector3(),cd:0,attackT:0,target:null,active:false,wasDown:false,queued:0,shotCd:0,orderT:0,launched:false};
+const _wmGoal=new THREE.Vector3(),_wmDir=new THREE.Vector3(),_wmRail=new THREE.Vector3(),_wmPred=new THREE.Vector3(),_wmToT=new THREE.Vector3(),_wmQ=new THREE.Quaternion(),_wmM=new THREE.Matrix4();
 function ensureWingmanMesh(){
   if(wingman.mesh)return wingman.mesh;
   const g=new THREE.Group();
@@ -6606,39 +6607,64 @@ function spawnWingman(){
   _wmGoal.set(44,7,26).applyQuaternion(playerJet.quaternion).add(playerJet.position);
   m.position.copy(_wmGoal);m.quaternion.copy(playerJet.quaternion);wingman.vel.copy(player.velocity);
   wingman.cd=0;wingman.attackT=0;wingman.target=null;wingman.active=true;wingman.wasDown=false;
+  wingman.queued=0;wingman.shotCd=0;wingman.orderT=0;wingman.launched=false;
   if(!m.parent)scene.add(m)}
-function clearWingman(){if(wingman.mesh&&wingman.mesh.parent)scene.remove(wingman.mesh);wingman.active=false;wingman.target=null;wingman.attackT=0;wingman.cd=0}
+function clearWingman(){if(wingman.mesh&&wingman.mesh.parent)scene.remove(wingman.mesh);wingman.active=false;wingman.target=null;wingman.attackT=0;wingman.cd=0;wingman.queued=0;wingman.shotCd=0;wingman.orderT=0;wingman.launched=false}
 function orderWingman(){
-  if(!wingman.active||wingman.cd>0)return;
+  if(!wingman.active||wingman.cd>0||wingman.queued>0)return;
   const tgt=pickedTarget()||lockTarget||findNearestEnemy();
-  if(!tgt||!tgt.alive){snd.rackEmpty();return}
-  const fireWm=side=>{
-    if(gameOver||!wingman.active||!tgt.alive)return false;
-    const wp=wingman.mesh.position,rail=new THREE.Vector3(side*3.2,-1.2,-2).applyQuaternion(wingman.mesh.quaternion).add(wp);
-    const dir=new THREE.Vector3().subVectors(tgt.mesh.position,rail).normalize();
-    return !!spawnMissile(rail,dir,wingman.vel,tgt,false,side)};
-  if(!fireWm(1)){snd.rackEmpty();return}
-  wingman.cd=18;wingman.attackT=4.5;wingman.target=tgt;snd.abilityCue('wingman');
-  radioSay(`VIPER-2: Copy! Fox Two on your ${tgt.type.name.toLowerCase()}!`,5);
-  later(.35,()=>{fireWm(-1)})}
+  if(!tgt||!tgt.alive||!missilePool.some(m=>!m.userData.active)){snd.rackEmpty();return}
+  wingman.target=tgt;wingman.queued=2;wingman.shotCd=0;wingman.orderT=3.2;wingman.launched=false;wingman.attackT=4.5}
 function updateWingman(dt){
   if(!wingman.active||!wingman.mesh)return;
   if(wingman.cd>0)wingman.cd=Math.max(0,wingman.cd-dt);
   if(wingman.attackT>0)wingman.attackT=Math.max(0,wingman.attackT-dt);
+  if(wingman.shotCd>0)wingman.shotCd=Math.max(0,wingman.shotCd-dt);
   const m=wingman.mesh;
-  if(wingman.attackT>0&&wingman.target&&wingman.target.alive){
-    _wmGoal.copy(wingman.target.mesh.position).sub(m.position).normalize().multiplyScalar(220).add(playerJet.position);
-    _wmGoal.x+=95;_wmGoal.y=Math.max(_wmGoal.y,getGroundHeight(_wmGoal.x,_wmGoal.z)+70)
+  const hasTgt=wingman.target&&wingman.target.alive;
+  if(wingman.queued>0&&!hasTgt){wingman.queued=0;wingman.orderT=0;if(!wingman.launched)wingman.attackT=0}
+  const engaging=hasTgt&&(wingman.queued>0||wingman.attackT>2.0);
+  if(engaging){
+    // Peel smoothly onto a pursuit vector toward the target so both shots launch inside the seeker's tracking cone.
+    _wmToT.subVectors(wingman.target.mesh.position,m.position);
+    const d=_wmToT.length();if(d>1e-4)_wmToT.divideScalar(d);else _wmToT.set(0,0,-1);
+    _wmGoal.copy(_wmToT).multiplyScalar(340);
+    // Add a brief starboard break component when turning through >90 deg so the peel-out arcs cleanly.
+    if(wingman.vel.dot(_wmToT)<0){_wmDir.crossVectors(_wmToT,_axisY);if(_wmDir.lengthSq()>1e-4)_wmGoal.addScaledVector(_wmDir.normalize(),130)}
+    wingman.vel.lerp(_wmGoal,smoothT(4.5,dt));
+    m.position.addScaledVector(wingman.vel,dt);
+    m.position.y=Math.max(m.position.y,getGroundHeight(m.position.x,m.position.z)+38);
+    _wmM.lookAt(m.position,wingman.target.mesh.position,_axisY);_wmQ.setFromRotationMatrix(_wmM);
+    m.quaternion.slerp(_wmQ,smoothT(6.5,dt));
+    if(wingman.queued>0&&!gameOver){
+      if((wingman.orderT-=dt)<=0){wingman.queued=0;if(!wingman.launched)wingman.attackT=0;return}
+      if(wingman.shotCd<=0){
+        const side=wingman.queued===2?1:-1;
+        _wmRail.set(side*3.2,-1.2,-2).applyQuaternion(m.quaternion).add(m.position);
+        _wmDir.subVectors(wingman.target.mesh.position,_wmRail);
+        const rd=_wmDir.length();if(rd>1e-4)_wmDir.divideScalar(rd);else _wmDir.set(0,0,-1);
+        // Verify both VIPER-2's nose and the predicted initial missile velocity (wingman.vel + 115*dir)
+        // lie comfortably inside updateMissiles' 1.2 rad tracking cone before launching.
+        _wmPred.copy(wingman.vel).addScaledVector(_wmDir,115);
+        const pLen=_wmPred.length(),predDot=pLen>1e-4?_wmPred.dot(_wmDir)/pLen:1;
+        const noseDot=_wmGoal.set(0,0,-1).applyQuaternion(m.quaternion).dot(_wmDir);
+        if(predDot>=.72&&noseDot>=.65){
+          const msl=spawnMissile(_wmRail,_wmDir,wingman.vel,wingman.target,false,0);
+          if(msl){
+            if(!wingman.launched){
+              wingman.launched=true;wingman.cd=18;wingman.attackT=4.5;snd.abilityCue('wingman');
+              radioSay(`VIPER-2: Copy! Fox Two on your ${wingman.target.type.name.toLowerCase()}!`,5)}
+            wingman.queued--;wingman.shotCd=.35;wingman.orderT=2.0}
+          else{
+            if(!wingman.launched){wingman.queued=0;wingman.attackT=0;snd.rackEmpty()}
+            else wingman.queued=0}}}}
   }else{
     _wmGoal.set(44+Math.sin(gameTime*.8)*4,7+Math.cos(gameTime*1.1)*2.5,26+Math.sin(gameTime*.6)*3).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-    _wmGoal.y=Math.max(_wmGoal.y,getGroundHeight(_wmGoal.x,_wmGoal.z)+24)}
-  const prevX=m.position.x,prevY=m.position.y,prevZ=m.position.z;
-  m.position.lerp(_wmGoal,smoothT(wingman.attackT>0?2.6:4.2,dt));
-  if(dt>1e-4)wingman.vel.set((m.position.x-prevX)/dt,(m.position.y-prevY)/dt,(m.position.z-prevZ)/dt);
-  if(wingman.attackT>0&&wingman.target&&wingman.target.alive){
-    _wmM.lookAt(m.position,wingman.target.mesh.position,_axisY);_wmQ.setFromRotationMatrix(_wmM);
-    m.quaternion.slerp(_wmQ,smoothT(5,dt))
-  }else m.quaternion.slerp(playerJet.quaternion,smoothT(5.5,dt))}
+    _wmGoal.y=Math.max(_wmGoal.y,getGroundHeight(_wmGoal.x,_wmGoal.z)+24);
+    const prevX=m.position.x,prevY=m.position.y,prevZ=m.position.z;
+    m.position.lerp(_wmGoal,smoothT(wingman.attackT>0?2.8:4.2,dt));
+    if(dt>1e-4)wingman.vel.set((m.position.x-prevX)/dt,(m.position.y-prevY)/dt,(m.position.z-prevZ)/dt);
+    m.quaternion.slerp(playerJet.quaternion,smoothT(5.5,dt))}}
 function updatePlayer(dt){
   player.prevPosition.copy(playerJet.position);player.prevVelocity.copy(player.velocity);
   readControls(dt);

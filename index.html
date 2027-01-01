@@ -4240,7 +4240,7 @@ const SPAWN_QUAT=(()=>{let best=0,lowest=Infinity;
 // material in the world compiled again.
 // jetHurt is the damage of the one it is. It comes out of the hangar whole and in sight, however it was
 // last left: endGame hides the one that is shot down, and another may be taken before it is again.
-let plane=AIRCRAFT.f22,jetHurt=null;
+let plane=AIRCRAFT.f22,planeId='f22',jetHurt=null;
 const hangar=Object.fromEntries(Object.entries(AIRCRAFT).map(([id,a])=>[id,a.build(a)])),playerJet=new THREE.Group(),navLights=[0xff0000,0x00ff00].map(c=>new THREE.PointLight(c,2,30));
 navLights.forEach((l,i)=>l.userData.part=i?'tipR':'tipL');
 for(const air of Object.values(hangar)){const {shape}=air,h=air.hurt=new Hurt(air,shape,shape.parts.wingR.look.scars,JET_SCALE,navLights);h.body=playerJet}
@@ -4248,7 +4248,7 @@ playerJet.scale.setScalar(JET_SCALE);
 function takeAircraft(id){
   if(!Object.hasOwn(AIRCRAFT,id))id='f22';
   if(playerJet.userData.air)playerJet.remove(playerJet.userData.air);
-  plane=AIRCRAFT[id];const air=hangar[id];playerJet.userData.air=air;playerJet.add(air);
+  planeId=id;plane=AIRCRAFT[id];const air=hangar[id];playerJet.userData.air=air;playerJet.add(air);
   Object.assign(playerJet.userData,air.userData);
   navLights.forEach((l,i)=>{l.position.copy(plane.tip);if(!i)l.position.x*=-1;playerJet.add(l)});
   jetHurt=air.hurt;jetHurt.reset();jetHurt.model.visible=true;
@@ -4258,7 +4258,7 @@ takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy
 const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:plane.missiles,
   missileSide:1,fWasDown:false,flares:plane.flares,flareCooldown:0,specialT:0,specialCd:0,specialWasDown:false,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
-let combo=0,comboTimer=0;
+let combo=0,comboTimer=0,runCareerDirty=false;
 const runStats={gunKills:0,mslKills:0,maxCombo:0,skillBonus:0,partsBroken:0};
 
 /* ═══════════════════ COCKPIT ═══════════════════ */
@@ -6558,20 +6558,28 @@ function triggerSpecial(){
     radioSay(broke?'F-47: ECM Cloak active — incoming missile locks severed!':'F-47: ECM Cloak active — radar cross-section minimized.',4.5)}
   else if(ab.id==='salvo'){
     if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2;return}
-    const cands=[];
+    // Constrain salvo acquisition to ~45 deg off nose so every launched missile stays well inside
+    // updateMissiles' 1.2 rad tracking limit even with rail-eject velocity.
+    const SALVO_CONE=.70,cands=[];
     for(const e of enemies){if(!e.alive)continue;_tmpV1.subVectors(e.mesh.position,playerJet.position);const d=_tmpV1.length();
-      if(d<1e-4||d>4500)continue;if(_tmpV1.dot(_fwd)/d>.20)cands.push([d,e])}
+      if(d<1e-4||d>4500)continue;if(_tmpV1.dot(_fwd)/d>=SALVO_CONE)cands.push([d,e])}
     if(!cands.length){snd.rackEmpty();return}
     cands.sort((a,b)=>a[0]-b[0]);
     const n=Math.min(4,cands.length,player.missileAmmo);
+    const fireSalvoShot=tgt=>{
+      if(gameOver||!tgt.alive||player.missileAmmo<=0)return false;
+      const s=player.missileSide,f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion);
+      const p=new THREE.Vector3(s*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+      const toT=new THREE.Vector3().subVectors(tgt.mesh.position,p),d=toT.length();
+      if(d<1e-4||d>4500||toT.dot(f)/d<SALVO_CONE)return false;
+      const m=spawnMissile(p,f,player.velocity,tgt,false,s);if(!m)return false;
+      player.missileSide*=-1;player.missileAmmo--;
+      if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}
+      return true};
+    if(!fireSalvoShot(cands[0][1])){snd.rackEmpty();return}
     player.specialCd=ab.cd;snd.abilityCue('salvo');
     radioSay(`J-36: Multi-lock BVR salvo away — ${n} targets engaged!`,4.5);
-    for(let k=0;k<n;k++){const tgt=cands[k][1];
-      later(k*.12,()=>{if(gameOver||!tgt.alive||player.missileAmmo<=0)return;
-        const s=player.missileSide,f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion);
-        const p=new THREE.Vector3(s*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
-        if(spawnMissile(p,f,player.velocity,tgt,false,s)){player.missileSide*=-1;player.missileAmmo--;
-          if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}})}}
+    for(let k=1;k<n;k++){const tgt=cands[k][1];later(k*.12,()=>{fireSalvoShot(tgt)})}}
 }
 // Allied F-22 Wingman VIPER-2: flies starboard echelon in standby; fires a 2-missile salvo on player [Q] command.
 const wingman={mesh:null,vel:new THREE.Vector3(),cd:0,attackT:0,target:null,active:false,wasDown:false};
@@ -6604,13 +6612,15 @@ function orderWingman(){
   if(!wingman.active||wingman.cd>0)return;
   const tgt=pickedTarget()||lockTarget||findNearestEnemy();
   if(!tgt||!tgt.alive){snd.rackEmpty();return}
+  const fireWm=side=>{
+    if(gameOver||!wingman.active||!tgt.alive)return false;
+    const wp=wingman.mesh.position,rail=new THREE.Vector3(side*3.2,-1.2,-2).applyQuaternion(wingman.mesh.quaternion).add(wp);
+    const dir=new THREE.Vector3().subVectors(tgt.mesh.position,rail).normalize();
+    return !!spawnMissile(rail,dir,wingman.vel,tgt,false,side)};
+  if(!fireWm(1)){snd.rackEmpty();return}
   wingman.cd=18;wingman.attackT=4.5;wingman.target=tgt;snd.abilityCue('wingman');
   radioSay(`VIPER-2: Copy! Fox Two on your ${tgt.type.name.toLowerCase()}!`,5);
-  for(const [delay,side] of [[0,1],[.35,-1]]){
-    later(delay,()=>{if(gameOver||!wingman.active||!tgt.alive)return;
-      const wp=wingman.mesh.position,dir=new THREE.Vector3().subVectors(tgt.mesh.position,wp).normalize();
-      const rail=new THREE.Vector3(side*3.2,-1.2,-2).applyQuaternion(wingman.mesh.quaternion).add(wp);
-      spawnMissile(rail,dir,wingman.vel,tgt,false,side)})}}
+  later(.35,()=>{fireWm(-1)})}
 function updateWingman(dt){
   if(!wingman.active||!wingman.mesh)return;
   if(wingman.cd>0)wingman.cd=Math.max(0,wingman.cd-dt);
@@ -7029,6 +7039,15 @@ try{const s=JSON.parse(localStorage.getItem(PROGRESS_KEY));if(s){if(s.medals&&ty
   if(s.jetMedals&&typeof s.jetMedals==='object')for(const [k,v] of Object.entries(s.jetMedals))if(v>=1&&v<=3)progress.jetMedals[k]=Math.floor(v);
   for(const k of ['best','wave','careerKills','bestStreak'])if(Number.isFinite(s[k]))progress[k]=s[k]}}catch{}
 function saveProgress(){try{localStorage.setItem(PROGRESS_KEY,JSON.stringify(progress))}catch{}}
+// Persist campaign career kills and best streak on loss, retry, or menu return without touching Survival records or cleared medals.
+function saveCareer(){if(!runCareerDirty)return;runCareerDirty=false;
+  try{const cur=JSON.parse(localStorage.getItem(PROGRESS_KEY)||'{}');
+    cur.medals=cur.medals&&typeof cur.medals==='object'?cur.medals:{};
+    cur.jetMedals=cur.jetMedals&&typeof cur.jetMedals==='object'?cur.jetMedals:{};
+    cur.best=Number.isFinite(cur.best)?cur.best:0;cur.wave=Number.isFinite(cur.wave)?cur.wave:0;
+    cur.careerKills=Math.max(Number.isFinite(cur.careerKills)?cur.careerKills:0,progress.careerKills||0);
+    cur.bestStreak=Math.max(Number.isFinite(cur.bestStreak)?cur.bestStreak:0,progress.bestStreak||0);
+    localStorage.setItem(PROGRESS_KEY,JSON.stringify(cur))}catch{}}
 // The next one to fly: the first without a medal, and the waves once all have one.
 function nextMission(){return MISSIONS.findIndex(m=>!progress.medals[m.id])}
 
@@ -7411,9 +7430,9 @@ function actSub(e,dt,dist,toPN){
 // Fast 88 m Stealth Guided-Missile Corvette: races at 36 m/s across open water, turning away from shoals.
 function sailCorvette(e,dt,dist,toPN){
   const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
-  const clearAhead=getGroundHeight(p.x+_eFwd.x*260,p.z+_eFwd.z*260)<=WATER_LEVEL-2;
+  const clearAhead=terrainRaw(p.x+_eFwd.x*260,p.z+_eFwd.z*260)<=WATER_LEVEL-3;
   if(!clearAhead){e.mesh.quaternion.multiply(_tmpQ.setFromAxisAngle(_axisY,dt*.55));_eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_eFwd.y=0;_eFwd.normalize()}
-  const way=getGroundHeight(p.x+_eFwd.x*120,p.z+_eFwd.z*120)<=WATER_LEVEL;
+  const way=terrainRaw(p.x+_eFwd.x*120,p.z+_eFwd.z*120)<=WATER_LEVEL;
   e.velocity.copy(_eFwd).multiplyScalar(way?CORVETTE_SPEED:0);p.addScaledVector(e.velocity,dt);
   p.y=WATER_LEVEL+.32*Math.sin(gameTime*1.05+p.x*.05);
   if(insideShip(e.mesh,e.type))player.hp=0;
@@ -7423,15 +7442,17 @@ function sailCorvette(e,dt,dist,toPN){
     const m=spawnMissile(_bmT,_bmD.clone(),e.velocity,{mesh:playerJet,alive:!gameOver},true);
     if(m){e.missileCooldown=(7.5+Math.random()*4)*DIFF().pace;m.userData.maxSpeed+=130;m.userData.trackEnergy=1.5;snd.missileLaunch(m)}else e.missileCooldown=1}
 }
-// Heavy 4-engine Attack Gunship: orbits medium altitude firing heavy port-side autocannon broadsides.
+// Heavy 4-engine Attack Gunship: orbits medium altitude in left-hand pylon turns, firing its modeled port-side autocannon broadside.
 function flyGunship(e,dt,dist,toPN){
   const c=e.orbitCenter||(e.orbitCenter=playerJet.position.clone());
-  e.orbitAngle=(e.orbitAngle||0)+dt*.075;
+  e.orbitAngle=(e.orbitAngle||0)-dt*.075;
   const r=e.orbitR||1650;
   _bmT.set(c.x+Math.cos(e.orbitAngle)*r,e.cruise||1150,c.z+Math.sin(e.orbitAngle)*r);
   e.speedCmd=145;flyEnemy(e,_bmT,dt,.45);
   if(!e.gunAlert&&e.hurt.lost.has('cannon')){e.gunAlert=true;radioSay('OVERLORD: Gunship broadside cannon blown off!',5)}
-  turret(e,dist,toPN,1450,.075,!e.hurt.lost.has('cannon'),-3,-1,.75);
+  // Gate firing to the port-side firing arc (-X local) and launch from the modeled port cannon mount.
+  const portDot=_bmD.set(-1,0,0).applyQuaternion(e.mesh.quaternion).dot(toPN);
+  turret(e,dist,toPN,1450,.075,!e.hurt.lost.has('cannon')&&portDot>.25,-3.1,-1.2,.75,-9.4);
   if(e.missileCooldown<=0&&dist>650&&dist<2900){
     _bmT.set(0,-4,0).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
     const m=spawnMissile(_bmT,toPN.clone(),e.velocity,{mesh:playerJet,alive:!gameOver},true);
@@ -7450,10 +7471,10 @@ function insideShip(mesh,type){
 // A turret: bursts of aimed rounds at the player inside `range`, `spread` radians or so off,
 // while `can` holds. aft and up: where on the aircraft or ship it is. rest: the least pause
 // between bursts (three bombers in company fire three times as much).
-function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
+function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1,right=0){
   if(!can||dist>range||e.fireCooldown>0)return;
   e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
-  _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
+  _bmT.set(right,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
   aimAtPlayer(_bmD,_bmT,420,1,spread*(2-playerStealth()));spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
   const mf=spawnP(emitters.muzzle,_bmT,_xStill,.06,0xffcc70,e.type.ship?6:3);if(mf){mf.color.multiplyScalar(3);mf.carry.copy(e.velocity);mf.grow=0;mf.hold=3}
 }
@@ -7546,7 +7567,7 @@ function killEnemy(e,sv){const by=_killBy;_killBy='';e.alive=false;
     else if(e.type.craft==='gunship')radioSay('OVERLORD: Heavy attack gunship splashed!',5);
     else if(e.type.craft==='rig')radioSay('OVERLORD: Offshore fuel rig destroyed — massive secondary blasts!',5);
     else if(e.type.ground)radioSay('OVERLORD: SAM battery neutralized. Airspace clear of ridge fire.',5)}
-  score+=sv;kills++;progress.careerKills=(progress.careerKills||0)+1;progress.bestStreak=Math.max(progress.bestStreak||0,combo);
+  score+=sv;kills++;progress.careerKills=(progress.careerKills||0)+1;progress.bestStreak=Math.max(progress.bestStreak||0,combo);runCareerDirty=true;
   const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,plane.missiles);
   addKillNotification(sv,player.missileAmmo-ammo,e.type,combo,tag);fovPulse=.3;
   waveKilled++;
@@ -8511,7 +8532,8 @@ function drawHUD(){
 
 /* ═══════════════════ GAME STATE ═══════════════════ */
 // A survival run counts however it is left: shot down, or for the menu or another try.
-function keepRecord(){if(!gameStarted||mission)return;progress.best=Math.max(progress.best,score);progress.wave=Math.max(progress.wave,waveNumber);saveProgress()}
+// Campaign attempts persist career kills and best streak independently of the Survival record.
+function keepRecord(){if(!gameStarted)return;if(mission){saveCareer();return}progress.best=Math.max(progress.best,score);progress.wave=Math.max(progress.wave,waveNumber);runCareerDirty=false;saveProgress()}
 // The game ends three ways: 'dead', 'lost' (the ship we were guarding went down) and 'won'. Each
 // has three seconds of an orbiting camera, round the wreck, the ship or the jet flying home,
 // before the screen that says so.
@@ -8520,7 +8542,7 @@ function endGame(kind){
   gameOver=true;endKind=kind;snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
   deathCamCenter.copy(kind==='lost'?mission.ally.mesh.position:playerJet.position);
   if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);
-    const jk=`${id}:${settings.aircraft}`;progress.jetMedals[jk]=Math.max(progress.jetMedals[jk]||0,mission.medal);saveProgress()}
+    const jk=`${id}:${planeId}`;progress.jetMedals[jk]=Math.max(progress.jetMedals[jk]||0,mission.medal);runCareerDirty=false;saveProgress()}
   keepRecord();
   if(kind!=='dead')return;
   rumble(600,1,1);
@@ -8559,7 +8581,7 @@ function resetPool(pool){for(const item of pool){item.userData.active=false;item
 function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeAircraft(settings.aircraft);resetJetVisuals();player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.wasSupersonic=false;player.highGTime=0;player.gLoc=0;player.cloudMist=0;hitArcTimer=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
   player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;player.specialT=0;player.specialCd=0;player.specialWasDown=false;
-  combo=0;comboTimer=0;runStats.gunKills=runStats.mslKills=runStats.maxCombo=runStats.skillBonus=runStats.partsBroken=0;
+  combo=0;comboTimer=0;runCareerDirty=false;runStats.gunKills=runStats.mslKills=runStats.maxCombo=runStats.skillBonus=runStats.partsBroken=0;
   playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);
   rebuildWorldAround(playerJet.position.x,playerJet.position.z);if(volumetricClouds)volumetricClouds.seen=false;
   score=0;kills=0;gameTime=0;gameOver=false;paused=false;camInit=false;screenShake=0;hitFlash=0;gForce=1;fovPulse=0;

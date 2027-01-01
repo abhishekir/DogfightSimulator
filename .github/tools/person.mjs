@@ -41,6 +41,8 @@
  *   itself, on any HUD.
  * - With P.mouse set it flies with the mouse instead: the same eyes, delay and noise, but its
  *   hand moves the game's aim point onto the mark and the jet follows.
+ * - With P.touch set it tilts a phone: the same eyes, delay and noise, and hands that turn the phone
+ *   at most `wrist` degrees a second toward the lean that would close the gap in a third of a second.
  * - It drops flares the way the HUD asks: when it sees the missile warning it taps C, and
  *   taps again every second while the warning lasts and it has flares (on a copy of the game
  *   with no warning, never).
@@ -62,6 +64,7 @@ export const PERSON = {
   missileWindow: 0.2,          // of the screen height: how near the aim point a box has to be to try for a lock
   shipRun: 2600,               // m: how far it flies out before it turns in on a ship again
   hand: 1800,                  // pixels a second at 720p: how fast the mouse moves the aim point
+  wrist: 90,                   // degrees a second: how fast it tilts a phone
   watchMissile: 2.5, retryLock: 0.5,
   flareEvery: 1,               // seconds between flare salvos while the missile warning lasts
 };
@@ -195,6 +198,17 @@ export function installPerson(C) {
     G.mouse.dx += dx * k; G.mouse.dy += dy * k; G.mouse.wake += d * k;
   }
 
+  // Flying by tilting a phone (P.touch). What it is after is the aim point, as with the mouse.
+  const hands = { x: 0, y: 0 };
+  function lean(to, dt) {
+    const want = to.isVector3 && to.jet ? m.copy(to).applyQuaternion(G.jet.quaternion) : m.copy(to), A = G.mouse.aim; want.normalize();
+    const dx = wrap(Math.atan2(want.x, -want.z) - Math.atan2(A.x, -A.z)) * Math.max(.2, Math.cos(Math.asin(A.y))), dy = Math.asin(clamp(want.y)) - Math.asin(clamp(A.y));
+    // From the rate it wants to how far that is to lean: the game's own curve, learnt by feel.
+    const angle = (r, full) => { const u = Math.min(1, Math.abs(r) / full); let a = u; for (let i = 0; i < 12; i++) a -= (.45 * a + .55 * a * a * a - u) / (.45 + 1.65 * a * a); return u < .02 ? 0 : Math.sign(r) * (2 + 21 * a); };
+    const step = C.wrist * dt; hands.x += clamp(angle(3 * dx, 50 * rad) - hands.x, step); hands.y += clamp(angle(3 * dy, 40 * rad) - hands.y, step);
+    const t = G.tilt; t.ok = true; t.settle = 0; t.side0 = t.lift0 = 0; t.side = hands.x * rad; t.lift = hands.y * rad; if (G.ctl.by !== 'touch') G.touch.wake = true;
+  }
+
   P.step = dt => {
     if (G.gameOver || !G.gameStarted || G.paused) { for (const k of KEYS) K[k] = false; P.axes = {}; P.taps = {}; return; }
     P.t += dt;
@@ -224,7 +238,8 @@ export function installPerson(C) {
     // Steering, toward the mark, or nose up and wings level when the ground is close.
     // (Against a ship it goes lower, as it must.)
     const ground = s.ship ? s.agl < 110 || s.clear < 70 : s.agl < 350 || (s.vy < 0 && s.agl < -s.vy * 5), L = ground ? s.safe : s.outward || s.local;
-    if (P.mouse) { hand(ground ? s.safe : s.outward || s.world, dt); }
+    if (P.touch) lean(ground ? s.safe : s.outward || s.world, dt);
+    else if (P.mouse) { hand(ground ? s.safe : s.outward || s.world, dt); }
     else {
     const e = errors(L), e0 = ground || s.outward || s0.onScreen !== s.onScreen ? null : errors(s0.local);
     const rate = k => e0 && span > 0.05 ? wrap(e[k] - e0[k]) / span : 0;

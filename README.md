@@ -14,8 +14,8 @@ codebase are a judgement about where the line sits.
 ## Play
 
 Open `index.html` in any WebGL2 browser and pick a mission, or SURVIVAL. Fly
-with the keyboard, the mouse or a gamepad: whichever you last touched has the
-stick, and the prompts follow it.
+with the keyboard, the mouse, a gamepad or a phone: whichever you last touched has
+the stick, and the prompts follow it.
 
 | | Keyboard | Mouse | Gamepad |
 |---|---|---|---|
@@ -31,6 +31,14 @@ stick, and the prompts follow it.
 | Look round | | | Right stick |
 | Cockpit / outside | `V` | | Right stick press |
 | Volume, mute, pause | `−` / `+`, `M`, `Esc` | | Start |
+
+**On a phone.** Hold it sideways, tap a mission and allow the motion sensor. Tilt
+to steer, as if the phone were the wing: how you hold it as the flight starts is
+straight ahead, and LEVEL sets that again. The slider on the left is the throttle
+and the buttons on the right are the weapons. With no sensor, or STEERING on THUMB,
+drag anywhere empty instead. Android goes full screen by itself. An iPhone's
+browsers do not let a page do that: choose "Add to Home Screen" in the Share menu
+and open it from there, and there are no browser bars.
 
 The start and pause screens set the difficulty (Cadet, Pilot, Ace), the view,
 mouse flying, its speed and which way is up, the time of day (each mission has

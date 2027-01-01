@@ -5,7 +5,7 @@
  * pool leaks, voices that are never released, audio that falls out of step with the
  * game, and exceptions on rare paths (deaths, restarts, pauses mid-burst).
  *
- *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person [--mouse]] [--level pilot] [--tag name] [--screens] [--page file.html]
+ *   node .github/tools/soak.mjs [--minutes 10] [--pilot bot|person [--mouse|--touch]] [--level pilot] [--tag name] [--screens] [--page file.html]
  *
  * The bot pursues the nearest enemy with lead, fires guns and missiles, sometimes flies
  * erratically, sometimes dives into the ground on purpose, and pauses and resumes at
@@ -18,7 +18,7 @@
  * the first kill, kills per minute split into gun and missile kills, hits per round fired,
  * missiles fired without a lock, and deaths per wave other than forced crashes. --tag
  * writes those figures to .github/tools/out/soak-<tag>.json as well. --mouse has the person fly
- * with the mouse rather than the keys, and --level plays at that difficulty.
+ * with the mouse rather than the keys, --touch by tilting a phone, and --level plays at that difficulty.
  *
  * Exits 1 on any watchdog anomaly or page error, and on any particle refused to an emitter
  * that is not a trail: explosions, impacts and hit sparks above all, which can only go
@@ -39,7 +39,7 @@ const p = game.page;
 await p.waitForFunction(() => window.__g, null, { timeout: 90000 });
 await p.mouse.click(5, 5);                     // a user gesture, so the AudioContext may start
 await p.evaluate(level => { if (window.__g.settings) window.__g.settings.difficulty = level; window.__g.start(); }, arg('level', 'pilot'));
-if (PILOT === 'person') { await p.evaluate(installPerson, PERSON); await p.evaluate(m => { window.__person.mouse = m; }, flag('mouse')); }
+if (PILOT === 'person') { await p.evaluate(installPerson, PERSON); await p.evaluate(m => { window.__person.mouse = m; }, flag('mouse')); await p.evaluate(t => { window.__person.touch = t; }, flag('touch')); }
 
 // The bot and the watchdog live in the page.
 await p.evaluate(() => {

@@ -2,12 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<!-- Opened from a phone's home screen it has the whole screen, which is the only way to on an iPhone. -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sky Strike">
 <title>Sky Strike — Fighter Jet Combat Simulator</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{overflow:hidden;background:#000;font-family:ui-monospace,'Cascadia Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}
 canvas{display:block;cursor:none}
+body>canvas{position:fixed;top:0;left:0}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 /* The three screens. Each scrolls when the window is too small for it, and .in stays centred when it is not. */
 .overlay{position:fixed;inset:0;display:flex;z-index:100;cursor:pointer;overflow-y:auto;color:#a8dcec;font-size:13px}
@@ -59,6 +65,36 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 @media (max-width:520px){.controls-box td,.controls-box th{padding-right:8px;white-space:normal}}
 #hud{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10}
 #hud-canvas{width:100%;height:100%}
+/* The screens on a phone: clear of the notch and the home bar, and big enough to press. */
+.overlay{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.turn{display:none;font-size:15px;color:#ffb23e;letter-spacing:.08em}
+@media (orientation:portrait) and (max-width:600px){#pause.sideways .turn{display:block}#pause.sideways .start-msg{display:none}}
+.by-touch .options button{padding:10px 14px}.by-touch .options>div{flex-wrap:wrap;margin-bottom:10px}.by-touch .options small{flex:1;min-width:200px;text-align:left;font-size:11.5px;line-height:1.4;color:#97b7c4}
+/* The touch controls, over the HUD and under the screens. Each grows with the height of the window. */
+#touch{position:fixed;inset:0;z-index:20;display:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;color:#d6f6ff;font-size:10px;letter-spacing:.06em;
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);--u:clamp(1px,.278vh,1.5px)}
+#touch>div{position:absolute;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.tb{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid rgba(168,222,238,.5);border-radius:50%;background:rgba(5,16,26,.40);text-align:center;line-height:1.25}
+/* A finger must land on the button and not on its label: the label is replaced while the finger is
+   down, and the lift of a finger whose element has gone is told to nobody. */
+.tb *,#t-thr *{pointer-events:none}
+.tb b{font-size:13px;letter-spacing:0;font-weight:700}.tb.held{background:rgba(120,215,240,.42);border-color:#e9fbff}
+.tb.dim{opacity:.45}.tb.warn{border-color:#ffb23e;color:#ffd58a}.tb.hot{border-color:#ff5348;color:#ff9a90}.tb.alarm{animation:alarm .3s steps(2) infinite}
+@keyframes alarm{0%{background:rgba(255,60,40,.75)}100%{background:rgba(5,16,26,.5)}}
+.tb[data-t=fire]{right:calc(14*var(--u));bottom:calc(14*var(--u));width:calc(86*var(--u));height:calc(86*var(--u));font-size:13px}
+.tb[data-t=lock]{right:calc(110*var(--u));bottom:calc(10*var(--u));width:calc(70*var(--u));height:calc(70*var(--u))}
+.tb[data-t=flare]{right:calc(28*var(--u));bottom:calc(110*var(--u));width:calc(60*var(--u));height:calc(60*var(--u))}
+.tb[data-t=special]{right:calc(100*var(--u));bottom:calc(90*var(--u));width:calc(54*var(--u));height:calc(54*var(--u))}
+.tb[data-t=wingman]{right:calc(188*var(--u));bottom:calc(12*var(--u));width:calc(54*var(--u));height:calc(54*var(--u))}
+.tb[data-t=level]{left:calc(74*var(--u));bottom:calc(14*var(--u));width:calc(52*var(--u));height:calc(52*var(--u))}
+.tb.top{top:8px;width:46px;height:40px;border-radius:7px;font-size:9px}
+.tb[data-t=pause]{right:10px}.tb[data-t=view]{right:62px}.tb[data-t=tcam]{right:114px}.tb[data-t=next]{right:166px}
+#t-thr{position:absolute;left:calc(12*var(--u));bottom:calc(14*var(--u));width:calc(48*var(--u));height:calc(158*var(--u));border:1.5px solid rgba(168,222,238,.5);border-radius:8px;background:rgba(5,16,26,.40);overflow:hidden}
+#t-thr i{position:absolute;left:0;right:0;bottom:0;background:rgba(95,227,154,.55)}#t-thr u{position:absolute;left:0;right:0;height:1.5px;background:#ffb23e}
+#t-thr b{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;letter-spacing:0;text-shadow:0 0 3px #000}
+#t-stick{position:fixed;left:0;top:0;width:120px;height:120px;margin:-60px 0 0 -60px;border:1.5px solid rgba(168,222,238,.45);border-radius:50%;display:none}
+#t-stick i{position:absolute;left:38px;top:38px;width:44px;height:44px;border-radius:50%;background:rgba(168,222,238,.4)}
+#t-hint{position:absolute;left:calc(74*var(--u));bottom:calc(80*var(--u));font-size:12px;color:#ffd58a;text-shadow:0 0 4px #000;max-width:190px}
 </style>
 </head>
 <body>
@@ -81,12 +117,19 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 </div></div>
 <div id="pause" class="overlay"><div class="in">
   <h1>PAUSED</h1>
-  <div class="start-msg">[ CLICK TO RESUME ]</div>
+  <div class="start-msg" id="resume">[ CLICK TO RESUME ]</div>
+  <p class="turn">TURN YOUR PHONE SIDEWAYS TO FLY<br>(if it will not turn, switch its rotation lock off)</p>
   <div class="planes"></div>
   <div class="set"><div class="options"></div><div class="controls-box"></div></div>
   <div class="row"><button class="go" data-go="retry">START AGAIN</button><button class="go" data-go="menu">ALL MISSIONS</button></div>
 </div></div>
 <div id="hud"><canvas id="hud-canvas"></canvas></div>
+<div id="touch"><div>
+  <div id="t-thr" data-t="thr"><i></i><u></u><b></b></div><div class="tb" data-t="level">LEVEL</div><div id="t-hint"></div>
+  <div class="tb top" data-t="next">NEXT</div><div class="tb top" data-t="tcam">TARGET</div><div class="tb top" data-t="view">VIEW</div><div class="tb top" data-t="pause">PAUSE</div>
+  <div class="tb" data-t="fire">GUN</div><div class="tb" data-t="lock"></div><div class="tb" data-t="flare"></div><div class="tb" data-t="special"></div><div class="tb" data-t="wingman"></div>
+  <div id="t-stick"><i></i></div>
+</div></div>
 
 <script type="importmap">
 {"imports":{
@@ -1188,7 +1231,7 @@ let audioToastUntil = 0;
 /* ═══════════════════ SETTINGS ═══════════════════ */
 // The choices on the start and pause screens, kept between sessions where storage is allowed.
 const SETTINGS_KEY = 'skystrike.settings';
-const settings = { difficulty: 'pilot', mouse: true, sens: 1, invert: false, cockpit: false, time: 'auto', graphics: 'auto', aircraft: 'f22' };
+const settings = { difficulty: 'pilot', mouse: true, sens: 1, invert: false, cockpit: false, time: 'auto', graphics: 'auto', steer: 'tilt', full: true, aircraft: 'f22' };
 try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
   for (const k in settings) if (typeof s[k] === typeof settings[k]) settings[k] = s[k];
   settings.sens = THREE.MathUtils.clamp(settings.sens, .3, 3) || 1; } catch {}
@@ -1205,13 +1248,15 @@ const GRAPHICS = {
   fast: { name: 'FAST', msaa: 0, ratio: 1,   clouds: .34, reflect: .34, shadow: 1024, trees: .5, reach: .7 }
 };
 if (settings.graphics !== 'auto' && !Object.hasOwn(GRAPHICS, settings.graphics)) settings.graphics = 'auto';
-let graphics = GRAPHICS[settings.graphics] || GRAPHICS.high, slowRun = false;
+// A phone or a tablet: its first pointer is a finger. AUTO starts it on FAST, for its battery and heat.
+const HANDHELD = matchMedia('(pointer: coarse)').matches;
+let graphics = GRAPHICS[settings.graphics] || (HANDHELD ? GRAPHICS.fast : GRAPHICS.high), slowRun = HANDHELD;
 const playing = () => gameStarted && !gameOver && !paused;
 
 /* ═══════════════════ CONTROLS ═══════════════════ */
-// Keys, mouse and gamepad all end up in `ctl`, which is all updatePlayer flies from: a stick
+// Keys, mouse, gamepad and touch all end up in `ctl`, which is all updatePlayer flies from: a stick
 // (pitch + is nose up, yaw + is left, roll + is left wing down; -1 to 1 each), a throttle
-// rate, and three held buttons. Whichever of the three moved the stick last has it, so there
+// rate, and the held buttons. Whichever of them moved the stick last has it, so there
 // is no mode to choose and an idle device changes nothing: with no mouse moved and no pad
 // plugged in, the keys fly exactly as they did before there was anything else.
 const ctl = { by: 'keys', pitch: 0, yaw: 0, roll: 0, throttle: 0, fire: false, lock: false, flare: false, special: false, wingman: false, lookX: 0, lookY: 0 };
@@ -1237,7 +1282,7 @@ window.addEventListener('keyup', e => { keys[e.code] = false; });
 // take the stick from the keys or the pad, so a knocked desk does not.
 const MOUSE_WAKE = 6;
 const mouse = { dx: 0, dy: 0, wheel: 0, wake: 0, left: false, right: false, middle: false, held: false, letGo: false, lostAt: -1e9, aim: new THREE.Vector3(0, 0, -1), rate: new THREE.Vector3() };
-function lockMouse() { if (!settings.mouse || document.pointerLockElement) return;
+function lockMouse() { if (!settings.mouse || ctl.by === 'touch' || document.pointerLockElement) return;
   try { const r = document.body.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} }
 // The browser says that the pointer is free some time after it was asked, and by then the game may
 // be running again, or have asked for it back. So only a pointer that was held (`held`, as of the
@@ -1249,12 +1294,12 @@ document.addEventListener('pointerlockchange', () => {
   if (mouse.held) { if (!playing()) unlockMouse(); return; }
   mouse.letGo = false; if (!playing()) return;
   if (lost) { mouse.lostAt = performance.now(); togglePause(); } else lockMouse(); });
-window.addEventListener('mousemove', e => { if (!playing() || !settings.mouse) return;
+window.addEventListener('mousemove', e => { if (!playing() || !settings.mouse || touched()) return;
   // A browser can report one enormous step as it takes hold of the pointer.
   const dx = THREE.MathUtils.clamp(e.movementX || 0, -250, 250), dy = THREE.MathUtils.clamp(e.movementY || 0, -250, 250);
   mouse.dx += dx; mouse.dy += dy; mouse.wake += Math.abs(dx) + Math.abs(dy); });
 function mouseButton(e, on) { if (e.button === 0) mouse.left = on; else if (e.button === 1) mouse.middle = on; else if (e.button === 2) mouse.right = on; }
-window.addEventListener('mousedown', e => { if (!playing() || !settings.mouse) return; mouseButton(e, true); lockMouse(); if (e.button === 1) e.preventDefault(); });
+window.addEventListener('mousedown', e => { if (!playing() || !settings.mouse || touched()) return; mouseButton(e, true); lockMouse(); if (e.button === 1) e.preventDefault(); });
 window.addEventListener('mouseup', e => mouseButton(e, false));
 window.addEventListener('contextmenu', e => { if (gameStarted) e.preventDefault(); });
 // By how far it was turned, in notches of 100 px or 3 lines, and not by how many events that came
@@ -1275,7 +1320,8 @@ const padValue = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.value 
 // Past the dead zone, gentler near the middle than at the edge: small corrections and a full turn
 // on the same half-inch of travel.
 function padAxis(i) { const v = pad.p && pad.p.axes[i] || 0, a = Math.min((Math.abs(v) - PAD_DEAD) / (.95 - PAD_DEAD), 1);
-  return a <= 0 ? 0 : Math.sign(v) * (.45 * a + .55 * a * a * a); }
+  return a <= 0 ? 0 : Math.sign(v) * easeStick(a); }
+const easeStick = a => .45 * a + .55 * a * a * a;
 function pollPad() {
   pad.p = null;
   if (navigator.getGamepads) for (const p of navigator.getGamepads()) if (p && p.connected && (!pad.p || p.mapping === 'standard' && pad.p.mapping !== 'standard')) pad.p = p;
@@ -1289,16 +1335,105 @@ function pollPad() {
 function rumble(ms, strong, weak) { const v = ctl.by === 'pad' && pad.p && pad.p.vibrationActuator;
   if (v && v.playEffect) try { v.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {}); } catch {} }
 
+// Touch: tilting the phone, or a thumb dragged anywhere empty, moves the same aim point as the
+// mouse (moveAim), at a rate: held over, the jet goes on turning, and held level it flies on.
+// The buttons are in #touch, which is up only while touch has the stick.
+//   fingers   those on the glass, by the browser's number for each, and the button it came down on
+//   x, y      the stick, right and up, -1 to 1, smoothed
+//   throttle  where the slider has just been put, or -1
+const STICK_REACH = 52;   // px of thumb for full stick
+const touch = { on: HANDHELD, el: document.getElementById('touch'), fingers: new Map(), held: {}, x: 0, y: 0, throttle: -1, wake: false, at: -1e9, shown: false, turned: false, steered: 0, text: {} };
+// A browser follows a tap with the mouse events of a click there; those are not a mouse.
+const touched = () => performance.now() - touch.at < 800;
+// How the phone is held, from the direction of gravity in the axes of the picture, whichever way
+// up the phone is: `side`, how far the right edge is below the left, and `lift`, how far the
+// picture is turned up from lying flat. Neither jumps where the browser's own three angles do, with
+// the phone upright in landscape. Steering is from how it was held over the first TILT_SETTLE
+// seconds of a flight, or since LEVEL was pressed.
+const TILT_DEAD = 2 * Math.PI / 180, TILT_FULL = 23 * Math.PI / 180, TILT_SETTLE = .6;
+const tilt = { ok: false, asked: false, waiting: false, denied: false, side: 0, lift: 0, side0: 0, lift0: 0, settle: TILT_SETTLE };
+function onTilt(e) {
+  if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;   // a browser with no sensor sends one empty event
+  const R = Math.PI / 180, b = e.beta * R, g = e.gamma * R, a = (window.orientation ?? screen.orientation?.angle ?? 0) * R;
+  const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);   // up, in the phone's axes
+  tilt.side = Math.asin(THREE.MathUtils.clamp(uy * Math.sin(a) - ux * Math.cos(a), -1, 1));
+  tilt.lift = Math.atan2(ux * Math.sin(a) + uy * Math.cos(a), uz); tilt.ok = true;
+}
+const tilting = () => settings.steer === 'tilt' && tilt.ok;
+function levelTilt() { tilt.settle = TILT_SETTLE; }
+// An iPhone gives its sensor only to a page that asks, in answer to a tap. True if the player has
+// been asked, in which case `then` is called once they have answered, either way.
+function askTilt(then) {
+  if (tilt.waiting) return true;
+  if (!touch.on || settings.steer !== 'tilt' || tilt.asked) return false;
+  tilt.asked = true;
+  const listen = () => window.addEventListener('deviceorientation', onTilt), ask = window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission;
+  if (!ask) { listen(); return false; }
+  tilt.waiting = true;
+  const done = ok => { tilt.waiting = false; tilt.denied = !ok; if (ok) listen(); drawOptions(); then(); };
+  try { ask.call(DeviceOrientationEvent).then(r => done(r === 'granted'), () => done(false)); } catch { done(false); }
+  return true;
+}
+function pressTouch(k) {
+  if (k === 'pause') togglePause(); else if (k === 'view') toggleCockpit(); else if (k === 'tcam') toggleTargetCam();
+  else if (k === 'next') nextTarget(); else if (k === 'level') levelTilt();
+}
+function moveFinger(f, t) { f.x = t.clientX; f.y = t.clientY;
+  if (f.k === 'thr') { const r = f.el.getBoundingClientRect(); touch.throttle = THREE.MathUtils.clamp((r.bottom - f.y - 8) / (r.height - 16), 0, 1); } }
+function holdTouch() { const h = touch.held = {}; for (const f of touch.fingers.values()) h[f.k] = f; }
+function dropTouch() { touch.fingers.clear(); holdTouch(); touch.x = touch.y = 0; touch.throttle = -1; }
+touch.el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); if (!playing()) return;
+  for (const t of e.changedTouches) { const el = t.target.closest('[data-t]'), f = { k: el ? el.dataset.t : 'steer', el, x0: t.clientX, y0: t.clientY };
+    touch.fingers.set(t.identifier, f); moveFinger(f, t); pressTouch(f.k); }
+  holdTouch(); }, { passive: false });
+touch.el.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); for (const t of e.changedTouches) { const f = touch.fingers.get(t.identifier); if (f) moveFinger(f, t); } }, { passive: false });
+for (const t of ['touchend', 'touchcancel']) touch.el.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); for (const c of e.changedTouches) touch.fingers.delete(c.identifier);
+  // And any the browser no longer counts: a lift it never told of would hold the trigger down for good.
+  for (const id of touch.fingers.keys()) if (![...e.touches].some(t => t.identifier === id)) touch.fingers.delete(id);
+  holdTouch(); }, { passive: false });
+window.addEventListener('touchstart', () => { touch.at = performance.now();
+  if (!touch.on) { touch.on = true; drawOptions(); drawControls(); }
+  if (playing() && ctl.by !== 'touch') touch.wake = true; }, { capture: true, passive: true });
+window.addEventListener('touchend', () => { touch.at = performance.now(); if (playing()) askTilt(() => {}); }, { capture: true, passive: true });
+// Where the thumb or the phone is asking to go, smoothed: right and up, -1 to 1.
+function readTouch(dt) {
+  let x = 0, y = 0; const f = touch.held.steer, c = THREE.MathUtils.clamp;
+  if (tilting()) {
+    if (tilt.settle > 0) { tilt.settle -= dt; tilt.side0 = tilt.side; tilt.lift0 = tilt.lift; }
+    const bend = v => { const a = c((Math.abs(v) * settings.sens - TILT_DEAD) / (TILT_FULL - TILT_DEAD), 0, 1); return Math.sign(v) * easeStick(a); };
+    x = bend(tilt.side - tilt.side0); y = bend(Math.atan2(Math.sin(tilt.lift - tilt.lift0), Math.cos(tilt.lift - tilt.lift0)));
+  } else if (f) { const dx = (f.x - f.x0) * settings.sens / STICK_REACH, dy = (f.y0 - f.y) * settings.sens / STICK_REACH, d = Math.hypot(dx, dy), k = d > 1e-3 ? easeStick(Math.min(d, 1)) / d : 0; x = dx * k; y = dy * k; }
+  const k = smoothT(18, dt); touch.x += (x - touch.x) * k; touch.y += ((settings.invert ? -y : y) - touch.y) * k;
+  if (Math.hypot(x, y) > .2) touch.steered += dt;
+}
+// A flight on a phone takes the whole screen where the browser has a way to, and holds it sideways.
+// An iPhone has neither; there the page fills what the browser leaves it (fitView), and all of the
+// screen when it is opened from the home screen.
+const canFill = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+const atHome = () => navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+function fillScreen() { if (!HANDHELD || !settings.full || !canFill()) return;
+  const turn = () => { try { screen.orientation.lock('landscape').catch(() => {}); } catch {} };
+  if (document.fullscreenElement) turn(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(turn, () => {}); }
+// The screen would dim and lock under a player who is only tilting it.
+let awake = null;
+function stayAwake(on) { if (!HANDHELD || !navigator.wakeLock) return;
+  if (on) navigator.wakeLock.request('screen').then(w => { if (awake) awake.release().catch(() => {}); awake = w; }, () => {}); else if (awake) { awake.release().catch(() => {}); awake = null; } }
+// Upright, a phone is too narrow to fly on: wait for it to be turned, and go on when it is.
+const upright = () => HANDHELD && view.h > view.w && view.w < 600;
+function checkTurned() {
+  if (playing() && upright()) { togglePause(); touch.turned = true; document.getElementById('pause').classList.add('sideways'); }
+  else if (paused && touch.turned && !upright()) togglePause(); }
+
 // Losing focus swallows key-up events, which would leave the gun firing and the jet rolling
 // on return; and a hidden tab stops the frame loop but not the audio. So drop held keys on
 // blur, and pause when the page is hidden.
-function releaseControls() { for (const k in keys) keys[k] = false; mouse.left = mouse.right = mouse.middle = false; mouse.dx = mouse.dy = mouse.wheel = mouse.wake = 0; }
+function releaseControls() { for (const k in keys) keys[k] = false; mouse.left = mouse.right = mouse.middle = false; mouse.dx = mouse.dy = mouse.wheel = mouse.wake = 0; dropTouch(); }
 window.addEventListener('blur', releaseControls);
 document.addEventListener('visibilitychange', () => { if (document.hidden && !paused) togglePause(); });
 
 // A browser lets sound start only on a key or a click: a game launched from the gamepad gets its
 // sound at the first of either.
-for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, () => { if (playing() && snd.ctx && snd.ctx.state === 'suspended') snd.ctx.resume(); });
+for (const t of ['pointerdown', 'keydown', 'touchend', 'click']) window.addEventListener(t, () => { if (playing() && snd.ctx && snd.ctx.state === 'suspended') snd.ctx.resume(); });
 
 let worldElapsed = 0, pauseOffset = 0, pauseAt = 0, lastFrameDt = 1/60;
 function togglePause() {
@@ -1309,14 +1444,24 @@ function togglePause() {
   snd.pause(paused);
   document.getElementById('pause').style.display = paused ? 'flex' : 'none';
   if (paused) unlockMouse(); else { document.activeElement?.blur(); lockMouse(); }
-  mouse.left = mouse.right = mouse.middle = false;
+  mouse.left = mouse.right = mouse.middle = false; dropTouch();
+  touch.turned = false; document.getElementById('pause').classList.remove('sideways');
+  stayAwake(!paused); if (!paused) { levelTilt(); fillScreen(); setTimeout(checkTurned, 900); }
 }
 
+// The size of the window, measured from an element that fills it, and how much of each edge is under
+// a notch or a home bar. Not from window.innerWidth: an iPhone sends `resize` while it is still
+// turning, when that is the old size or one on the way, and may send no other.
+const view = { w: 1, h: 1, l: 0, r: 0, t: 0, b: 0 };
+function measureView() { const el = document.getElementById('hud'), s = getComputedStyle(touch.el), px = v => parseFloat(v) || 0;
+  view.w = Math.max(1, el.clientWidth || window.innerWidth); view.h = Math.max(1, el.clientHeight || window.innerHeight);
+  view.l = px(s.paddingLeft); view.r = px(s.paddingRight); view.t = px(s.paddingTop); view.b = px(s.paddingBottom); }
+measureView();
 const hudCanvas = document.getElementById('hud-canvas');
 const hud = hudCanvas.getContext('2d');
-let hudW = window.innerWidth, hudH = window.innerHeight, hudDpr = 1, _dmgGrad = null, _gGrad = null;
+let hudW = view.w, hudH = view.h, hudDpr = 1, _dmgGrad = null, _gGrad = null;
 function resizeHUD() {
-  hudW = window.innerWidth; hudH = window.innerHeight;
+  hudW = view.w; hudH = view.h;
   hudDpr = Math.min(window.devicePixelRatio || 1, 2);
   hudCanvas.width = Math.max(1, Math.round(hudW * hudDpr));
   hudCanvas.height = Math.max(1, Math.round(hudH * hudDpr));
@@ -1332,9 +1477,9 @@ resizeHUD();
 
 /* ═══════════════════ RENDERER ═══════════════════ */
 scene = new THREE.Scene();
-camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 1, 45000);
+camera = new THREE.PerspectiveCamera(68, view.w / view.h, 1, 45000);
 renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(view.w, view.h);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, graphics.ratio));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.66;
@@ -1394,9 +1539,9 @@ let postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
 // draw full-screen triangles, which have no edges to smooth. FXAA alone, which works from the
 // finished picture, left fins, wings and ridgelines stair-stepped.
 const postSize = v => Math.max(1, Math.round(v * postRatio));
-const sceneRT = new THREE.WebGLRenderTarget(postSize(window.innerWidth), postSize(window.innerHeight), {
+const sceneRT = new THREE.WebGLRenderTarget(postSize(view.w), postSize(view.h), {
   type: THREE.HalfFloatType, samples: graphics.msaa,
-  depthTexture: new THREE.DepthTexture(postSize(window.innerWidth), postSize(window.innerHeight), THREE.FloatType) });   // floats, for COCKPIT_DEPTH
+  depthTexture: new THREE.DepthTexture(postSize(view.w), postSize(view.h), THREE.FloatType) });   // floats, for COCKPIT_DEPTH
 // The cloud march and its composite read the scene's colour and depth from sceneRT. The
 // composer's two buffers keep plain depth of their own, which the composite writes and
 // EffectsPass tests against, so no pass ever samples a depth buffer it is drawing into.
@@ -1420,16 +1565,16 @@ class ScenePass extends Pass {
 const COCKPIT_DEPTH = 1e-4;
 let inCockpit = false;   // set by showCockpit
 composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
-  postSize(window.innerWidth), postSize(window.innerHeight), { type: THREE.HalfFloatType }));
+  postSize(view.w), postSize(view.h), { type: THREE.HalfFloatType }));
 // setPixelRatio multiplies the composer's stored width and height, and passing an explicit
 // render target sets those from the target's pixel dimensions - which are already scaled by
 // postRatio. Left alone that squares the ratio, so a HiDPI display renders post at 2.25x CSS
 // instead of 1.5x, and silently drops to the intended size at the first window resize. Seed
 // the stored size from CSS pixels so both paths agree.
 composer.setPixelRatio(postRatio);
-composer.setSize(window.innerWidth, window.innerHeight);
+composer.setSize(view.w, view.h);
 composer.addPass(new ScenePass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.26, 0.45, 4.0);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(view.w, view.h), 0.26, 0.45, 4.0);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // FXAA belongs after tone mapping: it is a gamma-space filter and misreads linear HDR.
@@ -1437,7 +1582,7 @@ const fxaaPass = new ShaderPass(FXAAShader);
 composer.addPass(fxaaPass);
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(gradePass);
-let postBufferHeight = Math.round(window.innerHeight * postRatio);
+let postBufferHeight = Math.round(view.h * postRatio);
 let volumetricClouds = null, reflectRT = null;
 function syncPostResolution(w, h) {
   const bw = Math.round(w * postRatio), bh = Math.round(h * postRatio);
@@ -1445,15 +1590,22 @@ function syncPostResolution(w, h) {
   fxaaPass.uniforms['resolution'].value.set(1 / bw, 1 / bh);
   gradePass.uniforms['uResolution'].value.set(bw, bh);
 }
-syncPostResolution(window.innerWidth, window.innerHeight);
-window.addEventListener('resize', () => {
-  const w = window.innerWidth, h = window.innerHeight;
+syncPostResolution(view.w, view.h);
+function fitView(force) {
+  const w0 = view.w, h0 = view.h, l0 = view.l, r0 = view.r; measureView(); const { w, h } = view;
+  if (force !== true && w === w0 && h === h0 && view.l === l0 && view.r === r0) return;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
   if (reflectRT) reflectRT.setSize(Math.round(w * graphics.reflect), Math.round(h * graphics.reflect));
   syncPostResolution(w, h); if (typeof syncOceanPixelAngle === 'function') syncOceanPixelAngle(); if (typeof resizeHUD === 'function') resizeHUD();
   if (paused && reflectRT) renderWaterReflection();
-});
+  checkTurned();
+}
+// The observer hears of every change once the page has been laid out at its new size. The rest is
+// for a browser that settles later still.
+window.addEventListener('resize', () => fitView(true));
+if (window.ResizeObserver) new ResizeObserver(() => fitView()).observe(document.getElementById('hud'));
+for (const t of ['orientationchange', 'pageshow', 'fullscreenchange']) (t === 'fullscreenchange' ? document : window).addEventListener(t, () => { for (const ms of [0, 150, 400, 900]) setTimeout(() => { window.scrollTo(0, 0); fitView(); }, ms); });
 
 /* ═══════════════════ SHARED GLSL: SIMPLEX (matches SimplexNoise above) ═══════════════════ */
 // The permutation table is uploaded as vec4[64] so both vertex and fragment stages can
@@ -6490,17 +6642,20 @@ function axisStep(rate,to,k,dt){const E=Math.exp(-k*dt);_axisRate=to+(rate-to)*E
 // loop, use the keys: any arrow takes the stick.)
 const AIM_LEAD=30*Math.PI/180,AIM_STEEP=Math.sin(78*Math.PI/180),AIM_GAIN=6,AIM_ROLL_GAIN=6,AIM_TURN=40;
 const _mR=new THREE.Vector3(),_mU=new THREE.Vector3(),_mF=new THREE.Vector3(),_mD=new THREE.Vector3(),_mW=new THREE.Vector3(),_mQ=new THREE.Quaternion(),_mI=new THREE.Quaternion();
+// Touch moves it at a rate instead, up to these, and always across and up as the horizon lies.
+const TOUCH_TURN=50*Math.PI/180,TOUCH_CLIMB=40*Math.PI/180,aiming=()=>ctl.by==='mouse'||ctl.by==='touch';
 function moveAim(dt){
-  const f=(window.innerHeight/2)/Math.tan(camera.fov*Math.PI/360),s=settings.sens/f,a=mouse.aim;
+  const f=(view.h/2)/Math.tan(camera.fov*Math.PI/360),s=settings.sens/f,a=mouse.aim,byTouch=ctl.by==='touch',
+    across=byTouch?touch.x*TOUCH_TURN*dt:mouse.dx*s,up=byTouch?touch.y*TOUCH_CLIMB*dt:(settings.invert?1:-1)*mouse.dy*s;
   _mD.copy(a);
   _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   // With Target Camera active the camera can look sideways or astern, which would twist or invert
   // mouse steering; steer in the horizon-levelled jet frame whenever the camera is off-nose.
-  if(targetCam){
+  if(targetCam||byTouch){
     _mR.crossVectors(_mF,_axisY);if(_mR.lengthSq()<1e-5)_mR.set(1,0,0).applyQuaternion(playerJet.quaternion);else _mR.normalize();
     _mU.crossVectors(_mR,_mF).normalize();
   }else{_mR.set(1,0,0).applyQuaternion(camera.quaternion);_mU.set(0,1,0).applyQuaternion(camera.quaternion)}
-  a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-mouse.dx*s)).applyQuaternion(_mQ.setFromAxisAngle(_mR,(settings.invert?1:-1)*mouse.dy*s));
+  a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-across)).applyQuaternion(_mQ.setFromAxisAngle(_mR,up));
   // A and D still turn the jet: they carry the aim round with them.
   const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*plane.yaw*dt));
   if(Math.abs(a.y)>AIM_STEEP){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
@@ -6528,21 +6683,27 @@ function flyToAim(){
   tx-=ux*down;ty-=uy*down;tx+=_mU.x*9.81;ty+=_mU.y*9.81;
   ctl.roll=c(AIM_ROLL_GAIN*Math.atan2(-tx,ty)/plane.roll,-1,1);
 }
+// Start from where the nose is.
+function takeAim(){mouse.aim.set(0,0,-1).applyQuaternion(playerJet.quaternion);mouse.rate.set(0,0,0)}
 // This frame's stick, throttle and buttons, from whichever device has them.
 function readControls(dt){
   const k=c=>keys[c]?1:0,kp=k('ArrowDown')-k('ArrowUp'),kr=k('ArrowLeft')-k('ArrowRight'),ky=k('KeyA')-k('KeyD');
   const flip=settings.invert?-1:1,pp=flip*padAxis(1),pr=-padAxis(0),py=(padHeld(PAD.LB)?1:0)-(padHeld(PAD.RB)?1:0);
   if(kp||kr||(ky&&ctl.by!=='mouse'))ctl.by='keys';
   else if(pp||pr||py)ctl.by='pad';
-  else if(mouse.wake>MOUSE_WAKE&&settings.mouse&&ctl.by!=='mouse'){ctl.by='mouse';mouse.aim.set(0,0,-1).applyQuaternion(playerJet.quaternion);mouse.rate.set(0,0,0)}
-  if(ctl.by==='mouse'&&settings.mouse){moveAim(dt);flyToAim()}
+  else if(touch.wake&&ctl.by!=='touch'){ctl.by='touch';levelTilt();takeAim()}
+  else if(mouse.wake>MOUSE_WAKE&&settings.mouse&&ctl.by!=='mouse'){ctl.by='mouse';takeAim()}
+  touch.wake=false;
+  if(ctl.by==='touch')readTouch(dt);
+  if(ctl.by==='touch'||ctl.by==='mouse'&&settings.mouse){moveAim(dt);flyToAim()}
   else if(ctl.by==='pad'){ctl.pitch=pp;ctl.roll=pr;ctl.yaw=py}
   else{ctl.pitch=kp;ctl.yaw=ky;ctl.roll=kr}
   mouse.wake*=Math.exp(-4*dt);mouse.dx=mouse.dy=0;
   ctl.throttle=k('KeyW')-k('KeyS')+padValue(PAD.RT)-padValue(PAD.LT);
   if(mouse.wheel){player.throttle=THREE.MathUtils.clamp(player.throttle+mouse.wheel*.06,0,1);mouse.wheel=0}
-  ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A));ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X);ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B);
-  ctl.special=!!keys['KeyE']||padHeld(PAD.UP);ctl.wingman=!!keys['KeyQ']||padHeld(PAD.DOWN);
+  const th=touch.held;if(touch.throttle>=0){player.throttle=touch.throttle;touch.throttle=-1}
+  ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A))||!!th.fire;ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X)||!!th.lock;ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B)||!!th.flare;
+  ctl.special=!!keys['KeyE']||padHeld(PAD.UP)||!!th.special;ctl.wingman=!!keys['KeyQ']||padHeld(PAD.DOWN)||!!th.wingman;
   ctl.lookX=padAxis(2);ctl.lookY=padAxis(3);
 }
 const playerStealth=()=>plane.stealth*(player.specialT>0&&plane.ability&&plane.ability.id==='cloak'?.36:1);
@@ -6700,7 +6861,7 @@ function updatePlayer(dt){
           _pullAxis.crossVectors(_fwd,_pullAxis).normalize();
           _tmpQ.setFromAxisAngle(_pullAxis,Math.min(sol.off*(1-Math.exp(-GUN_PULL_GAIN*dt)),GUN_PULL_MAX*dt));
           playerJet.quaternion.premultiply(_tmpQ).normalize();
-          if(ctl.by==='mouse')mouse.aim.applyQuaternion(_tmpQ)}}}}
+          if(aiming())mouse.aim.applyQuaternion(_tmpQ)}}}}
   _fwd.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   _tmpV1.copy(_fwd).multiplyScalar(speed);player.velocity.lerp(_tmpV1,smoothT(plane.accel,dt));
   if(playerJet.position.y>5)player.velocity.y-=18*dt;
@@ -8070,28 +8231,51 @@ function indKeepText(nk,o,x,y){if(nk>=IND_KEEP_MAX)return nk;const b=nk*4;
 // depends on the system), once each time its text changes: half-widths
 // about the centre, the title's ascent and descent, and each second line's descent.
 const WAVE_CLEARED_TXT='+25 HULL REPAIRED  |  MISSILES RESTOCKED';
-const _bn={t:null,n:-1,s:null,at:'',tw:0,ta:0,td:0,aw:0,ad:0,cw:0,cd:0};
-function bannerExtent(){if(_bn.t===waveDisplayText&&_bn.n===waveTotal&&_bn.s===bannerSub)return;
-  _bn.t=waveDisplayText;_bn.n=waveTotal;_bn.s=bannerSub;_bn.at=mission?bannerSub:`${waveTotal} HOSTILES INBOUND`;
-  hud.save();hud.textAlign='center';hud.font=HFB[36];let m=hud.measureText(waveDisplayText);
+const _bn={p:0,t:null,n:-1,s:null,at:'',tw:0,ta:0,td:0,aw:0,ad:0,cw:0,cd:0};
+function bannerExtent(){if(_bn.p===_lay.bp&&_bn.t===waveDisplayText&&_bn.n===waveTotal&&_bn.s===bannerSub)return;
+  _bn.p=_lay.bp;_bn.t=waveDisplayText;_bn.n=waveTotal;_bn.s=bannerSub;_bn.at=mission?bannerSub:`${waveTotal} HOSTILES INBOUND`;
+  hud.save();hud.textAlign='center';hud.font=HFB[_lay.bp];let m=hud.measureText(waveDisplayText);
   _bn.tw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ta=m.actualBoundingBoxAscent;_bn.td=m.actualBoundingBoxDescent;
   hud.font=HF[14];m=hud.measureText(_bn.at);_bn.aw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.ad=m.actualBoundingBoxDescent;
   hud.font=HF[16];m=hud.measureText(WAVE_CLEARED_TXT);_bn.cw=Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);_bn.cd=m.actualBoundingBoxDescent;
   hud.restore()}
+// Where the HUD's pieces go. On a phone the buttons have the corners: the radar is small and at the
+// bottom, the two corner panels become a few lines beside it and under the top row of buttons, and
+// what shows on a button is not written again.
+const _lay={phone:false,tw:150,rx:0,ry:0,rr:85,ox:HUD_MX,bp:36,bd:30,bx:0,kx:0,kw:0,px:0};
+function hudLayout(w,h){const o=_lay,p=o.phone=ctl.by==='touch';o.tw=p?Math.min(100,w/2-view.r-222):150;o.rr=p?Math.min(44,h*.125):85;o.rx=w/2;o.ry=p?h-view.b-o.rr-8:h-105;
+  o.ox=p?view.l+10:HUD_MX;o.bp=p?22:36;o.bd=p?19:30;o.kx=p?w*.77-view.r*.5:w/2;o.kw=150;o.px=w-view.r-10;o.bx=w/2;return o}
+// A phone's readings: speed, height, Mach, G and hull left of the radar; the phase, what is left of
+// it, the score and the clock under the buttons at the top right.
+function drawPhoneData(L){const x=L.rx-L.rr-14,y=L.ry+L.rr,hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft(),v=player.velocity.length();
+  if(inCockpit){hud.fillStyle='rgba(4,11,18,.90)';hud.beginPath();hud.arc(L.rx,L.ry,L.rr,0,6.2832);hud.fill()}else hud.fillStyle=HUD_SCRIM;
+  hud.fillRect(x-L.kw,y-56,L.kw,56);hud.fillStyle=HUD_SCRIM;hud.fillRect(L.px-L.kw,54,L.kw,36);
+  hud.textAlign='right';hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(v*1.94384)} kt`,x-78,y-38);hud.fillText(`${Math.round(playerJet.position.y)} m`,x-6,y-38);
+  hud.font=HF[12];hud.fillText(`M ${(v/SPEED_OF_SOUND).toFixed(2)}`,x-78,y-22);hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,x-6,y-22);
+  hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(hp*100)}%`,x-6,y-6);hud.fillStyle=combo>1&&comboTimer>0?'#ffd24a':HUD_TXT;hud.fillText(combo>1&&comboTimer>0?`x${combo} ${score}`:`${score}`,L.px-6,84);
+  hud.fillStyle=left>0?HUD_WARN:HUD_OK;if(mission?mission.state==='fight':waveState==='active')hud.fillText(`${left} LEFT`,L.px-6,68);
+  hud.textAlign='left';hud.fillStyle=HUD_DIM;hud.fillText('HULL',x-L.kw+6,y-6);hud.fillText(clockText(),L.px-L.kw+6,84);hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,L.px-L.kw+6,68);
+  hud.fillStyle=HUD_FAINT;hud.fillRect(x-L.kw+42,y-14,66,8);hud.fillStyle=hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD;hud.fillRect(x-L.kw+42,y-14,66*hp,8)}
+// A radio message in two lines, broken at the space nearest the middle: one line of a phone's panel
+// squeezes it past reading. The pair is kept until the message changes.
+const _radio=['','',''];
+function radioLines(){if(_radio[0]!==radioMsg){const t=radioMsg,m=t.length/2;let b=-1;for(let i=t.indexOf(' ');i>=0;i=t.indexOf(' ',i+1))if(b<0||Math.abs(i-m)<Math.abs(b-m))b=i;
+  _radio[0]=t;_radio[1]=b<0?t:t.slice(0,b);_radio[2]=b<0?'':t.slice(b+1)}return _radio}
 // The mission's panel, top left: its name and the phase, what to do, and for the ship we are
 // guarding what is left of her and how near the closest bomber is. Under the heading tape's
 // level where the window is too narrow for both side by side.
-const OBJ_W=262,_obj={x:0,y:0,w:0,h:0,k:1};
-function objectiveBox(w,h){const o=_obj;o.k=hudPanelScale(w,h);o.w=OBJ_W*o.k;o.h=(mission.ally?82:44)*o.k;o.x=HUD_MX;o.y=HUD_MX+o.w>w/2-159?46:HUD_MY;return o}
+const OBJ_W=262,_obj={x:0,y:0,w:0,h:0,k:1,top:44};
+function objectiveBox(w,h){const o=_obj,p=_lay.phone;o.k=p?1:hudPanelScale(w,h);o.w=OBJ_W*o.k;o.top=p?56:44;o.h=(mission.ally?38+o.top:o.top)*o.k;o.x=_lay.ox;o.y=o.x+o.w>w/2-_lay.tw-9?46:p?8:HUD_MY;return o}
 function objectiveText(){const m=mission;return m.phase<0?m.def.phases[0].say:m.state==='rest'?'AREA CLEAR':m.state==='won'?'MISSION COMPLETE':m.def.phases[m.phase].say}
 function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally,ecm=awacsActive(),hasR=radioTimer>0&&radioMsg;
   hud.save();hud.translate(o.x,o.y);hud.scale(o.k,o.k);
   hud.fillStyle=HUD_SCRIM;hud.fillRect(0,0,OBJ_W,o.h/o.k);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText(m.def.name,10,17);
   hud.textAlign='right';hud.fillStyle=ecm?HUD_WARN:HUD_DIM;hud.fillText(`${ecm?'ECM  ':''}${Math.max(m.phase,0)+1}/${m.def.phases.length}`,OBJ_W-10,17);hud.textAlign='left';
-  if(hasR){hud.font=HF[10];hud.fillStyle='#9fe8ff';hud.fillText(radioMsg,10,35,OBJ_W-20);hud.font=HF[12]}
+  if(hasR&&_lay.phone){const r=radioLines();hud.font=HF[11];hud.fillStyle='#9fe8ff';hud.fillText(r[1],10,34,OBJ_W-20);hud.fillText(r[2],10,48,OBJ_W-20);hud.font=HF[12]}
+  else if(hasR){hud.font=HF[10];hud.fillStyle='#9fe8ff';hud.fillText(radioMsg,10,35,OBJ_W-20);hud.font=HF[12]}
   else{hud.fillStyle=HUD_TXT;hud.fillText(objectiveText(),10,35,OBJ_W-20)}
-  if(a){hud.fillStyle=HUD_ALLY;hud.fillText(a.name,10,55);hud.fillStyle=HUD_FAINT;hud.fillRect(92,46,OBJ_W-102,8);
+  if(a){hud.translate(0,o.top-44);hud.fillStyle=HUD_ALLY;hud.fillText(a.name,10,55);hud.fillStyle=HUD_FAINT;hud.fillRect(92,46,OBJ_W-102,8);
     hud.fillStyle=a.hp>60?HUD_OK:a.hp>20?HUD_WARN:HUD_BAD;hud.fillRect(92,46,(OBJ_W-102)*a.hp/100,8);
     let near=Infinity;for(const e of enemies)if(e.alive&&e.type.raid&&!e.dropped)near=Math.min(near,e.mesh.position.distanceTo(a.mesh.position));
     hud.fillStyle=near<4000?HUD_BAD:near<7000?HUD_WARN:HUD_DIM;hud.fillText(near<Infinity?`BOMBERS ${(near/1000).toFixed(1)} km FROM HER`:'NO BOMBERS IN THE AIR',10,73)}
@@ -8306,8 +8490,8 @@ function drawHUD(){
   // There, the glass and the three displays have all that the chase view's tape, radar and corner
   // panels show; whichever of them the head is turned away from, its overlay comes up instead.
   // `dash`: the head is straight enough for the warnings and the banner to go round the glass.
-  const cx=w/2,cy=h/2,inside=inCockpit,glassOn=inside&&glassOutline(),mfds=inside?displaysInView():0,dash=mfds===7&&Math.abs(head.yaw)<.15&&Math.abs(head.pitch)<.1,gf=cy/cockpitTan(),
-    tape=!(glassOn&&glassBox[0]>-gf*.03&&glassBox[2]<w+gf*.03&&glassBox[1]>-gf*.03),beside=tape&&(mfds&1)>0;hud.shadowBlur=0;   // beside: the speed and altitude, when neither the glass nor the left panel has them
+  const L=hudLayout(w,h),phone=L.phone,cx=w/2,cy=h/2,inside=inCockpit,glassOn=inside&&glassOutline(),mfds=inside?displaysInView():0,dash=mfds===7&&Math.abs(head.yaw)<.15&&Math.abs(head.pitch)<.1,gf=cy/cockpitTan(),
+    tape=!(glassOn&&glassBox[0]>-gf*.03&&glassBox[2]<w+gf*.03&&glassBox[1]>-gf*.03),beside=tape&&(mfds&1)>0&&!phone;hud.shadowBlur=0;   // beside: the speed and altitude, when neither the glass nor the left panel has them
   if(!inside)drawVignettes(w,h);
   if(gameOver)return;
 
@@ -8354,9 +8538,9 @@ function drawHUD(){
   if(!gs.crossOn){hudBearing(_gunCrossAt,cx,cy);const a=_hb[HB_A],r=h*.40;
     hud.save();hud.translate(cx,cy);hud.rotate(a);hud.strokeStyle='#00ffcc';hud.lineWidth=2;hud.beginPath();hud.moveTo(-9,-r);hud.lineTo(0,-r-9);hud.lineTo(9,-r);hud.stroke();
     hud.beginPath();hud.arc(0,-r+9,4,0,Math.PI*2);hud.stroke();hud.restore()}
-  // Mouse flight: the point the jet is being flown onto, with a line from the cross while the
+  // Mouse and touch flight: the point the jet is being flown onto, with a line from the cross while the
   // nose is still on its way.
-  if(ctl.by==='mouse'&&settings.mouse){_gsL.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(mouse.aim,gs.range);
+  if(phone||ctl.by==='mouse'&&settings.mouse){_gsL.copy(GUN_ORIGIN).applyQuaternion(playerJet.quaternion).add(playerJet.position).addScaledVector(mouse.aim,gs.range);
     const m=hudPoint(_gsL,w,h);if(m){const dx=m.x-gs.cross.x,dy=m.y-gs.cross.y,d=Math.hypot(dx,dy);
       hud.strokeStyle='rgba(255,255,255,.85)';hud.lineWidth=1.5;hud.beginPath();hud.arc(m.x,m.y,9,0,Math.PI*2);hud.stroke();
       hud.fillStyle='rgba(255,255,255,.85)';hud.beginPath();hud.arc(m.x,m.y,1.5,0,Math.PI*2);hud.fill();
@@ -8393,11 +8577,11 @@ function drawHUD(){
   // line's at cy-110; see bannerExtent) and off the kill notifications.
   // With the cockpit's panel in view there is no radar to clear, and they go on the glareshield,
   // under the glass; the banner goes above the glass, and the kill notifications above it.
-  const yMsl=dash?Math.round(cy+.255*gf):Math.min(cy+94,h-238),yInc=missileThreat>0?Math.min(cy+58,yMsl-34,dash?Math.round(cy+.19*gf)-Math.max(9,Math.round(.0175*gf))-30:yMsl):dash?yMsl:cy+58,   // clear of the seeker's line on the glass
-    bnY=dash?Math.max(40,cy-Math.round(.30*gf)-44):cy-140,knY=dash?Math.max(20,bnY-62):cy-80,K=_indKeep;let nk=0,incA=0,mslA=0;
+  const mslH=phone?26:44,yMsl=phone?L.ry-L.rr-5-mslH-3:dash?Math.round(cy+.255*gf):Math.min(cy+94,h-238),yInc=phone?missileThreat>0?yMsl-31:yMsl-2:missileThreat>0?Math.min(cy+58,yMsl-34,dash?Math.round(cy+.19*gf)-Math.max(9,Math.round(.0175*gf))-30:yMsl):dash?yMsl:cy+58,   // clear of the seeker's line on the glass
+    bnY=phone?Math.round(h*.255):dash?Math.max(40,cy-Math.round(.30*gf)-44):cy-140,knY=phone?Math.max(134,Math.round(h*.37)):dash?Math.max(20,bnY-62):cy-80,K=_indKeep;let nk=0,incA=0,mslA=0;
   if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1;
     if(!(missileThreat>0)){hudBearing(threatPos,cx,cy);incA=_hb[HB_A];nk=indKeepArrow(nk,cx,cy,incA,55,43,6,1.5)}}
-  if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+44;nk++;
+  if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+mslH;nk++;
     hudBearing(_hudV.copy(missileThreatDir).multiplyScalar(missileThreat).add(playerJet.position),cx,cy);mslA=_hb[HB_A];
     nk=indKeepArrow(nk,cx,cy,mslA,78,62,9,0)}
   // The banner's timer steps here, once a frame (by dt, or 0 while paused), and whether it and its
@@ -8406,42 +8590,46 @@ function drawHUD(){
   const bnOn=waveDisplayTimer>0,bnSub=!bnOn?0:mission?(bannerSub?1:0):waveState==='cleared'?2:waveState==='active'&&waveDisplayTimer>1?1:0;
   if(bnOn&&nk<IND_KEEP_MAX){bannerExtent();const sub=bnSub,
       bw=Math.max(_bn.tw,sub===2?_bn.cw:sub===1?_bn.aw:0)+3;
-    K[nk*4]=cx-bw;K[nk*4+1]=bnY-_bn.ta-3;K[nk*4+2]=cx+bw;K[nk*4+3]=sub===2?bnY+30+_bn.cd+3:sub===1?bnY+30+_bn.ad+3:bnY+_bn.td+3;nk++}
+    if(phone&&mission){const o=objectiveBox(w,h);if(o.y+o.h>bnY-_bn.ta-3)L.bx=Math.max(cx,o.x+o.w+bw+6)}   // beside the mission's panel, not over it
+    K[nk*4]=L.bx-bw;K[nk*4+1]=bnY-_bn.ta-3;K[nk*4+2]=L.bx+bw;K[nk*4+3]=sub===2?bnY+L.bd+_bn.cd+3:sub===1?bnY+L.bd+_bn.ad+3:bnY+_bn.td+3;nk++}
   if(mission&&nk<IND_KEEP_MAX){const o=objectiveBox(w,h),b=nk++*4;K[b]=o.x;K[b+1]=o.y;K[b+2]=o.x+o.w;K[b+3]=o.y+o.h}
   const hk=hudPanelScale(w,h);
   // The flight symbols end at the edge of the glass; the rest goes on past it (see hudToGlass).
   if(glassOn){hud.save();glassPath();hud.clip();nk=drawGlass(nk,gf,hdg,pitch,gs);hud.restore()}
   // The heading tape (its box and the caret under it) and the radar's disc, 3 px clear all
   // round (everything the radar draws is inside it), both drawn after the indicators.
-  if(tape){const hw=beside?241:151;K[nk*4]=cx-hw;K[nk*4+1]=7;K[nk*4+2]=cx+hw;K[nk*4+3]=39;nk++}
-  if(!(mfds&2)){K[nk*4]=cx-90;K[nk*4+1]=h-195;K[nk*4+2]=cx+90;K[nk*4+3]=h-15;nk++}
+  if(tape){const hw=beside?241:L.tw+1;K[nk*4]=cx-hw;K[nk*4+1]=7;K[nk*4+2]=cx+hw;K[nk*4+3]=39;nk++}
+  if(!(mfds&2)||phone){const r=L.rr+5;K[nk*4]=L.rx-r;K[nk*4+1]=L.ry-r;K[nk*4+2]=L.rx+r;K[nk*4+3]=L.ry+r;nk++}
   // The two corner panels, scaled by hk about their outer bottom corners (see there): drawn
   // after the indicators, and opaque enough in places (the bars, the text) to hide an arc.
-  if(!(mfds&1)){K[nk*4]=HUD_MX;K[nk*4+1]=h-HUD_MY-HUD_LH*hk;K[nk*4+2]=HUD_MX+HUD_PW*hk;K[nk*4+3]=h-HUD_MY;nk++}
-  if(!(mfds&4)){K[nk*4]=w-HUD_MX-HUD_PW*hk;K[nk*4+1]=h-HUD_MY-HUD_RH*hk;K[nk*4+2]=w-HUD_MX;K[nk*4+3]=h-HUD_MY;nk++}
+  if(phone){const x=L.rx-L.rr-14,y=L.ry+L.rr;K[nk*4]=x-L.kw;K[nk*4+1]=y-56;K[nk*4+2]=x;K[nk*4+3]=y;nk++;K[nk*4]=L.px-L.kw;K[nk*4+1]=54;K[nk*4+2]=L.px;K[nk*4+3]=90;nk++}
+  if(!(mfds&1)&&!phone){K[nk*4]=HUD_MX;K[nk*4+1]=h-HUD_MY-HUD_LH*hk;K[nk*4+2]=HUD_MX+HUD_PW*hk;K[nk*4+3]=h-HUD_MY;nk++}
+  if(!(mfds&4)&&!phone){K[nk*4]=w-HUD_MX-HUD_PW*hk;K[nk*4+1]=h-HUD_MY-HUD_RH*hk;K[nk*4+2]=w-HUD_MX;K[nk*4+3]=h-HUD_MY;nk++}
   // The texts drawn after them while they are up: HULL CRITICAL and PULL UP, which blink, and
   // the volume toast. Each by its ink, measured once (hudTextExt), and 2 px.
-  const hcY=dash?Math.round(cy-.165*gf):60,puY=hcY+20;                                // on the glass in the cockpit
+  const hcY=phone?55:dash?Math.round(cy-.165*gf):60,puY=hcY+(phone?16:20);                                // on the glass in the cockpit
   if(player.hp<30){hudTextExt(0);nk=indKeepText(nk,0,cx,hcY)}
   if(playerJet.position.y<60){hudTextExt(4);nk=indKeepText(nk,4,cx,puY)}
   if(performance.now()<audioToastUntil){hudTextExt(8);nk=indKeepText(nk,8,cx,58)}
   // Each kill notification on screen, a rectangle a line. When the slots run out, the rest
   // are folded into the last rectangle, which grows to cover them: none is left out.
-  for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i,kn.timer/kn.maxTimer,knY),
+  // On a phone, the latest of them, as many as there is room for under the buttons.
+  const kn0=phone?Math.max(0,killNotifications.length-1-Math.max(0,Math.floor((knY-134)/46))):0;
+  for(let i=kn0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i-kn0,kn.timer/kn.maxTimer,knY),
       tx=kn.tw+2,sx=kn.sw+2,y0=y-kn.ta-2,y1=y+kn.td+2,s0=y+25-kn.sa-2,s1=y+25+kn.sd+2;
     if(s1<0)continue;
-    if(nk+2<=IND_KEEP_MAX){K[nk*4]=cx-tx;K[nk*4+1]=y0;K[nk*4+2]=cx+tx;K[nk*4+3]=y1;nk++;
-      K[nk*4]=cx-sx;K[nk*4+1]=s0;K[nk*4+2]=cx+sx;K[nk*4+3]=s1;nk++}
-    else{const o=(nk-1)*4,hw=Math.max(tx,sx);K[o]=Math.min(K[o],cx-hw);K[o+1]=Math.min(K[o+1],y0);K[o+2]=Math.max(K[o+2],cx+hw);K[o+3]=Math.max(K[o+3],s1)}}
+    if(nk+2<=IND_KEEP_MAX){K[nk*4]=L.kx-tx;K[nk*4+1]=y0;K[nk*4+2]=L.kx+tx;K[nk*4+3]=y1;nk++;
+      K[nk*4]=L.kx-sx;K[nk*4+1]=s0;K[nk*4+2]=L.kx+sx;K[nk*4+3]=s1;nk++}
+    else{const o=(nk-1)*4,hw=Math.max(tx,sx);K[o]=Math.min(K[o],L.kx-hw);K[o+1]=Math.min(K[o+1],y0);K[o+2]=Math.max(K[o+2],L.kx+hw);K[o+3]=Math.max(K[o+3],s1)}}
   drawEnemyIndicators(gs,nearest,nk);
 
   if(tape){
   // Heading tape: a tick every 10 degrees, a name every 30, and the heading itself in the middle.
-  hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-150,8,300,24);
+  hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-L.tw,8,L.tw*2,24);
   hud.strokeStyle=HUD_DIM;hud.lineWidth=1;hud.fillStyle=HUD_DIM;hud.font=HF[12];hud.textAlign='center';hud.beginPath();
   for(let d=Math.ceil((hdg-42)/10)*10;d<=hdg+42;d+=10){const nd=(d+360)%360,xO=(d-hdg)*3.5;
-    if(Math.abs(xO)<27)continue;
-    if(nd%30===0){if(Math.abs(xO)<136)hud.fillText(nd===0?'N':nd===90?'E':nd===180?'S':nd===270?'W':`${nd}`,cx+xO,24)}
+    if(Math.abs(xO)<27||Math.abs(xO)>L.tw-2)continue;
+    if(nd%30===0){if(Math.abs(xO)<L.tw-14)hud.fillText(nd===0?'N':nd===90?'E':nd===180?'S':nd===270?'W':`${nd}`,cx+xO,24)}
     else{hud.moveTo(cx+xO,16);hud.lineTo(cx+xO,24)}}
   hud.stroke();
   hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(String(hdg%360).padStart(3,'0'),cx,26);hud.textAlign='left';
@@ -8452,7 +8640,8 @@ function drawHUD(){
   // The two corner panels, scaled by hk (hudPanelScale) from their outer bottom corners, which
   // are their origins. No text in them is under 12 units: at 720p that is 16.5 px, the size a
   // playtest settled on.
-  if(!(mfds&1)){hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
+  if(phone)drawPhoneData(L);
+  if(!(mfds&1)&&!phone){hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
   const empty=player.missileAmmo<=0,sk=seekerLine(),ab=plane.ability;
   hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-HUD_LH,HUD_PW,HUD_LH);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SKR',12,-19);
@@ -8485,7 +8674,7 @@ function drawHUD(){
   hud.textAlign='right';hud.fillStyle=wingman.attackT>0?'#4ce6ff':wingman.cd>0?HUD_DIM:HUD_OK;hud.fillText(`[Q] VPR ${wmS}`,180,-6);
   hud.restore()}
 
-  if(!(mfds&4)){hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
+  if(!(mfds&4)&&!phone){hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
   hud.fillStyle=HUD_SCRIM;hud.fillRect(-HUD_PW,-HUD_RH,HUD_PW,HUD_RH);
   hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SCORE',-178,-65);hud.fillText('KILLS',-178,-49);hud.fillText('TIME',-178,-33);hud.fillText('HULL',-178,-10);
   hud.font=HFB[14];hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,-178,-86);
@@ -8501,7 +8690,7 @@ function drawHUD(){
   hud.restore()}
 
   // The radar, bottom centre; in the cockpit it is the panel's middle screen.
-  if(!(mfds&2))drawRadar(hud,cx,h-105,85);
+  if(!(mfds&2)||phone)drawRadar(hud,L.rx,L.ry,L.rr);
   if(mission)drawObjective(w,h);
 
   if(player.hp<30){hud.fillStyle=Math.sin(gameTime*10)>0?'#ff0000':'transparent';hud.font=HUD_LATE_FONT[0];hud.textAlign='center';hud.fillText(HUD_LATE_TXT[0],cx,hcY);hud.textAlign='left'}
@@ -8522,32 +8711,32 @@ function drawHUD(){
   // Missile warning: an enemy missile tracking the player. The prompt says what to do about it,
   // and the arrow points where it is coming from.
   if(missileThreat>0){const on=Math.sin(gameTime*30)>0,y0=yMsl;
-    hud.fillStyle='rgba(0,0,0,.55)';hud.fillRect(cx-90,y0,180,44);
+    hud.fillStyle='rgba(0,0,0,.55)';hud.fillRect(cx-90,y0,180,mslH);
     hud.textAlign='center';hud.font=HFB[20];hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.shadowColor='#ff0000';hud.shadowBlur=12;hud.fillText(`MISSILE ${Math.round(missileThreat)}m`,cx,y0+20);hud.shadowBlur=0;
     hud.font=HFB[13];hud.fillStyle=player.flares>0?'#fd6':'#f44';
-    hud.fillText(player.flares>0?`${ctl.by==='pad'?'B':'C'} — FLARES (${player.flares})`:'NO FLARES — BREAK',cx,y0+37);hud.textAlign='left';
+    if(!phone)hud.fillText(player.flares>0?`${ctl.by==='pad'?'B':'C'} — FLARES (${player.flares})`:'NO FLARES — BREAK',cx,y0+37);hud.textAlign='left';
     hud.save();hud.translate(cx,cy);hud.rotate(mslA);hud.fillStyle=on?'#ff2200':'#ffaa00';
     hud.beginPath();hud.moveTo(0,-78);hud.lineTo(-9,-62);hud.lineTo(9,-62);hud.closePath();hud.fill();hud.restore()}
 
-  for(let i=0;i<killNotifications.length;i++){const kn=killNotifications[i];const ratio=kn.timer/kn.maxTimer;
-    const alpha=ratio<.3?ratio/.3:1;const yOff=killNoteY(i,ratio,knY);
+  for(let i=kn0;i<killNotifications.length;i++){const kn=killNotifications[i];const ratio=kn.timer/kn.maxTimer;
+    const alpha=ratio<.3?ratio/.3:1;const yOff=killNoteY(i-kn0,ratio,knY);
     hud.save();hud.globalAlpha=alpha;hud.font=HFB[22];hud.fillStyle='#ff4444';
-    hud.shadowColor='#ff0000';hud.shadowBlur=15;hud.textAlign='center';hud.fillText(kn.text,cx,yOff);
+    hud.shadowColor='#ff0000';hud.shadowBlur=15;hud.textAlign='center';hud.fillText(kn.text,L.kx,yOff);
     // The score, and what the kill put back in the rack (each kill adds 2, up to 12).
-    hud.font=HFB[16];const x0=cx-(kn.scW+kn.msW)/2;
+    hud.font=HFB[16];const x0=L.kx-(kn.scW+kn.msW)/2;
     hud.textAlign='left';hud.fillStyle='#ffcc00';hud.fillText(kn.sc,x0,yOff+25);hud.fillStyle='#ff9933';hud.fillText(kn.ms,x0+kn.scW,yOff+25);
     hud.restore();hud.textAlign='left'}
 
   // Wave announcement
   if(bnOn){const wa=Math.min(waveDisplayTimer/.3,1);
     hud.save();hud.globalAlpha=wa;hud.textAlign='center';
-    hud.font=HFB[36];hud.fillStyle=HUD_TXT;hud.shadowColor='rgba(0,40,60,.8)';hud.shadowBlur=8;
-    hud.fillText(waveDisplayText,cx,bnY);
+    hud.font=HFB[L.bp];hud.fillStyle=HUD_TXT;hud.shadowColor='rgba(0,40,60,.8)';hud.shadowBlur=8;
+    hud.fillText(waveDisplayText,L.bx,bnY);
     if(bnSub===1){hud.font=HF[14];hud.fillStyle=HUD_WARN;
-      hud.fillText(_bn.at,cx,bnY+30)}
+      hud.fillText(_bn.at,L.bx,bnY+L.bd)}
     if(bnSub===2){hud.font=HF[16];hud.fillStyle=HUD_OK;
-      hud.fillText(WAVE_CLEARED_TXT,cx,bnY+30)}
+      hud.fillText(WAVE_CLEARED_TXT,L.bx,bnY+L.bd)}
     hud.restore();hud.textAlign='left';hud.shadowBlur=0}
 
   if(performance.now()<audioToastUntil){
@@ -8614,7 +8803,7 @@ function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeA
   lockTarget=null;lockProgress=0;seekerState=null;rackEmptyFlash=0;incomingThreat=false;missileThreat=0;
   waveNumber=1;waveTotal=0;waveSpawned=0;waveKilled=0;waveState='intermission';waveTimer=3;waveSpawnDelay=0;
   waveDisplayText='WAVE 1';waveDisplayTimer=3;
-  chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=0;ctl.by='keys';
+  chosenTarget=camTarget=null;targetCam=false;head.yaw=head.pitch=0;ctl.by=touch.on?'touch':'keys';dropTouch();touch.wake=false;levelTilt();takeAim();
   deathCamTimer=0;killNotifications.length=0;resetContrails();player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
@@ -8634,10 +8823,11 @@ function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame
 // resume, on to the next); cards, options and buttons are the exceptions. The options and the
 // table of controls are written once, here, into both the start and the pause screen.
 const $=id=>document.getElementById(id),show=(id,on)=>{$(id).style.display=on?'flex':'none'};
-const CONTROLS=[['Throttle up / down','W / S','Wheel','RT / LT'],['Nose down / up','↑ / ↓','2:Point where to fly','Left stick'],['Roll','← / →',null,'Left stick'],['Yaw','A / D','','LB / RB'],
-  ['Guns','SPACE','Left button','A'],['Lock on; fires when locked','hold F','hold right button','hold X'],['Flares, against a missile','C','Middle button','B'],
-  ['Signature jet ability','E','','D-pad up'],['Wingman strike (VIPER-2)','Q','','D-pad down'],
-  ['Cockpit or chase view','V','','Press right stick'],['Camera on the target','T','','Y'],['Next target','TAB','','D-pad right'],['Look round','','','Right stick'],['Volume, mute','− / +, M','',''],['Pause','ESC','','Start']];
+const CONTROLS=[['Throttle up / down','W / S','Wheel','RT / LT','The slider, left'],['Nose down / up','↑ / ↓','2:Point where to fly','Left stick','Tilt down / up'],['Roll','← / →',null,'Left stick','Tilt left / right'],['Yaw','A / D','','LB / RB',''],
+  ['Guns','SPACE','Left button','A','GUN'],['Lock on; fires when locked','hold F','hold right button','hold X','hold MISSILE'],['Flares, against a missile','C','Middle button','B','FLARES'],
+  ['Signature jet ability','E','','D-pad up','VECTOR, SALVO or CLOAK'],['Wingman strike (VIPER-2)','Q','','D-pad down','VIPER-2'],
+  ['Cockpit or chase view','V','','Press right stick','VIEW'],['Camera on the target','T','','Y','TARGET'],['Next target','TAB','','D-pad right','NEXT'],['Look round','','','Right stick',''],['Volume, mute','− / +, M','','',''],['Fly straight as you hold it now','','','','LEVEL'],['Pause','ESC','','Start','PAUSE']];
+const CLICK=()=>touch.on?'TAP':'CLICK';
 const MEDALS=['','BRONZE','SILVER','GOLD'],medal=n=>n?`<i class="medal m${n}"></i>${MEDALS[n]}`:'';
 // A drawing of each aircraft for its card, made from the airframe itself: every triangle that faces
 // us, the farthest first, shaded by which way it faces.
@@ -8655,15 +8845,18 @@ const aircraftPictures=Object.fromEntries(Object.keys(AIRCRAFT).map(k=>[k,drawAi
 if(!Object.hasOwn(AIRCRAFT,settings.aircraft))settings.aircraft='f22';
 takeAircraft(settings.aircraft);
 function drawOptions(){
+  document.body.classList.toggle('by-touch',touch.on);$('resume').textContent=`[ ${CLICK()} TO RESUME ]`;
   // Chosen on the start screen, an aircraft is there at once; in the middle of a flight, from the next.
   const bar=v=>`<span class="pbar"><i style="width:${v}%"></i></span>`;
   const jetWins=k=>MISSIONS.reduce((n,m)=>n+(progress.jetMedals&&progress.jetMedals[`${m.id}:${k}`]?1:0),0);
   const cards=Object.entries(AIRCRAFT).map(([k,a])=>{const w=jetWins(k);return `<button class="card plane${settings.aircraft===k?' next':''}" data-set="aircraft" data-to='"${k}"'><img src="${aircraftPictures[k]}" alt=""><span><span class="phead"><h3>${a.name}</h3><span class="prole">${a.role}</span></span><p>${a.about}</p><span class="pstats"><span>SPD</span>${bar(a.stats.spd)}<span>AGI</span>${bar(a.stats.agi)}<span>ARM</span>${bar(a.stats.arm)}<span>STL</span>${bar(a.stats.stl)}</span><span class="ptrait">${a.trait}</span><em>MACH ${(a.speed/343).toFixed(1)}, ${a.missiles} MISSILES${w?` · ★ ${w}/${MISSIONS.length}`:''}${gameStarted&&settings.aircraft===k&&plane!==a?', FROM YOUR NEXT FLIGHT':''}</em></span></button>`}).join('');
   for(const el of document.querySelectorAll('.planes'))el.innerHTML=cards;
   const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
-  const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
-    `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])])+
-    `<div><label>SOUND</label><button data-vol="-1">−</button><b>${settings.muted?'MUTED':Math.round(settings.volume*100)+'%'}</b><button data-vol="1">+</button><button data-mute="1"${settings.muted?' class="on"':''}>MUTE</button></div>`;
+  const fill=!touch.on?'':canFill()?pick('FULL SCREEN','full',[[true,'ON'],[false,'OFF']]):atHome()?'':'<div><label>FULL SCREEN</label><small>In the browser\'s Share menu choose “Add to Home Screen”, and open Sky Strike from there: no browser bars.</small></div>';
+  const steer=!touch.on?'':pick('STEERING','steer',[['tilt','TILT'],['thumb','THUMB']]).replace('</div>',tilt.denied&&settings.steer==='tilt'?'<small>The phone\'s motion sensor was refused, so drag to steer. To be asked again you may have to close the browser.</small></div>':'</div>')+fill;
+  const html=steer+pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+(touch.on?'':pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']]))+
+    `<div><label>${touch.on?'STEERING SPEED':'MOUSE SPEED'}</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick(touch.on?'INVERT UP AND DOWN':'INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])])+
+    `<div><label>SOUND</label><button data-vol="-1">−</button><b>${snd.muted?'MUTED':Math.round(snd.volume*100)+'%'}</b><button data-vol="1">+</button><button data-mute="1"${snd.muted?' class="on"':''}>MUTE</button></div>`;
   for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
 let activeAct=0;
 function pilotRank(){
@@ -8679,8 +8872,11 @@ function drawMenu(){
   const shown=MISSIONS.map((m,i)=>[m,i]).filter(([m])=>(m.act||0)===activeAct);
   $('missions').innerHTML=shown.map(([m,i])=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]),`<span>${TIMES[m.time].name}</span><span>${m.phases.length} PHASES</span>`)).join('')+
     card(-1,'∞','SURVIVAL','Wave after wave of fighters, drones, interceptors, gunships, AWACS, aces & Arsenal bosses.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'','<span>ENDLESS</span><span>ALL HOURS</span>');
-  $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
-function launch(i){keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
+  $('launch').textContent=`[ ${CLICK()} TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
+function launch(i){
+  // While the tap still counts as one: the sound, the sensor and the full screen each need it.
+  if(touch.on){try{snd.init()}catch{}if(askTilt(()=>launch(i)))return;fillScreen();stayAwake(true);touch.steered=0;setTimeout(checkTurned,900)}
+  keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
 function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
 function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
@@ -8688,23 +8884,25 @@ function showEnd(){
   $('end-medal').innerHTML=won?medal(m.medal):'';$('final-score').textContent=score;
   const extra=[runStats.gunKills||runStats.mslKills?`GUN ${runStats.gunKills} / MSL ${runStats.mslKills}`:'',runStats.maxCombo>1?`MAX x${runStats.maxCombo}`:'',runStats.skillBonus?`BONUS +${runStats.skillBonus}`:''].filter(Boolean).join('   ');
   $('end-stats').textContent=(m?`${m.def.name}   `:`WAVE ${waveNumber}   `)+`${kills} KILLS   ${mm(m?m.time:gameTime)}`+(extra?`   ${extra}`:'')+(won?`   (GOLD: ${mm(m.def.par)}, ${m.ally?'SHIP UNHURT':'60% HULL'})`:!m&&progress.best?`   BEST ${progress.best}, WAVE ${progress.wave}`:'');
-  $('end-go').textContent=won?(selected+1<MISSIONS.length?`[ CLICK FOR ${MISSIONS[selected+1].name} ]`:'[ CLICK FOR SURVIVAL ]'):'[ CLICK TO RESTART ]';show('game-over',true)}
+  $('end-go').textContent=won?(selected+1<MISSIONS.length?`[ ${CLICK()} FOR ${MISSIONS[selected+1].name} ]`:`[ ${CLICK()} FOR SURVIVAL ]`):`[ ${CLICK()} TO RESTART ]`;show('game-over',true)}
 function endClick(){if(endKind==='won')launch(selected+1<MISSIONS.length?selected+1:-1);else launch(selected)}
-$('blocker').addEventListener('click',()=>launch(nextMission()));
+$('blocker').addEventListener('click',e=>{if(!missedButton(e))launch(nextMission())});
 $('game-over').addEventListener('click',endClick);
-$('pause').addEventListener('click',()=>{togglePause()});
+$('pause').addEventListener('click',e=>{if(!missedButton(e))togglePause()});
+// A finger that lands between two small buttons does not mean the screen behind them.
+function missedButton(e){return touch.on&&!!e.target.closest('.set')}
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();const d=b.dataset;
   // The button lets go of the keyboard, or Space in flight would press it again. But one pressed from
   // the keyboard (no clicks: detail 0) on a screen that stays keeps its place, though drawOptions makes it anew.
   const home=e.detail===0&&(d.set||d.sens||d.vol||d.mute||d.act!==undefined)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
   if(d.fly!==undefined)launch(+d.fly);
   else if(d.act!==undefined){activeAct=+d.act;drawMenu()}
-  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='aircraft'&&!gameStarted){takeAircraft(settings.aircraft);resetJetVisuals()}
+  else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='steer')askTilt(()=>{});if(d.set==='full'){if(settings.full)fillScreen();else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}if(d.set==='aircraft'&&!gameStarted){takeAircraft(settings.aircraft);resetJetVisuals()}
     // Paused, only the picture is drawn again, so the shadows on the land and sea mirror are updated here.
     if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused){landMaps.update();renderWaterReflection()}}drawOptions()}
   else if(d.sens){settings.sens=Math.round(THREE.MathUtils.clamp(settings.sens+.1*d.sens,.3,3)*10)/10;saveSettings();drawOptions()}
-  else if(d.vol){settings.muted=false;settings.volume=Math.round(THREE.MathUtils.clamp(settings.volume+.1*d.vol,0,1)*10)/10;snd.applyVolume();saveSettings();drawOptions()}
-  else if(d.mute){settings.muted=!settings.muted;snd.applyVolume();saveSettings();drawOptions()}
+  else if(d.vol){snd.setVolume(snd.volume+.1*d.vol);drawOptions()}
+  else if(d.mute){snd.toggleMute();drawOptions()}
   else if(d.go==='retry')launch(selected);else if(d.go==='menu')toMenu();
   if(home)home.querySelectorAll('button')[at].focus()},true);
 // Enter on the keyboard, and A or Start on the pad, do what a click on the screen does; with a
@@ -8712,8 +8910,30 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
 const screenUp=()=>['blocker','game-over','pause'].find(id=>getComputedStyle($(id)).display!=='none');
 function menuGo(){const id=screenUp();if(id)$(id).click()}
 window.addEventListener('keydown',e=>{if(e.code!=='Enter'||e.repeat||!screenUp()||document.activeElement?.closest('button'))return;e.preventDefault();menuGo()});
-for(const el of document.querySelectorAll('.controls-box'))el.innerHTML='<table><tr><th></th><th>KEYS</th><th>MOUSE</th><th>GAMEPAD</th></tr>'+CONTROLS.map(([what,...by])=>`<tr><td>${what}</td>${by.map(b=>b===null?'':b[1]===':'?`<td rowspan="${b[0]}">${b.slice(2)}</td>`:`<td>${b}</td>`).join('')}</tr>`).join('')+
-  '</table><p>A kill puts 2 missiles back in the rack. Missiles and flares are reloaded when a wave or a phase is cleared.</p>';
+function drawControls(){const cols=touch.on?[[4,'TOUCH']]:[[1,'KEYS'],[2,'MOUSE'],[3,'GAMEPAD']];
+  for(const el of document.querySelectorAll('.controls-box'))el.innerHTML=`<table><tr><th></th>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr>`+CONTROLS.filter(r=>cols.some(c=>r[c[0]])).map(r=>`<tr><td>${r[0]}</td>${cols.map(([i])=>r[i]===null?'':r[i][1]===':'?`<td rowspan="${r[i][0]}">${r[i].slice(2)}</td>`:`<td>${r[i]}</td>`).join('')}</tr>`).join('')+
+    `</table><p>${touch.on?'With STEERING on THUMB, or no motion sensor, drag anywhere empty to steer. ':''}A kill puts 2 missiles back in the rack. Missiles and flares are reloaded when a wave or a phase is cleared.</p>`}
+drawControls();
+// The touch controls follow the game: up while touch has the stick, and each button says what it has
+// left. The page is written to only where something has changed.
+const _tb={};for(const el of touch.el.querySelectorAll('[data-t]'))_tb[el.dataset.t]=el;
+function label(k,html,cls=''){const t=touch.text,el=_tb[k];if(t[k]!==html)el.innerHTML=t[k]=html;cls=(touch.held[k]?'held ':'')+cls;if(t[k+'.']!==cls){t[k+'.']=cls;el.classList.remove('held','dim','warn','hot','alarm');for(const c of cls.split(' '))if(c)el.classList.add(c)}}
+function syncTouch(){
+  const on=playing()&&ctl.by==='touch',T=touch;if(on!==T.shown){T.shown=on;T.el.style.display=on?'block':'none';if(!on)dropTouch()}
+  if(!on)return;
+  const s=seekerState,rdy=(t,cd)=>t>0?`${Math.ceil(t)}s`:cd>0?`${Math.ceil(cd)}s`:'READY',thr=Math.round(player.throttle*100);
+  label('fire','GUN');
+  label('lock',`MISSILE<b>${s==='locking'?Math.round(lockProgress*100)+'%':s==='locked'?'LOCKED':s==='range'?'FAR':s==='search'?'SEEK':player.missileAmmo}</b>`,player.missileAmmo<=0?'dim':s==='locked'?'hot':s==='locking'?'warn':'');
+  label('flare',`FLARES<b>${player.flares}</b>`,player.flares<=0?'dim':missileThreat>0?'alarm':'');
+  label('special',`${plane.ability?plane.ability.name:''}<b>${rdy(player.specialT,player.specialCd)}</b>`,player.specialT>0?'warn':player.specialCd>0?'dim':'');
+  label('wingman',`VIPER-2<b>${wingman.attackT>0?'GO':rdy(0,wingman.cd)}</b>`,wingman.attackT>0?'warn':wingman.cd>0?'dim':'');
+  for(const k of ['next','tcam','view','pause','level'])label(k,T.text[k]||_tb[k].innerHTML);
+  if(T.text.thr!==thr){T.text.thr=thr;const [i,u,b]=_tb.thr.children;i.style.height=thr+'%';i.style.background=player.throttle>plane.abAt?'rgba(255,178,62,.6)':'';u.style.bottom=plane.abAt*100+'%';b.textContent=thr+'%'}
+  const tl=tilting(),hint=T.steered>1.5?'':tl?tilt.settle>0?'HOLD STILL A MOMENT':'TILT TO STEER':'DRAG TO STEER';
+  if(T.text.hint!==hint)$('t-hint').textContent=T.text.hint=hint;
+  if(T.text.tl!==tl){T.text.tl=tl;_tb.level.style.display=tl?'':'none'}
+  const f=tl?null:T.held.steer,st=$('t-stick');if(!!f!==!!T.text.st){T.text.st=!!f;st.style.display=f?'block':'none'}
+  if(f){st.style.transform=`translate(${f.x0}px,${f.y0}px)`;const dx=f.x-f.x0,dy=f.y-f.y0,k=Math.min(1,STICK_REACH/Math.max(1,Math.hypot(dx,dy)));st.firstElementChild.style.transform=`translate(${dx*k}px,${dy*k}px)`}}
 drawMenu();
 // Behind the start screen the jet flies a wide circle with the camera going slowly round it.
 function menuCamera(dt){
@@ -8999,7 +9219,7 @@ class VolumetricCloudPass extends Pass {
 }
 
 volumetricClouds = USE_VOLUMETRIC_CLOUDS ? new VolumetricCloudPass(
-  Math.round(window.innerWidth * postRatio), Math.round(window.innerHeight * postRatio)) : null;
+  Math.round(view.w * postRatio), Math.round(view.h * postRatio)) : null;
 // Straight after the scene and before bloom, so a sunlit edge blooms like the rest of it.
 // Draws the effects layer over the cloud composite, into the same buffer, against the depth
 // the composite carried across.
@@ -9034,7 +9254,7 @@ composer.insertPass(glassPass, USE_VOLUMETRIC_CLOUDS ? 3 : 2);
 // surface, at half resolution (GRAPHICS), and the water samples it projectively. An oblique near plane
 // clips everything below the waterline out of that pass so submerged ground is not reflected.
 reflectRT = new THREE.WebGLRenderTarget(
-  Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect),
+  Math.round(view.w * graphics.reflect), Math.round(view.h * graphics.reflect),
   { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: true, generateMipmaps: false });
 waterMat.uniforms.uReflectTex.value = reflectRT.texture;
@@ -9116,9 +9336,9 @@ function applyGraphics() {
   graphics = want; postRatio = Math.min(window.devicePixelRatio, graphics.ratio);
   renderer.setPixelRatio(postRatio);
   sceneRT.samples = graphics.msaa; sceneRT.dispose(); composer.setPixelRatio(postRatio); if (volumetricClouds) volumetricClouds.setSize(sceneRT.width, sceneRT.height);
-  reflectRT.setSize(Math.round(window.innerWidth * graphics.reflect), Math.round(window.innerHeight * graphics.reflect));
+  reflectRT.setSize(Math.round(view.w * graphics.reflect), Math.round(view.h * graphics.reflect));
   sunLight.shadow.mapSize.set(graphics.shadow, graphics.shadow); if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
-  dressTrees(); syncPostResolution(window.innerWidth, window.innerHeight); syncOceanPixelAngle();
+  dressTrees(); syncPostResolution(view.w, view.h); syncOceanPixelAngle();
   if (paused) renderWaterReflection();
 }
 function dressTrees() { treeUniforms.uTreeFade.value.set(TREE_FADE_NEAR * graphics.reach, TREE_FADE_FAR * graphics.reach, graphics.trees, 0); }
@@ -9160,7 +9380,7 @@ function updateWorldAnchors(elapsed){
   sunLight.target.position.copy(playerJet.position);
 }
 function animate(){requestAnimationFrame(animate);
-  pollPad();
+  pollPad();syncTouch();
   if (paused) { updateWorldAnchors(clock.getElapsedTime()); drawHUD(); composer.render(); return; }
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
   lastFrameDt=dt;

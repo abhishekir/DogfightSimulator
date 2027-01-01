@@ -1160,9 +1160,9 @@ as 150°/s; they do not say what a person will prefer.
 ### 7. More settings — P4
 
 The start and pause screens set the aircraft, the difficulty, the view, mouse flight, its
-speed and which way is up, the time of day and the graphics (`settings`,
-`drawOptions`), kept across a reload. Volume and mute are keys only (`-`/`+`,
-`M`). Still wanted:
+speed and which way is up, on a phone tilt or thumb and full screen, the time of day,
+the graphics and the sound (`settings`, `drawOptions`; the sound's are `snd`'s own), kept
+across a reload. Still wanted:
 
 - **Pitch keys.** ↑ pushes the nose down and ↓ pulls it up, as a stick does
   (`updatePlayer`, the `pI` line), and the start and pause screens say so. Offer
@@ -1291,8 +1291,8 @@ night to 127 at noon.
 
 ## Reference: controls and views
 
-**One stick, three devices.** Keys, mouse and gamepad fill `ctl` (pitch, yaw,
-roll, throttle, three held buttons), and `updatePlayer` flies from that alone.
+**One stick, four devices.** Keys, mouse, gamepad and touch fill `ctl` (pitch, yaw,
+roll, throttle, the held buttons), and `updatePlayer` flies from that alone.
 Whichever device last moved the stick has it (`ctl.by`), so there is no mode to
 choose; an idle pad or mouse changes nothing, and the keys fly exactly as they
 did before there was anything else (`controls.mjs` checks it).
@@ -1314,6 +1314,24 @@ did before there was anything else (`controls.mjs` checks it).
 - **Gamepad** (`pollPad`, the standard mapping), read every frame, paused or
   not, with rumble on hits. Not tried on a real pad: the checks feed the game a
   made-up one.
+- **Touch** (`touch`, `tilt`, `readTouch`, `syncTouch`). Tilting the phone moves the mouse's aim point
+  at a rate, up to 50°/s across and 40°/s up, always along the horizon, and `flyToAim` does the
+  rest. Full rate is at 23° of lean, with 2° of slack and the pad's curve between. How it
+  is held is worked out from gravity (`onTilt`), not from the browser's beta and gamma, which jump
+  with the phone upright in landscape; straight ahead is how it was held in the first 0.6 s of a flight,
+  after a pause, or since LEVEL. An iPhone gives the sensor only after a tap and a question
+  (`askTilt`), so a flight launches once that is answered; refused, or with no sensor, a dragged thumb
+  does the same job. `touch.mjs` checks it with made-up readings. The person-like pilot tilting
+  (`soak.mjs --touch`) made 2.5 ± 0.3 kills a minute against 3.7 ± 0.04 with the mouse, from two
+  10-minute runs each: enough to say it can be flown and fought with, not to compare closely.
+  **Not tried on a real phone**: the rates, the lean and the size of the buttons are first guesses.
+- **The whole screen.** Android goes full screen and is held in landscape by `fillScreen`. An
+  iPhone has no full screen for a page, so there the page fills what the browser leaves
+  (`viewport-fit=cover`, `fitView`), and everything when opened from the home screen. The first
+  report from an iPhone was Chrome using part of the screen after a turn. Two causes fit, and both
+  are dealt with, but neither was seen on the phone itself: WebKit sends `resize` with the old
+  size (WebKit bugs 170595 and 267545), and without `viewport-fit=cover` it keeps a page clear of
+  the notch.
 
 **Views.** V swaps the chase camera for the cockpit, T puts either on the
 target (`targetView`), Tab picks the next target, and the pad's right stick

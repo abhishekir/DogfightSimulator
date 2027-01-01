@@ -22,6 +22,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #game-over.won h1{color:#e9fbff;text-shadow:0 0 24px rgba(60,190,255,.55)}
 #game-over p{font-size:20px;color:#dbe9ee}#game-over p+p{font-size:13px;color:#a8c4cf;white-space:pre-wrap}
 #missions{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;width:100%}
+.acts{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;flex-wrap:wrap;margin:-6px 0 -4px}
+.acts button{padding:5px 14px;border:1px solid rgba(120,200,230,.30);border-radius:3px;font-size:11px;letter-spacing:.12em;color:#97c5d8;background:rgba(8,24,36,.68);transition:border-color .12s,background .12s}
+.acts button.on{background:rgba(24,74,94,.88);border-color:#6fd7f0;color:#ebfbff;font-weight:700}
+.acts button:hover{border-color:#bfeeff}
+.acts .rank{font-size:11px;letter-spacing:.12em;color:#f0be42;margin-left:8px}
 .card{text-align:left;padding:9px 11px 8px;border:1px solid rgba(120,200,230,.22);background:rgba(8,24,36,.72);border-radius:3px;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-content:start;transition:border-color .12s,background .12s}
 .card b{font-size:18px;line-height:1.05;color:#5f93a8}.card h3{font-size:13.5px;letter-spacing:.06em;color:#e3f6fc}
 .card p{grid-column:1/3;font-size:11.5px;line-height:1.36;color:#97b7c4;min-height:3.3em}.card em{grid-column:1/3;font-style:normal;font-size:10.5px;letter-spacing:.08em;color:#cfe4ec;min-height:13px}
@@ -61,6 +66,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   <h1>SKY STRIKE</h1>
   <h2>Fighter Jet Combat Simulator</h2>
   <div class="start-msg" id="launch">LOADING</div>
+  <div class="acts" id="acts"></div>
   <div id="missions"></div>
   <div class="planes"></div>
   <div class="set"><div class="options"></div><div class="controls-box"></div></div>
@@ -1092,6 +1098,32 @@ class SoundEngine {
     og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     o.connect(og); og.connect(this.buses.cockpit); o.start(now + 0.015); o.stop(now + 0.1);
   }
+  // Headset cue when activating an aircraft's signature tactical ability or wingman strike.
+  abilityCue(kind) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const notes = kind === 'salvo' ? [[980, 0], [1240, .06], [1560, .12]]
+      : kind === 'cloak' ? [[1180, 0], [740, .07], [520, .14]]
+      : kind === 'wingman' ? [[1040, 0], [1390, .08]]
+      : [[660, 0], [990, .06], [1320, .12]];
+    for (const [hz, at] of notes) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = now + at;
+      o.type = kind === 'cloak' ? 'triangle' : 'sine'; o.frequency.setValueAtTime(hz, t);
+      g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.075, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+      o.connect(g); g.connect(this.buses.cockpit); o.start(t); o.stop(t + 0.11);
+    }
+  }
+  // Subtle ascending headset chime on multi-kill streak (combo >= 2).
+  comboChime(level) {
+    if (!this.ctx || level < 2) return;
+    const ctx = this.ctx, now = ctx.currentTime, base = 740 + Math.min(level, 5) * 140;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(base, now); o.frequency.exponentialRampToValueAtTime(base * 1.25, now + 0.11);
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.06, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    o.connect(g); g.connect(this.buses.cockpit); o.start(now); o.stop(now + 0.15);
+  }
   // Volume runs 0-1 in tenths and is applied squared, so the steps sound roughly even.
   // It and the mute flag persist across sessions where the browser allows storage.
   setVolume(v) { this.volume = Math.round(THREE.MathUtils.clamp(v, 0, 1) * 10) / 10; this.muted = false; this._applyOutput(); }
@@ -1113,7 +1145,11 @@ let waveNumber=1,waveTotal=0,waveSpawned=0,waveKilled=0;
 let waveState='intermission',waveTimer=3,waveSpawnDelay=0;
 let waveDisplayText='',waveDisplayTimer=0;
 function getWaveConfig(w){return{count:Math.min(2+w,10),aggrMin:Math.min(.2+(w-1)*.1,.8),skillMin:Math.min(.2+(w-1)*.1,.8),speedBonus:(w-1)*8,hpBonus:(w-1)*5}}
-function startWave(w){const wc=getWaveConfig(w);waveTotal=wc.count;waveSpawned=0;waveKilled=0;waveState='active';waveSpawnDelay=0;waveDisplayText=`WAVE ${w}`;waveDisplayTimer=3}
+function startWave(w){
+  const wc=getWaveConfig(w);waveTotal=wc.count;waveSpawned=0;waveKilled=0;waveState='active';waveSpawnDelay=0;
+  waveDisplayText=`WAVE ${w}`;bannerSub=w%10===0?'ARSENAL FORTRESS BOSS':w%8===0?'HEAVY GUNSHIP ASSAULT':w%6===0?'AWACS JAMMER RAID':w%5===0?'ACE INTERCEPT':w===4?'STEALTH DRONE SWARM':'';
+  waveDisplayTimer=3;
+  if(bannerSub&&gameStarted&&!paused)radioSay(`OVERLORD: Wave ${w} — ${bannerSub} inbound!`,6)}
 let sunDirection = new THREE.Vector3();
 let gForce = 1, screenShake = 0, hitFlash = 0, fovPulse = 0;
 let incomingThreat = false, threatPos = new THREE.Vector3();
@@ -1178,9 +1214,9 @@ const playing = () => gameStarted && !gameOver && !paused;
 // rate, and three held buttons. Whichever of the three moved the stick last has it, so there
 // is no mode to choose and an idle device changes nothing: with no mouse moved and no pad
 // plugged in, the keys fly exactly as they did before there was anything else.
-const ctl = { by: 'keys', pitch: 0, yaw: 0, roll: 0, throttle: 0, fire: false, lock: false, flare: false, lookX: 0, lookY: 0 };
+const ctl = { by: 'keys', pitch: 0, yaw: 0, roll: 0, throttle: 0, fire: false, lock: false, flare: false, special: false, wingman: false, lookX: 0, lookY: 0 };
 const keys = {};
-const gameKeys = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyF','KeyC','KeyV','KeyT','Tab']);
+const gameKeys = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyF','KeyC','KeyV','KeyT','KeyE','KeyQ','Tab']);
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
   // Only in flight: on the screens, Space, Tab and the arrows do what they do on any page.
@@ -1233,7 +1269,7 @@ window.addEventListener('wheel', e => { if (!playing() || !settings.mouse) retur
 // down, in pollPad, which runs every frame, paused or not; the sticks and the held ones are
 // read by readControls.
 const PAD_DEAD = .14, pad = { p: null, was: [], woke: false, blockFire: false };
-const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, START: 9, R3: 11, RIGHT: 15 };
+const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, START: 9, R3: 11, UP: 12, DOWN: 13, RIGHT: 15 };
 const padHeld = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.pressed || b.value > .5 : false; };
 const padValue = i => { const b = pad.p && pad.p.buttons[i]; return b ? b.value : 0; };
 // Past the dead zone, gentler near the middle than at the edge: small corrections and a full turn
@@ -4163,6 +4199,7 @@ const AIRCRAFT={
     tip:_v3(9.86,-.03,3.4),eye:_v3(0,1.672,-9.483),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:210*RAD,pitch:60.4*RAD,yaw:33*RAD,speed:450,missiles:12,flares:8,harm:1,
     lockTime:1.5,lockCone:0.85,lockRangeMul:1.0,radarRange:3000,mslBoost:410,mslLife:8,mslEnergy:1.15,mslTurn:1.0,mslDmg:50,mslCd:0.5,ripple:1,
+    ability:{id:'vector',name:'VECTOR',dur:8,cd:18,label:'[E] THRUST VECTOR'},
     accel:2.0,abAt:0.80,flareCd:0.60,gTol:6.0,stealth:1.0,engineTone:1.0,plumeTint:[1,1,1],hudColor:'#14f57c',mfdColor:'#4fb8a4',
     breaks:{wing:4.10,tip:5.31,clear:16,fin:1.87,tail:3.36,whole:['flaperon','rudder'],wreck:[6.4,13.2],
       losses:[[['flaperon','rudder','stab']],[['tip']],[['wing'],['fin']]],loose:['flaperon','rudder','stab','tip']}},
@@ -4172,6 +4209,7 @@ const AIRCRAFT={
     tip:_v3(14.52,.17,5.0),eye:_v3(0,1.407,-11.745),rail:_v3(2,-3.6,-2),camera:_v3(0,12.5,56),look:_v3(0,3.5,-32),
     roll:150*RAD,pitch:50*RAD,yaw:26*RAD,speed:500,missiles:16,flares:10,harm:.9,
     lockTime:1.75,lockCone:0.88,lockRangeMul:1.45,radarRange:4500,mslBoost:510,mslLife:10.5,mslEnergy:1.25,mslTurn:0.95,mslDmg:65,mslCd:0.35,ripple:2,
+    ability:{id:'salvo',name:'SALVO',dur:0,cd:16,label:'[E] 4x BVR SALVO'},
     accel:1.65,abAt:0.72,flareCd:0.45,gTol:5.5,stealth:0.92,engineTone:0.78,plumeTint:[1.18,0.92,0.70],hudColor:'#28f0d8',mfdColor:'#48c8e8',
     breaks:{wing:6.35,tip:8.05,whole:['elevator','elevon'],wreck:[7.2,15.2],
       losses:[[['elevator','elevon']],[['tip']],[['wing'],['elevon','elevator']]],loose:['elevator','elevon','tip']}},
@@ -4181,6 +4219,7 @@ const AIRCRAFT={
     tip:_v3(10.62,1.25,5.4),eye:_v3(0,1.305,-8.845),rail:_v3(1.6,-3.2,-2),camera:_v3(0,10.5,46),look:_v3(0,2.5,-32),
     roll:240*RAD,pitch:66*RAD,yaw:36*RAD,speed:470,missiles:8,flares:8,harm:1.25,
     lockTime:0.85,lockCone:0.74,lockRangeMul:0.95,radarRange:3000,mslBoost:430,mslLife:8.2,mslEnergy:1.70,mslTurn:1.38,mslDmg:55,mslCd:0.42,ripple:1,
+    ability:{id:'cloak',name:'CLOAK',dur:7,cd:20,label:'[E] ECM CLOAK'},
     accel:3.1,abAt:0.84,flareCd:0.55,gTol:7.5,stealth:0.76,engineTone:1.22,plumeTint:[0.68,0.94,1.42],hudColor:'#48ff9b',mfdColor:'#52e09b',
     breaks:{wing:4.55,tip:5.85,whole:['elevon','canard'],wreck:[6.3,12.4],
       losses:[[['elevon','canard']],[['tip']],[['wing'],['canard','elevon']]],loose:['elevon','canard','tip']}}
@@ -4218,7 +4257,9 @@ function takeAircraft(id){
 takeAircraft('f22');playerJet.position.copy(SPAWN_POS);playerJet.quaternion.copy(SPAWN_QUAT);scene.add(playerJet);
 const player={minSpeed:40,throttle:.3,velocity:new THREE.Vector3(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT),
   rollRate:0,pitchRate:0,yawRate:0,hp:MAX_PLAYER_HP,burner:0,gunSpin:0,gunPhase:0,gunRound:0,onGround:false,missileCooldown:0,missileAmmo:plane.missiles,
-  missileSide:1,fWasDown:false,flares:plane.flares,flareCooldown:0,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
+  missileSide:1,fWasDown:false,flares:plane.flares,flareCooldown:0,specialT:0,specialCd:0,specialWasDown:false,prevVelocity:new THREE.Vector3(),prevPosition:playerJet.position.clone()};
+let combo=0,comboTimer=0;
+const runStats={gunKills:0,mslKills:0,maxCombo:0,skillBonus:0,partsBroken:0};
 
 /* ═══════════════════ COCKPIT ═══════════════════ */
 // The inside of the aircraft, for the cockpit view: a scene of its own in the pilot's axes
@@ -5004,6 +5045,98 @@ function createRadarStation(){
     breaks:p=>[{name:'power',whole:[p.power],mark:burnt(-11,3.5,11,2)},{name:'dish',whole:[p.dish],mark:burnt(0,3.5,-8,2.6)},
       ...[1,-1].map(d=>{const n=d>0?'R':'L';return{name:'dome'+n,side:d,whole:[p['dome'+n]],mark:burnt(d*14,3.5,-2,2)}})]})}
 
+// 185 m Surfaced Ballistic Missile Submarine (Typhoon-class): twin hydro-black pressure hulls,
+// armored conning tower with spinning ESM mast, glowing red VLS launch hatches & stern X-rudder.
+function createSubmarine(){
+  const j=new THREE.Group(),hull=paint(0x1b2128,.62),deck=paint(0x283038,.74),boot=paint(0x5c2220,.78),trim=paint(0x454f5a,.58),dark=paint(0x11151a,.52);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  const wake=asEffect(new THREE.Mesh(_shipWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.35,64);wake.scale.set(.95,.95,.95);wake.userData.fx=true;j.add(wake);
+  // Broad twin-hull submarine body (184 m long, z = -92..+92).
+  add(loftFuselage([[-92,1.2,.8,0,2.2],[-82,7.4,4.2,-.4,2.6],[-62,11.6,5.8,0,2.8],[-10,12.4,6.4,0,2.8],[44,11.4,5.6,0,2.8],[74,6.8,3.6,-.2,2.4],[92,1.2,1.2,0,2.0]],24,true),hull,0,1.4,0);
+  box(boot,23.2,2.0,128,0,.2,-4);
+  box(deck,18.4,1.2,118,0,7.2,-6);
+  // Forward retractable dive planes & stern vertical/horizontal stabilizers.
+  for(const s of [-1,1]){box(trim,10.5,.9,4.8,s*12.5,2.2,-64);box(trim,11.5,.9,5.4,s*9.5,2.0,78)}
+  box(trim,1.2,11.5,9.5,0,5.2,82);
+  // Armored conning tower (sail) + glowing bridge slit + spinning ESM/periscope mast.
+  const sailParts=[box(hull,7.2,14.5,28,0,13.8,18),box(trim,8.0,1.2,26,0,21.2,18),box(trim,12,.9,3.8,0,15.5,12)];
+  apart('sail',...sailParts);
+  const slit=new THREE.Mesh(new THREE.BoxGeometry(7.6,1.3,6.5),bridgeGlowMat);slit.position.set(0,18.4,7.8);slit.userData.part='sail';j.add(slit);
+  const mast=new THREE.Group();mast.position.set(0,22.8,16);mast.userData={part:'sail',spinY:2.2};
+  mast.add(new THREE.Mesh(new THREE.CylinderGeometry(.55,.8,5.8,8),radarDarkMat));
+  const bar=new THREE.Mesh(new THREE.BoxGeometry(6.8,1.1,.8),radarLightMat);bar.position.y=3.2;mast.add(bar);j.add(mast);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(.85,8,6),beaconRedMat);bcn.position.set(0,27.0,16);bcn.userData.part='sail';j.add(bcn);
+  // Fore & midship ballistic missile VLS silo bays (2 rows of glowing red hatch rings).
+  const vf=[],va=[];
+  for(let r=0;r<4;r++)for(const s of [-1,1]){
+    const hF=add(new THREE.CylinderGeometry(2.1,2.3,1.6,10),dark,s*4.4,8.2,-52+r*9.5);vf.push(hF);
+    const lF=new THREE.Mesh(new THREE.CylinderGeometry(1.4,1.4,.4,10),droneEyeMat);lF.position.set(s*4.4,9.1,-52+r*9.5);lF.userData.part='vlsF';j.add(lF);
+    const hA=add(new THREE.CylinderGeometry(2.1,2.3,1.6,10),dark,s*4.4,8.2,-12+r*7.2);va.push(hA);
+    const lA=new THREE.Mesh(new THREE.CylinderGeometry(1.4,1.4,.4,10),droneEyeMat);lA.position.set(s*4.4,9.1,-12+r*7.2);lA.userData.part='vlsA';j.add(lA)}
+  apart('vlsF',...vf);apart('vlsA',...va);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['vlsF']],[['vlsA']],[['sail']]],loose:['vlsF','vlsA','sail'],big:['vlsF','vlsA','sail'],
+    breaks:p=>[{name:'vlsF',whole:[p.vlsF],mark:burnt(0,8,-38,2.8)},{name:'vlsA',whole:[p.vlsA],mark:burnt(0,8,-2,2.4)},{name:'sail',whole:[p.sail],mark:burnt(0,8,18,2.6)}]})}
+
+// Fast 88 m Stealth Guided-Missile Hydrofoil Corvette: faceted tumblehome hull, rapid bow cannon & VLS pods.
+function createCorvette(){
+  const j=new THREE.Group(),hull=paint(0x525e68,.62),deck=paint(0x2c3238,.82),trim=paint(0x74828e,.58),dark=paint(0x161b20,.52),boot=paint(0x6c2824,.76);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  const wake=asEffect(new THREE.Mesh(_shipWakeGeo,shipWakeMat),FX_CONTRAIL);wake.position.set(0,.35,34);wake.scale.set(.62,.62,.68);wake.userData.fx=true;j.add(wake);
+  const S=[[-44,.4,.2,9.2],[-34,4.2,1.6,8.4],[-16,7.4,5.4,7.6],[22,7.6,5.8,7.2],[42,6.4,4.6,7.0]];
+  add(loftSkin(S.map(([z,w,k,d])=>({z,ring:[[w,d],[-w,d],[-k,-4],[k,-4]].map(([x,y])=>new THREE.Vector3(x,y,0))})),{cap:true}),hull);
+  box(boot,13.6,1.6,56,0,.4,4);box(deck,12.2,.5,36,0,7.5,20);
+  // Faceted stealth bridge & spinning dome mast.
+  box(hull,10.6,7.4,24,0,11.0,-2);box(trim,8.4,4.4,14,0,16.4,-5);
+  const win=new THREE.Mesh(new THREE.BoxGeometry(8.8,1.3,8.2),bridgeGlowMat);win.position.set(0,17.2,-8.2);j.add(win);
+  const mParts=[add(new THREE.CylinderGeometry(.9,2.2,10,4),trim,0,22.5,2)];mParts[0].rotation.y=Math.PI/4;apart('mast',...mParts);
+  const rSpin=new THREE.Group();rSpin.position.set(0,26.8,2);rSpin.userData={part:'mast',spinY:2.8};
+  rSpin.add(new THREE.Mesh(new THREE.BoxGeometry(7.2,1.3,.8),radarLightMat));j.add(rSpin);
+  const bcn=new THREE.Mesh(new THREE.SphereGeometry(.75,8,6),beaconRedMat);bcn.position.set(0,29.0,2);bcn.userData.part='mast';j.add(bcn);
+  // Stealth bow rapid cannon + stern pop-up missile pods.
+  const gun=[add(new THREE.CylinderGeometry(2.0,2.8,3.2,6),trim,0,9.4,-27),add(new THREE.CylinderGeometry(.28,.36,8.2,8),dark,0,10.2,-33)];
+  gun[1].rotation.x=Math.PI/2-.16;apart('gun',...gun);
+  const vls=[box(trim,3.2,3.4,9.5,-3.6,9.5,26),box(trim,3.2,3.4,9.5,3.6,9.5,26)];vls[0].rotation.x=.38;vls[1].rotation.x=.38;apart('vls',...vls);
+  const burnt=(x,y,z,half)=>({at:_v3(x,y,z).divideScalar(SHIP_UNIT),half});
+  return finishCraft(j,1,{unit:SHIP_UNIT,skin:shipSkin,engines:[],
+    stages:[[],[['gun']],[['vls']],[['mast']]],loose:['gun','vls','mast'],big:['gun','vls','mast'],
+    breaks:p=>[{name:'gun',whole:[p.gun],mark:burnt(0,8.5,-27,1.4)},{name:'vls',whole:[p.vls],mark:burnt(0,8.5,26,1.8)},{name:'mast',whole:[p.mast],mark:burnt(0,18,2,1.6)}]})}
+
+// Heavy 4-Engine Airborne Attack Gunship (AC-130 style): high straight wings, 4 nacelles,
+// tall tail fin, glowing cockpit & heavy port-side autocannon broadside.
+function createGunship(){
+  const j=new THREE.Group(),body=paint(0x3a4046,.62),wing=paint(0x474f57,.60),trim=paint(0x282e34,.58),red=paint(0x9a2a22,.50);
+  const add=(g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);j.add(o);return o},box=(m,w,h,l,x,y,z)=>add(new THREE.BoxGeometry(w,h,l),m,x,y,z);
+  const apart=(name,...parts)=>{for(const p of parts)p.userData.apart=name};
+  // Heavy cargo/gunship fuselage (length ~58 m at scale 2.6).
+  add(loftFuselage([[-11.2,.25,.22,0,2.4],[-9.4,1.35,1.15,.08,2.6],[-6.8,1.85,1.65,.12,3.0],[4.8,1.85,1.62,.08,3.0],[8.2,1.15,1.02,.32,2.6],[11.0,.35,.32,.48,2.2]],22,true),body);
+  const glass=new THREE.Mesh(new THREE.BoxGeometry(2.3,.68,1.45),bridgeGlowMat);glass.position.set(0,.88,-8.0);j.add(glass);
+  const eoir=new THREE.Mesh(new THREE.SphereGeometry(.55,10,8),droneEyeMat);eoir.position.set(0,-1.45,-7.6);j.add(eoir);
+  // High-mounted wide tactical wings (span ~76 m at scale 2.6) + 4 under-wing nacelles.
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[1.6,-2.4,4.2,.10,0],[7.2,-1.9,3.5,.09,-.04],[13.8,-1.1,2.2,.08,-.08],[14.8,-.9,1.4,.07,-.10]],'x'),wing,0,1.45,0);w.scale.x=s;
+    const t=add(loftAerofoil([[.2,8.4,2.8,.08,0],[5.2,9.2,1.6,.07,0]],'x',12),wing,0,1.1,0);t.scale.x=s;t.userData.apart='stab'+(s>0?'R':'L');
+    for(const [k,ex] of [[0,4.8],[1,9.0]]){
+      add(loftFuselage([[-2.1,.46,.46,0,2.2],[-1.5,.56,.56,0,2.2],[1.4,.52,.52,0,2.2],[2.1,.34,.34,0,2.0]],14),trim,s*ex,.65,-1.5+k*.4);
+      const nz=buildNozzle(eGlowMat,eLinerMat,(s>0?2:0)+k);nz.position.set(s*ex,.65,.8+k*.4);nz.scale.setScalar(.55);j.add(nz)}}
+  // Tall single vertical tail fin with crimson command stripe.
+  const fin=add(loftAerofoil([[1.0,6.2,4.4,.075,0],[6.2,8.6,2.2,.06,0]],'y',12),body);fin.userData.apart='fin';
+  box(red,3.8,.12,1.2,0,1.95,-1.6);
+  // Port-side heavy broadside autocannon battery (twin heavy barrels + armored sponsor).
+  const g1=box(trim,.9,1.1,4.8,-2.1,-.45,1.2),g2=add(new THREE.CylinderGeometry(.18,.24,3.4,8),trim,-3.4,-.35,.2),g3=add(new THREE.CylinderGeometry(.14,.18,2.8,8),trim,-3.2,-.55,2.2);
+  g2.rotation.z=Math.PI/2+.22;g3.rotation.z=Math.PI/2+.22;apart('cannon',g1,g2,g3);
+  const engs=[[-4.8,.65,1.0],[-9.0,.65,1.4],[4.8,.65,1.0],[9.0,.65,1.4]].map(([x,y,z])=>_v3(x,y,z));
+  return finishCraft(j,2.6,{wreck:[-4.5,5.5],engines:engs,
+    stages:[[],[['cannon']],[['tip','stab']],[['wing','fin']]],
+    loose:['cannon','stab','tip'],big:['nose','tail','wingR','wingL','fin','cannon'],
+    breaks:p=>[...wingBreaks({wing:6.4,tip:10.6}),
+      {name:'fin',whole:[p.fin],mark:{at:_v3(0,1.3,8.0),half:1.1}},
+      {name:'cannon',side:-1,whole:[p.cannon],mark:{at:_v3(-1.8,-.4,1.2),half:1.0}},
+      ...[1,-1].map(d=>{const n=d>0?'R':'L';return{name:'stab'+n,side:d,whole:[p['stab'+n]],mark:{at:_v3(d*.9,1.1,9.6),half:.6}}})]})}
+
 // A shape is built and cut up the first time its type is wanted (readyCraft, before a flight), and each
 // craft flies a clone of it, which shares its geometry but wears a skin of its own to be scarred on.
 // A clone goes to the next of its type once the body it was in has left the scene.
@@ -5013,7 +5146,7 @@ const craftShapes={},craftHurts={},CRAFT={
   // The ace flies the fighter's airframe in black, with a gold fin and canards.
   ace:()=>createEnemyJet({body:[0x17191c,.42],wing:[0x1f2226,.42],accent:[0xd79a1e,.4]}),
   awacs:createAwacs,drone:createDrone,sam:createSamSite,rig:createSeaRig,cruiser:createCruiser,
-  arsenal:createArsenal,radar:createRadarStation};
+  arsenal:createArsenal,radar:createRadarStation,sub:createSubmarine,corvette:createCorvette,gunship:createGunship};
 const shapeOf=name=>craftShapes[name]||(craftShapes[name]=CRAFT[name]());
 // What the game moves is a group that stays the same object for the craft's life, because sounds,
 // missiles and the HUD hold it; the model in it is only lent. `hurt` is its damage.
@@ -5121,26 +5254,12 @@ const missionPropPool={carrier:null,buoys:[],ships:[],beams:[]};
 function clearMissionProps(){for(const p of missionProps)scene.remove(p.mesh);missionProps.length=0;activeCarrier=null;carrierRearmCd=0}
 function spawnMissionProps(kind){
   clearMissionProps();if(!kind)return;
-  if(kind==='buoys'||kind==='carrier'){
-    if(kind==='carrier'){
-      const p=findSea(playerJet.position.x+_fwd.x*900,playerJet.position.z+_fwd.z*900,450,4200)||findSea(0,0,500);
-      if(p){const m=missionPropPool.carrier||(missionPropPool.carrier=createCarrier());placeShip(m,p);scene.add(m);
-        activeCarrier={mesh:m,name:'VANGUARD'};missionProps.push({kind:'carrier',mesh:m,phase:0})}}
-    for(let i=0;i<6;i++){const a=(i/6)*Math.PI*2+.4,d=1200+i*420;
-      const p=findSea(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,2400);
-      if(!p)continue;const m=missionPropPool.buoys[i]||(missionPropPool.buoys[i]=createChannelBuoy(i%2===0));
-      m.position.set(p.x,WATER_LEVEL,p.z);m.rotation.set(0,0,0);scene.add(m);
-      missionProps.push({kind:'buoy',mesh:m,phase:i*1.1})}}
-  else if(kind==='convoy'&&mission&&mission.ally){
-    const ap=mission.ally.mesh.position,aq=mission.ally.mesh.quaternion;let si=0;
-    for(const [sx,sz] of [[-260,310],[280,390]]){
-      const off=new THREE.Vector3(sx,0,sz).applyQuaternion(aq).add(ap);
-      const p=openSea(off.x,off.z,140)?off:findSea(off.x,off.z,180,1800);if(!p)continue;
-      const m=missionPropPool.ships[si]||(missionPropPool.ships[si]=createSupplyShip());si++;
-      m.position.set(p.x,WATER_LEVEL,p.z);m.quaternion.copy(aq);scene.add(m);
-      missionProps.push({kind:'ship',mesh:m,phase:sx*.01})}}
-  else if(kind==='searchlights'){
-    let bi=0;
+  const addBuoys=()=>{for(let i=0;i<6;i++){const a=(i/6)*Math.PI*2+.4,d=1200+i*420;
+    const p=findSea(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,2400);
+    if(!p)continue;const m=missionPropPool.buoys[i]||(missionPropPool.buoys[i]=createChannelBuoy(i%2===0));
+    m.position.set(p.x,WATER_LEVEL,p.z);m.rotation.set(0,0,0);scene.add(m);
+    missionProps.push({kind:'buoy',mesh:m,phase:i*1.1})}};
+  const addBeams=()=>{let bi=0;
     for(let i=0;i<5;i++){const a=(i/5)*Math.PI*2+.3,d=1500+(i%2)*900;
       const p=findLand(playerJet.position.x+Math.cos(a)*d,playerJet.position.z+Math.sin(a)*d,0,3600);
       if(!p)continue;
@@ -5152,7 +5271,24 @@ function spawnMissionProps(kind){
         const beam=asEffect(new THREE.Mesh(_beamGeo,searchBeamMat));pivot.add(beam);g.add(pivot);
         entry=missionPropPool.beams[bi]={mesh:g,pivot}}
       bi++;entry.mesh.position.set(p.x,p.y+2,p.z);scene.add(entry.mesh);
-      missionProps.push({kind:'beam',mesh:entry.mesh,pivot:entry.pivot,phase:i*1.35,speed:.28+(i%3)*.11})}}
+      missionProps.push({kind:'beam',mesh:entry.mesh,pivot:entry.pivot,phase:i*1.35,speed:.28+(i%3)*.11})}};
+  const addEscorts=(ap,aq)=>{let si=0;
+    for(const [sx,sz] of [[-290,310],[310,390]]){
+      const off=new THREE.Vector3(sx,0,sz).applyQuaternion(aq).add(ap);
+      const p=openSea(off.x,off.z,140)?off:findSea(off.x,off.z,180,1800);if(!p)continue;
+      const m=missionPropPool.ships[si]||(missionPropPool.ships[si]=createSupplyShip());si++;
+      m.position.set(p.x,WATER_LEVEL,p.z);m.quaternion.copy(aq);scene.add(m);
+      missionProps.push({kind:'ship',mesh:m,phase:sx*.01})}};
+  if(kind==='buoys'||kind==='carrier'||kind==='fleet'||kind==='oilfield'){
+    if(kind==='carrier'||kind==='fleet'){
+      const p=findSea(playerJet.position.x+_fwd.x*900,playerJet.position.z+_fwd.z*900,450,4200)||findSea(0,0,500);
+      if(p){const m=missionPropPool.carrier||(missionPropPool.carrier=createCarrier());placeShip(m,p);scene.add(m);
+        activeCarrier={mesh:m,name:'VANGUARD'};missionProps.push({kind:'carrier',mesh:m,phase:0});
+        if(kind==='fleet')addEscorts(m.position,m.quaternion)}}
+    addBuoys()}
+  else if(kind==='convoy'&&mission&&mission.ally)addEscorts(mission.ally.mesh.position,mission.ally.mesh.quaternion);
+  else if(kind==='searchlights')addBeams();
+  else if(kind==='fortress'){addBeams();addBuoys()}
 }
 const CARRIER_DECK_Y=22.6,_cP0=new THREE.Vector3(),_cP1=new THREE.Vector3(),_cA0=new THREE.Vector3(),_cA1=new THREE.Vector3();
 const CARRIER_BOXES=[
@@ -5892,7 +6028,18 @@ const ENEMY_TYPES={
     volumes:[
       {foil:[12.2,34.6,-16.6,27.4,-2.7,30.5,-3.5,3.8],side:1},{foil:[12.2,34.6,-16.6,27.4,-2.7,30.5,-3.5,3.8],side:-1},
       {foil:[34.5,55.44,-2.7,30.5,11.1,34.5,-3.2,3.6],side:1,part:'wingR'},{foil:[34.5,55.44,-2.7,30.5,11.1,34.5,-3.2,3.6],side:-1,part:'wingL'},
-      {foil:[55.44,81.5,11.1,34.5,28.8,38.9,-3.0,5.2],side:1,part:'tipR',parent:'wingR'},{foil:[55.44,81.5,11.1,34.5,28.8,38.9,-3.0,5.2],side:-1,part:'tipL',parent:'wingL'}]}};
+      {foil:[55.44,81.5,11.1,34.5,28.8,38.9,-3.0,5.2],side:1,part:'tipR',parent:'wingR'},{foil:[55.44,81.5,11.1,34.5,28.8,38.9,-3.0,5.2],side:-1,part:'tipL',parent:'wingL'}]},
+  // 185 m Surfaced Ballistic Missile Submarine: slow stealthy sea giant with high-altitude vertical-launch SAM salvos.
+  sub:{name:'SUB',craft:'sub',hp:275,speed:0,skill:0,turn:0,roll:0,worth:11,hit:20,half:82,blast:40,flares:0,big:true,ship:true,mark:true,tall:22,rad:16,act:actSub,
+    volumes:[{box:[0,15.5,18,5.5,8.5,15],part:'sail'}]},
+  // Fast 88 m Stealth Guided-Missile Corvette: sprints across open water at 36 m/s with rapid bow CIWS and agile SAMs.
+  corvette:{name:'CORVETTE',craft:'corvette',hp:115,speed:0,skill:0,turn:0,roll:0,worth:6,hit:18,half:40,blast:30,flares:0,big:true,ship:true,mark:true,tall:26,rad:14,act:sailCorvette},
+  // Heavy 4-engine airborne attack gunship: orbits medium altitude firing heavy port-side autocannon broadsides.
+  gunship:{name:'GUNSHIP',craft:'gunship',hp:175,speed:0,skill:.35,turn:.20,roll:.20,worth:8,hit:20,half:28,blast:36,flares:5,big:true,orbit:true,mark:true,act:flyGunship,
+    volumes:[
+      {foil:[4.2,16.64,-6.24,4.68,-5.1,4.2,1.6,5.4],side:1},{foil:[4.2,16.64,-6.24,4.68,-5.1,4.2,1.6,5.4],side:-1},
+      {foil:[16.64,27.56,-5.1,4.2,-3.8,3.5,1.6,5.2],side:1,part:'wingR'},{foil:[16.64,27.56,-5.1,4.2,-3.8,3.5,1.6,5.2],side:-1,part:'wingL'},
+      {foil:[27.56,38.5,-3.8,3.5,-2.3,1.3,1.6,5.0],side:1,part:'tipR',parent:'wingR'},{foil:[27.56,38.5,-3.8,3.5,-2.3,1.3,1.6,5.0],side:-1,part:'tipL',parent:'wingL'}]}};
 const _hitF=new THREE.Vector3(),_hitP=new THREE.Vector3(),_hitA=new THREE.Vector3(),_hitB=new THREE.Vector3(),
   _hitQ=new THREE.Quaternion(),_hitL0=new THREE.Vector3(),_hitL1=new THREE.Vector3(),_hitVa=new THREE.Vector3(),_hitVb=new THREE.Vector3(),_hitU=new THREE.Vector3();
 // Swept segment (p0 -> p1) vs axis-aligned box [cx +/- hx, cy +/- hy, cz +/- hz]; earliest t in [0, 1] or -1.
@@ -6021,8 +6168,14 @@ function spawnEnemy(wc,kind='fighter',at=null){if(enemies.length>=MAX_ENEMIES)re
     passSide:Math.random()>.5?1:-1,repositionForward:850,repositionLateral:250,repositionHeight:100};
   scene.add(m);enemies.push(e);if(!type.ship&&!type.ground&&!type.raid)layApproach(e);return e;
 }
-// The mix in the endless waves: drones from wave 2, interceptors in every third, an ace leading every fifth wave.
-function waveKind(w,i){return w%5===0&&i===0?'ace':w>=3&&i===1?'drone':w>=2&&i%3===2?'interceptor':'fighter'}
+// The mix in endless survival waves: escalating tactical formations, AWACS jammers, gunships, aces & Arsenal bosses.
+function waveKind(w,i){
+  if(w%10===0&&i===0)return 'arsenal';
+  if(w%8===0&&i===0)return 'gunship';
+  if(w%6===0&&i===0)return 'awacs';
+  if(w%5===0&&i===0)return 'ace';
+  if(w===4&&i%2===0)return 'drone';
+  return w>=3&&i===1?'drone':w>=2&&i%3===2?'interceptor':'fighter'}
 
 /* ═══════════════════ VFX ═══════════════════ */
 const _fwd = new THREE.Vector3();
@@ -6090,7 +6243,7 @@ function killNoteY(i,ratio,y){return y-i*46+(1-ratio)*-20}
 // Its two lines are made and measured once, here, not each frame: the score line's strings and
 // widths for drawing, and each line's half-width, ascent and descent for the direction
 // indicators to keep off it (a rectangle each, so an arc can pass beside the shorter line).
-function addKillNotification(sv,missiles,type){const sc=`+${sv}`,text=type&&type!==ENEMY_TYPES.fighter?`${type.name} DESTROYED`:'ENEMY DESTROYED',ms=missiles>0?`+${missiles} MSL`:'RACK FULL';
+function addKillNotification(sv,missiles,type,streak=1,tag=''){const sc=`+${sv}`+(streak>1?` x${streak}`:'')+(tag?` · ${tag}`:''),text=type&&type!==ENEMY_TYPES.fighter?`${type.name} DESTROYED`:'ENEMY DESTROYED',ms=missiles>0?`+${missiles} MSL`:'RACK FULL';
   hud.save();hud.font=HFB[22];const m1=hud.measureText(text);
   hud.font=HFB[16];const m0=hud.measureText(sc+'   '),scW=m0.width,m2=hud.measureText(ms),msW=m2.width;hud.restore();
   killNotifications.push({text,score:sv,missiles,timer:2.5,maxTimer:2.5,sc,ms,scW,msW,
@@ -6389,22 +6542,112 @@ function readControls(dt){
   ctl.throttle=k('KeyW')-k('KeyS')+padValue(PAD.RT)-padValue(PAD.LT);
   if(mouse.wheel){player.throttle=THREE.MathUtils.clamp(player.throttle+mouse.wheel*.06,0,1);mouse.wheel=0}
   ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A));ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X);ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B);
+  ctl.special=!!keys['KeyE']||padHeld(PAD.UP);ctl.wingman=!!keys['KeyQ']||padHeld(PAD.DOWN);
   ctl.lookX=padAxis(2);ctl.lookY=padAxis(3);
 }
+const playerStealth=()=>plane.stealth*(player.specialT>0&&plane.ability&&plane.ability.id==='cloak'?.36:1);
+function triggerSpecial(){
+  const ab=plane.ability;if(!ab||player.specialCd>0||player.specialT>0)return;
+  _fwd.set(0,0,-1).applyQuaternion(playerJet.quaternion);
+  if(ab.id==='vector'){
+    player.specialT=ab.dur;player.specialCd=ab.cd+ab.dur;fovPulse=Math.max(fovPulse,.22);snd.abilityCue('vector');
+    radioSay('F-22: 2D Thrust-Vectoring Overdrive engaged — full turn authority!',4.5)}
+  else if(ab.id==='cloak'){
+    player.specialT=ab.dur;player.specialCd=ab.cd+ab.dur;snd.abilityCue('cloak');
+    let broke=0;for(const m of missilePool)if(m.userData.active&&m.userData.isEnemy&&m.userData.tracking&&m.userData.target&&m.userData.target.mesh===playerJet){m.userData.tracking=false;broke++}
+    radioSay(broke?'F-47: ECM Cloak active — incoming missile locks severed!':'F-47: ECM Cloak active — radar cross-section minimized.',4.5)}
+  else if(ab.id==='salvo'){
+    if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2;return}
+    const cands=[];
+    for(const e of enemies){if(!e.alive)continue;_tmpV1.subVectors(e.mesh.position,playerJet.position);const d=_tmpV1.length();
+      if(d<1e-4||d>4500)continue;if(_tmpV1.dot(_fwd)/d>.20)cands.push([d,e])}
+    if(!cands.length){snd.rackEmpty();return}
+    cands.sort((a,b)=>a[0]-b[0]);
+    const n=Math.min(4,cands.length,player.missileAmmo);
+    player.specialCd=ab.cd;snd.abilityCue('salvo');
+    radioSay(`J-36: Multi-lock BVR salvo away — ${n} targets engaged!`,4.5);
+    for(let k=0;k<n;k++){const tgt=cands[k][1];
+      later(k*.12,()=>{if(gameOver||!tgt.alive||player.missileAmmo<=0)return;
+        const s=player.missileSide,f=new THREE.Vector3(0,0,-1).applyQuaternion(playerJet.quaternion);
+        const p=new THREE.Vector3(s*plane.rail.x,plane.rail.y,plane.rail.z).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+        if(spawnMissile(p,f,player.velocity,tgt,false,s)){player.missileSide*=-1;player.missileAmmo--;
+          if(player.missileAmmo<=0){snd.rackEmpty();rackEmptyFlash=2}}})}}
+}
+// Allied F-22 Wingman VIPER-2: flies starboard echelon in standby; fires a 2-missile salvo on player [Q] command.
+const wingman={mesh:null,vel:new THREE.Vector3(),cd:0,attackT:0,target:null,active:false,wasDown:false};
+const _wmGoal=new THREE.Vector3(),_wmDir=new THREE.Vector3(),_wmQ=new THREE.Quaternion(),_wmM=new THREE.Matrix4();
+function ensureWingmanMesh(){
+  if(wingman.mesh)return wingman.mesh;
+  const g=new THREE.Group();
+  const body=new THREE.MeshStandardMaterial({color:0x58728a,roughness:.52,metalness:.30,flatShading:true});
+  const wing=new THREE.MeshStandardMaterial({color:0x6e8ba4,roughness:.54,metalness:.26,flatShading:true});
+  const dark=new THREE.MeshStandardMaterial({color:0x1b232c,roughness:.42,metalness:.40});
+  const cyan=new THREE.MeshBasicMaterial({color:0x4ce6ff,fog:false});
+  const add=(geo,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};
+  add(loftFuselage([[-9.2,.18,.14,0,2.2],[-6.8,1.25,.65,.08,2.6],[-1.2,1.95,.82,.10,2.8],[6.2,1.82,.72,.04,2.8],[9.0,1.25,.48,0,2.4]],16,true),body);
+  add(new THREE.BoxGeometry(1.15,.65,3.2),dark,0,.85,-3.6);
+  for(const s of [-1,1]){
+    const w=add(loftAerofoil([[1.4,-1.8,5.4,.055,0],[6.6,1.6,1.8,.045,-.04]],'x'),wing);w.scale.x=s;
+    const t=add(loftAerofoil([[1.1,5.2,2.6,.05,0],[4.1,6.8,1.1,.04,0]],'x',10),wing);t.scale.x=s;
+    const f=add(loftAerofoil([[0,4.8,3.2,.05,0],[2.8,6.6,1.3,.04,0]],'y',10),body,s*1.25,.5,0);f.rotation.z=s*-.38;
+    const l=add(new THREE.SphereGeometry(.26,6,6),cyan,s*6.6,.1,2.2);l.userData.fx=true;
+    const nz=add(new THREE.CylinderGeometry(.32,.42,.9,8),cyan,s*.68,0,9.3);nz.rotation.x=Math.PI/2;nz.userData.fx=true}
+  g.scale.setScalar(1.35);wingman.mesh=g;return g}
+function spawnWingman(){
+  const m=ensureWingmanMesh();
+  _wmGoal.set(44,7,26).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+  m.position.copy(_wmGoal);m.quaternion.copy(playerJet.quaternion);wingman.vel.copy(player.velocity);
+  wingman.cd=0;wingman.attackT=0;wingman.target=null;wingman.active=true;wingman.wasDown=false;
+  if(!m.parent)scene.add(m)}
+function clearWingman(){if(wingman.mesh&&wingman.mesh.parent)scene.remove(wingman.mesh);wingman.active=false;wingman.target=null;wingman.attackT=0;wingman.cd=0}
+function orderWingman(){
+  if(!wingman.active||wingman.cd>0)return;
+  const tgt=pickedTarget()||lockTarget||findNearestEnemy();
+  if(!tgt||!tgt.alive){snd.rackEmpty();return}
+  wingman.cd=18;wingman.attackT=4.5;wingman.target=tgt;snd.abilityCue('wingman');
+  radioSay(`VIPER-2: Copy! Fox Two on your ${tgt.type.name.toLowerCase()}!`,5);
+  for(const [delay,side] of [[0,1],[.35,-1]]){
+    later(delay,()=>{if(gameOver||!wingman.active||!tgt.alive)return;
+      const wp=wingman.mesh.position,dir=new THREE.Vector3().subVectors(tgt.mesh.position,wp).normalize();
+      const rail=new THREE.Vector3(side*3.2,-1.2,-2).applyQuaternion(wingman.mesh.quaternion).add(wp);
+      spawnMissile(rail,dir,wingman.vel,tgt,false,side)})}}
+function updateWingman(dt){
+  if(!wingman.active||!wingman.mesh)return;
+  if(wingman.cd>0)wingman.cd=Math.max(0,wingman.cd-dt);
+  if(wingman.attackT>0)wingman.attackT=Math.max(0,wingman.attackT-dt);
+  const m=wingman.mesh;
+  if(wingman.attackT>0&&wingman.target&&wingman.target.alive){
+    _wmGoal.copy(wingman.target.mesh.position).sub(m.position).normalize().multiplyScalar(220).add(playerJet.position);
+    _wmGoal.x+=95;_wmGoal.y=Math.max(_wmGoal.y,getGroundHeight(_wmGoal.x,_wmGoal.z)+70)
+  }else{
+    _wmGoal.set(44+Math.sin(gameTime*.8)*4,7+Math.cos(gameTime*1.1)*2.5,26+Math.sin(gameTime*.6)*3).applyQuaternion(playerJet.quaternion).add(playerJet.position);
+    _wmGoal.y=Math.max(_wmGoal.y,getGroundHeight(_wmGoal.x,_wmGoal.z)+24)}
+  const prevX=m.position.x,prevY=m.position.y,prevZ=m.position.z;
+  m.position.lerp(_wmGoal,smoothT(wingman.attackT>0?2.6:4.2,dt));
+  if(dt>1e-4)wingman.vel.set((m.position.x-prevX)/dt,(m.position.y-prevY)/dt,(m.position.z-prevZ)/dt);
+  if(wingman.attackT>0&&wingman.target&&wingman.target.alive){
+    _wmM.lookAt(m.position,wingman.target.mesh.position,_axisY);_wmQ.setFromRotationMatrix(_wmM);
+    m.quaternion.slerp(_wmQ,smoothT(5,dt))
+  }else m.quaternion.slerp(playerJet.quaternion,smoothT(5.5,dt))}
 function updatePlayer(dt){
   player.prevPosition.copy(playerJet.position);player.prevVelocity.copy(player.velocity);
   readControls(dt);
+  if(player.specialT>0)player.specialT=Math.max(0,player.specialT-dt);
+  if(player.specialCd>0)player.specialCd=Math.max(0,player.specialCd-dt);
+  if(ctl.special&&!player.specialWasDown)triggerSpecial();player.specialWasDown=ctl.special;
+  if(ctl.wingman&&!wingman.wasDown)orderWingman();wingman.wasDown=ctl.wingman;
+  const vecOn=player.specialT>0&&plane.ability&&plane.ability.id==='vector';
   if(ctl.throttle)player.throttle=THREE.MathUtils.clamp(player.throttle+THREE.MathUtils.clamp(ctl.throttle,-1,1)*dt*.5,0,1);
-  const speed=commandedSpeed();
+  const speed=commandedSpeed()*(vecOn?1.08:1);
 
   // Pitch, yaw and roll. Each rate approaches the stick's share of its full rate, and the turn is
   // integrated exactly over the step, so it responds the same at any frame rate: a roll of 90
   // degrees from wings level in 0.5 s. (Roll used to add 6.5 rad/s^2 and decay 7% a frame: 82 deg/s
   // at 60 fps, 80 at 30, and 1.3 s to 90 degrees, which made every gun solution late.)
-  const hurt=player.hp<20;
-  const pitchStep=axisStep(player.pitchRate,ctl.pitch*plane.pitch*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
-  const yawStep=axisStep(player.yawRate,ctl.yaw*plane.yaw,STICK_RESPONSE,dt);player.yawRate=_axisRate;
-  const rollStep=axisStep(player.rollRate,ctl.roll*plane.roll*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
+  const hurt=player.hp<20,vecMul=vecOn?1.35:1;
+  const pitchStep=axisStep(player.pitchRate,ctl.pitch*plane.pitch*vecMul*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
+  const yawStep=axisStep(player.yawRate,ctl.yaw*plane.yaw*vecMul,STICK_RESPONSE,dt);player.yawRate=_axisRate;
+  const rollStep=axisStep(player.rollRate,ctl.roll*plane.roll*vecMul*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
   _qR.setFromAxisAngle(_axisZ,rollStep);
   _qP.setFromAxisAngle(_axisX,pitchStep);
   _qY.setFromAxisAngle(_axisY,yawStep);
@@ -6508,8 +6751,8 @@ function updatePlayer(dt){
     if(best)seekSignal=.15+.85*(.6*(bestD-cone)/(1-cone)+.4*(1-best.mesh.position.distanceTo(playerJet.position)/lockRange(best)));
     else seekSignal=0;
     if(best){if(lockTarget!==best){lockTarget=best;lockProgress=0}
-      const awacsJam=awacsActive()?1.22:1;
-      lockProgress=Math.min(lockProgress+dt/(plane.lockTime*awacsJam),maxLockProgress)}
+      const awacsJam=awacsActive()?1.22:1,cloakMul=player.specialT>0&&plane.ability&&plane.ability.id==='cloak'?.65:1;
+      lockProgress=Math.min(lockProgress+dt/(plane.lockTime*awacsJam*cloakMul),maxLockProgress)}
     else{lockTarget=null;lockProgress=0}
     if(lockTarget&&lockProgress>=1&&player.missileCooldown<=0){
       const launchSide=player.missileSide,tgtLocked=lockTarget;
@@ -6735,7 +6978,45 @@ const MISSIONS=[
       {say:'BLIND THE NIGHT RADAR & SAM GRID',level:3,foes:{radar:1,sam:1,drone:2,fighter:1},radio:'OVERLORD: Searchlights up — destroy their ridge radar and SAM site.'},
       {say:'DOWN BLACK ONE & THE AWACS',level:4,foes:{awacs:1,ace:1,interceptor:2},radio:'OVERLORD: Black One on scope with AWACS support. Watch your six!'},
       {say:'BRING DOWN THE ARSENAL FORTRESS',level:4,foes:{arsenal:1,drone:3},radio:'OVERLORD: Massive 165m flying-wing Arsenal ship inbound! Tear it apart!'},
-      {say:'DEFEAT BLACK SQUADRON & FLAGSHIP',level:5,foes:{ace:3,cruiser:1},radio:'BLACK ONE: All flights out. Just you, our flagship, and us in the dark.'}]}];
+      {say:'DEFEAT BLACK SQUADRON & FLAGSHIP',level:5,foes:{ace:3,cruiser:1},radio:'BLACK ONE: All flights out. Just you, our flagship, and us in the dark.'}]},
+  // ACT II: IRON HORIZON (Missions 7-12)
+  {id:'iron',act:1,time:'dawn',name:'IRON TIDE',setpiece:'fleet',
+    brief:'Launch from Task Force Vanguard to hunt fast stealth missile corvettes, a surfaced ballistic submarine, and fast CAP.',par:360,
+    phases:[
+      {say:'SINK THE STEALTH CORVETTE WOLFPACK',level:3,foes:{corvette:2,fighter:2},radio:'VANGUARD: Fast stealth corvettes racing through the channel! Intercept!'},
+      {say:'DESTROY THE BALLISTIC SUBMARINE',level:3,foes:{sub:1,corvette:1,interceptor:2},radio:'OVERLORD: Typhoon-class ballistic sub surfaced! Wreck her VLS bays!'},
+      {say:'CLEAR THE REINFORCEMENT FLIGHT',level:4,foes:{sub:1,drone:2,interceptor:2},radio:'OVERLORD: Second sub breaking surface with drone cover — sink her fast.'}]},
+  {id:'depths',act:1,time:'morning',name:'SILENT DEPTHS',ally:'RESOLUTE',setpiece:'convoy',
+    brief:'Escort frigate Resolute through submarine-infested waters while bombers, drones, and ballistic subs strike from every bearing.',par:420,
+    phases:[
+      {say:'STOP THE VANGUARD BOMBER RAID',level:3,foes:{bomber:3,corvette:1},radio:'RESOLUTE: Three bombers inbound and a fast missile boat on our flank!'},
+      {say:'SINK THE BALLISTIC SUB & ESCORT',level:3,foes:{sub:1,bomber:2,drone:2},radio:'OVERLORD: Ballistic submarine surfaced near the convoy — take out her silos!'},
+      {say:'HOLD THE FINAL SUB & BOMBER WAVE',level:4,foes:{sub:1,bomber:2,interceptor:2},radio:'RESOLUTE: Final strike wave closing from all sides — hold the line!'}]},
+  {id:'canyon',act:1,time:'noon',name:'CANYON THUNDER',setpiece:'oilfield',
+    brief:'Daylight SEAD raid across the islands: blind interlocking radars and SAMs, down orbiting heavy gunships, and burn the oil rig.',par:420,
+    phases:[
+      {say:'SUPPRESS THE RADAR & SAM NETWORK',level:3,foes:{radar:1,sam:2,fighter:2},radio:'OVERLORD: Interlocking SAMs and ridge radar — hug the valleys and strike!'},
+      {say:'DOWN THE HEAVY ATTACK GUNSHIPS',level:4,foes:{gunship:2,drone:2},radio:'OVERLORD: Twin heavy gunships orbiting with side autocannons — watch their broadside!'},
+      {say:'DESTROY THE RIG & GUNSHIP COVER',level:4,foes:{rig:1,gunship:1,interceptor:2},radio:'OVERLORD: Last fuel fortress guarded by a gunship and fast movers. Burn it down.'}]},
+  {id:'crimson',act:1,time:'golden',name:'CRIMSON HORIZON',setpiece:'carrier',
+    brief:'Golden-hour fleet battle: fast corvettes, heavy gunships, AWACS jamming, an Ace, and an Arsenal Fortress paired with an Aegis Cruiser.',par:480,
+    phases:[
+      {say:'BREAK THE CORVETTE & GUNSHIP SCREEN',level:4,foes:{corvette:2,gunship:1,fighter:2},radio:'VANGUARD: Fast missile boats and an orbiting gunship dead ahead. Deck is open for rearm.'},
+      {say:'KILL THE AWACS & ACE ESCORT',level:4,foes:{awacs:1,ace:1,interceptor:2},radio:'OVERLORD: Hostile AWACS jamming your radar with an Ace flying top cover!'},
+      {say:'DESTROY THE ARSENAL & FLAGSHIP',level:5,foes:{arsenal:1,cruiser:1,drone:2},radio:'OVERLORD: Aerial Fortress and Aegis Cruiser converging — maximum ordnance!'}]},
+  {id:'eclipse',act:1,time:'dusk',name:'ECLIPSE',ally:'RESOLUTE',setpiece:'convoy',
+    brief:'All-out twilight defense of Task Force Resolute against bombers, heavy gunships, stealth corvettes, AWACS, and a ballistic sub.',par:480,
+    phases:[
+      {say:'INTERCEPT THE DUSK BOMBER STREAM',level:4,foes:{bomber:3,gunship:1},radio:'RESOLUTE: Dusk raid! Three bombers with a heavy gunship right behind them!'},
+      {say:'SILENCE THE AWACS & CORVETTES',level:4,foes:{awacs:1,corvette:2,bomber:2},radio:'OVERLORD: Enemy AWACS masking missile boats — blow off her dome first!'},
+      {say:'SINK THE SUB & FINAL ASSAULT',level:5,foes:{sub:1,bomber:2,ace:1,drone:2},radio:'RESOLUTE: Ballistic sub surfaced and an Ace leading their last bombers!'}]},
+  {id:'valkyrie',act:1,time:'night',name:'OPERATION VALKYRIE',setpiece:'fortress',
+    brief:'The night grand finale: smash the radar citadel, sink twin ballistic subs, break the flagship Aces, and bring down TWIN Arsenal Fortresses.',par:600,
+    phases:[
+      {say:'BREACH THE NIGHT CITADEL PERIMETER',level:4,foes:{radar:1,sam:1,corvette:2,drone:2},radio:'OVERLORD: Welcome to Operation Valkyrie. Blind their citadel grid under the lights.'},
+      {say:'SINK THE TWIN BALLISTIC SUBS',level:4,foes:{sub:2,gunship:1,interceptor:2},radio:'OVERLORD: Two ballistic submarines surfaced with gunship cover! Hit those VLS bays!'},
+      {say:'DESTROY THE FLAGSHIP & BLACK ACES',level:5,foes:{cruiser:1,awacs:1,ace:2},radio:'BLACK ONE: You made it to the inner ring. Let\'s see how you fly in the dark.'},
+      {say:'BRING DOWN TWIN ARSENAL FORTRESSES',level:5,foes:{arsenal:2,ace:1,drone:2},radio:'OVERLORD: Two 165m Arsenal Fortresses airborne! This ends the war — give them everything!'}]}];
 // The hour a flight is at: the one chosen on the screens, or the mission's own; the waves take the
 // next one round each time they are flown.
 let survivals=0;
@@ -6743,9 +7024,10 @@ if(settings.time!=='auto'&&!Object.hasOwn(TIMES,settings.time))settings.time='au
 function hourFor(i){return settings.time!=='auto'?settings.time:i>=0?MISSIONS[i].time:Object.keys(TIMES)[(survivals+1)%Object.keys(TIMES).length]}
 // Which the next launch flies: an index into MISSIONS, or -1 for the endless waves.
 let selected=0,mission=null,endKind='dead';
-const PROGRESS_KEY='skystrike.progress',progress={medals:{},best:0,wave:0};
+const PROGRESS_KEY='skystrike.progress',progress={medals:{},best:0,wave:0,careerKills:0,bestStreak:0,jetMedals:{}};
 try{const s=JSON.parse(localStorage.getItem(PROGRESS_KEY));if(s){if(s.medals&&typeof s.medals==='object')for(const m of MISSIONS)if(s.medals[m.id]>=1&&s.medals[m.id]<=3)progress.medals[m.id]=Math.floor(s.medals[m.id]);
-  for(const k of ['best','wave'])if(Number.isFinite(s[k]))progress[k]=s[k]}}catch{}
+  if(s.jetMedals&&typeof s.jetMedals==='object')for(const [k,v] of Object.entries(s.jetMedals))if(v>=1&&v<=3)progress.jetMedals[k]=Math.floor(v);
+  for(const k of ['best','wave','careerKills','bestStreak'])if(Number.isFinite(s[k]))progress[k]=s[k]}}catch{}
 function saveProgress(){try{localStorage.setItem(PROGRESS_KEY,JSON.stringify(progress))}catch{}}
 // The next one to fly: the first without a medal, and the waves once all have one.
 function nextMission(){return MISSIONS.findIndex(m=>!progress.medals[m.id])}
@@ -6796,7 +7078,8 @@ function nextPhase(){
   for(const kind in ph.foes)for(let i=0;i<ph.foes[kind];i++){let at=null;const type=ENEMY_TYPES[kind];
     if(type.raid)at=from.clone().addScaledVector(dir,BOMBER_FROM+k%2*160).addScaledVector(across,(k++-(raiders-1)/2)*330).setY(1000+Math.random()*250);
     else if(type.ground){at=findLand(playerJet.position.x+_fwd.x*2600,playerJet.position.z+_fwd.z*2600,900,6500,taken);taken.push(at)}
-    else if(type.boss)at=from.clone().addScaledVector(dir,4000).addScaledVector(across,(i-.5)*400).setY(1580);
+    else if(type.boss)at=from.clone().addScaledVector(dir,4000+i*900).addScaledVector(across,(i-.5)*1100).setY(1580+i*220);
+    else if(type.orbit)at=from.clone().addScaledVector(dir,3200+i*500).addScaledVector(across,(i-.5)*900).setY(1150+i*180);
     else if(type.ecm)at=from.clone().addScaledVector(dir,3600).addScaledVector(across,(i-.5)*800).setY(1850);
     else if(type.ship){const off=taken.length*700;
       at=findSea(playerJet.position.x+_fwd.x*(4200+off)+across.x*(i*650),playerJet.position.z+_fwd.z*(4200+off)+across.z*(i*650),0)||findSea(0,0,500+off);
@@ -6809,10 +7092,10 @@ function missionSpawn(s){
   const e=spawnEnemy(s.wc,s.kind,s.at);if(!e)return false;
   if(e.type.raid){const g=mission.ally.mesh.position;e.cruise=s.at.y;e.goal=new THREE.Vector3(g.x,e.cruise,g.z);e.exit=new THREE.Vector3(g.x+(g.x-s.at.x),e.cruise,g.z+(g.z-s.at.z)).lerp(new THREE.Vector3(g.x+(g.z-s.at.z),e.cruise,g.z-(g.x-s.at.x)),.5);
     e.baseSpeed=e.currentSpeed=e.speedCmd=BOMBER_SPEED;_eLook.lookAt(s.at,e.goal,_axisY);e.mesh.quaternion.setFromRotationMatrix(_eLook)}
-  if((e.type.ecm&&!e.type.ground)||e.type.boss){e.orbitCenter=(mission&&mission.ally?mission.ally.mesh.position:playerJet.position).clone();e.orbitAngle=Math.atan2(s.at.z-e.orbitCenter.z,s.at.x-e.orbitCenter.x);e.orbitR=e.type.boss?2300:2600;e.cruise=s.at.y;e.baseSpeed=e.currentSpeed=e.speedCmd=e.type.boss?155:165}
+  if((e.type.ecm&&!e.type.ground)||e.type.boss||e.type.orbit){e.orbitCenter=(mission&&mission.ally?mission.ally.mesh.position:playerJet.position).clone();e.orbitAngle=Math.atan2(s.at.z-e.orbitCenter.z,s.at.x-e.orbitCenter.x);e.orbitR=e.type.boss?2300:e.type.orbit?1650:2600;e.cruise=s.at.y;e.baseSpeed=e.currentSpeed=e.speedCmd=e.type.orbit?145:e.type.boss?155:165}
   if(e.type.ship)placeShip(e.mesh,s.at);
   if(e.type.ground){e.mesh.position.set(s.at.x,getGroundHeight(s.at.x,s.at.z),s.at.z);e.mesh.quaternion.setFromAxisAngle(_axisY,Math.random()*Math.PI*2)}
-  e.prevPosition.copy(e.mesh.position);if(e.type.raid||(e.type.ecm&&!e.type.ground)||e.type.boss)layApproach(e);return true}
+  e.prevPosition.copy(e.mesh.position);if(e.type.raid||(e.type.ecm&&!e.type.ground)||e.type.boss||e.type.orbit)layApproach(e);return true}
 function resupply(){if(player.hp<=0||gameOver)return;player.hp=Math.min(player.hp+25,MAX_PLAYER_HP);player.missileAmmo=plane.missiles;player.flares=plane.flares}
 const REARM=14;
 function runMission(dt){
@@ -6966,7 +7249,7 @@ function updateEnemies(dt){
         if(e.burstCount>3+Math.floor(Math.random()*4)){e.fireCooldown=(1.5+Math.random()*2*(1-e.aggression))*DIFF().pace;e.burstCount=0}
       }
       const ms=type.msl,ecmMul=awacsActive()?1.15:1;
-      if(e.aggression>ms.nerve&&dist<ms.max*plane.stealth*ecmMul&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
+      if(e.aggression>ms.nerve&&dist<ms.max*playerStealth()*ecmMul&&dist>ms.min&&facingPlayer>ms.face&&e.missileCooldown<=0){
         _eTmpA.copy(e.mesh.position).addScaledVector(_eFwd,12);
         _eTmpB.copy(_eFwd).multiplyScalar(e.currentSpeed);
         const launched=spawnMissile(_eTmpA,_eFwd,_eTmpB,{mesh:playerJet,alive:!gameOver},true);
@@ -7106,12 +7389,62 @@ function flyArsenal(e,dt,dist,toPN){
       else{e.paired=false;e.missileCooldown=(8.5+Math.random()*4)*DIFF().pace}}else e.missileCooldown=1}
   if(!e.spineAlert&&e.hurt.lost.has('spine')){e.spineAlert=true;radioSay('OVERLORD: Arsenal command spine shattered — keep pouring fire into her wings!',6)}
 }
+// 185 m Ballistic Missile Submarine: cruises slowly on the surface, launching high-altitude vertical SAM salvos.
+const SUB_SPEED=12,CORVETTE_SPEED=36;
+function actSub(e,dt,dist,toPN){
+  const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
+  const way=getGroundHeight(p.x+_eFwd.x*220,p.z+_eFwd.z*220)<=WATER_LEVEL;
+  e.velocity.copy(_eFwd).multiplyScalar(way?SUB_SPEED:0);p.addScaledVector(e.velocity,dt);
+  p.y=WATER_LEVEL+.18*Math.sin(gameTime*.5+p.x);
+  if(insideShip(e.mesh,e.type))player.hp=0;
+  turret(e,dist,toPN,950,.095,!e.hurt.lost.has('sail'),-18,22,1.25);
+  const hasVls=!e.hurt.lost.has('vlsF')||!e.hurt.lost.has('vlsA');
+  if(!hasVls&&!e.vlsAlert){e.vlsAlert=true;radioSay('OVERLORD: Submarine missile silos wrecked — her VLS tubes are silent!',5)}
+  if(hasVls&&e.missileCooldown<=0&&dist>750&&dist<4600&&playerJet.position.y>45){
+    const zOff=!e.hurt.lost.has('vlsF')?-38:-2;
+    _bmT.set(0,11,zOff).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.55).setY(Math.max(toPN.y,0)+1.05).normalize();
+    const m=spawnMissile(_bmT,_bmD.clone(),new THREE.Vector3(),{mesh:playerJet,alive:!gameOver},true);
+    if(m){m.userData.maxSpeed+=160;m.userData.trackEnergy=1.6;snd.missileLaunch(m);
+      if(!e.paired){e.paired=true;e.missileCooldown=1.05}
+      else{e.paired=false;e.missileCooldown=(8.0+Math.random()*4.5)*DIFF().pace}}else e.missileCooldown=1}
+}
+// Fast 88 m Stealth Guided-Missile Corvette: races at 36 m/s across open water, turning away from shoals.
+function sailCorvette(e,dt,dist,toPN){
+  const p=e.mesh.position;_eFwd.y=0;_eFwd.normalize();
+  const clearAhead=getGroundHeight(p.x+_eFwd.x*260,p.z+_eFwd.z*260)<=WATER_LEVEL-2;
+  if(!clearAhead){e.mesh.quaternion.multiply(_tmpQ.setFromAxisAngle(_axisY,dt*.55));_eFwd.set(0,0,-1).applyQuaternion(e.mesh.quaternion);_eFwd.y=0;_eFwd.normalize()}
+  const way=getGroundHeight(p.x+_eFwd.x*120,p.z+_eFwd.z*120)<=WATER_LEVEL;
+  e.velocity.copy(_eFwd).multiplyScalar(way?CORVETTE_SPEED:0);p.addScaledVector(e.velocity,dt);
+  p.y=WATER_LEVEL+.32*Math.sin(gameTime*1.05+p.x*.05);
+  if(insideShip(e.mesh,e.type))player.hp=0;
+  turret(e,dist,toPN,1150,.085,!e.hurt.lost.has('gun'),27,12,.9);
+  if(!e.hurt.lost.has('vls')&&e.missileCooldown<=0&&dist>600&&dist<3500&&playerJet.position.y>45){
+    _bmT.set(0,12,26).applyQuaternion(e.mesh.quaternion).add(p);_bmD.copy(toPN).multiplyScalar(.72).setY(Math.max(toPN.y,0)+.75).normalize();
+    const m=spawnMissile(_bmT,_bmD.clone(),e.velocity,{mesh:playerJet,alive:!gameOver},true);
+    if(m){e.missileCooldown=(7.5+Math.random()*4)*DIFF().pace;m.userData.maxSpeed+=130;m.userData.trackEnergy=1.5;snd.missileLaunch(m)}else e.missileCooldown=1}
+}
+// Heavy 4-engine Attack Gunship: orbits medium altitude firing heavy port-side autocannon broadsides.
+function flyGunship(e,dt,dist,toPN){
+  const c=e.orbitCenter||(e.orbitCenter=playerJet.position.clone());
+  e.orbitAngle=(e.orbitAngle||0)+dt*.075;
+  const r=e.orbitR||1650;
+  _bmT.set(c.x+Math.cos(e.orbitAngle)*r,e.cruise||1150,c.z+Math.sin(e.orbitAngle)*r);
+  e.speedCmd=145;flyEnemy(e,_bmT,dt,.45);
+  if(!e.gunAlert&&e.hurt.lost.has('cannon')){e.gunAlert=true;radioSay('OVERLORD: Gunship broadside cannon blown off!',5)}
+  turret(e,dist,toPN,1450,.075,!e.hurt.lost.has('cannon'),-3,-1,.75);
+  if(e.missileCooldown<=0&&dist>650&&dist<2900){
+    _bmT.set(0,-4,0).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
+    const m=spawnMissile(_bmT,toPN.clone(),e.velocity,{mesh:playerJet,alive:!gameOver},true);
+    if(m){e.missileCooldown=(9.5+Math.random()*4.5)*DIFF().pace;m.userData.maxSpeed+=95;m.userData.trackEnergy=1.35;snd.missileLaunch(m)}else e.missileCooldown=1}
+}
 // Whether the player's jet is in the hull or the upper works.
 function insideShip(mesh,type){
   if(type&&type.static){const d=playerJet.position.distanceTo(mesh.position);return d<50&&playerJet.position.y<78}
-  const maxR=type&&type.half>90?135:98;
+  const maxR=type&&type.half>90?135:type&&type.half<50?52:98;
   if(playerJet.position.distanceToSquared(mesh.position)>(maxR+24)*(maxR+24))return false;
   const p=mesh.worldToLocal(_bmT.copy(playerJet.position));
+  if(type&&type.craft==='sub')return Math.abs(p.x)<13&&Math.abs(p.z)<92&&p.y<9||Math.abs(p.x)<5&&Math.abs(p.z-18)<15&&p.y<26;
+  if(type&&type.craft==='corvette')return Math.abs(p.x)<9&&Math.abs(p.z)<45&&p.y<(p.z>-16&&p.z<12?19:9)||Math.abs(p.x)<3&&Math.abs(p.z-2)<4&&p.y<29;
   if(type&&type.half>90)return Math.abs(p.x)<19&&Math.abs(p.z)<130&&p.y<(p.z>-48&&p.z<64?36:16)||Math.abs(p.x)<11&&Math.abs(p.z+22)<11&&p.y<64;
   return Math.abs(p.x)<16&&Math.abs(p.z)<96&&p.y<(p.z>-32&&p.z<56?26:13)||Math.abs(p.x)<9&&Math.abs(p.z+8)<9&&p.y<50}
 // A turret: bursts of aimed rounds at the player inside `range`, `spread` radians or so off,
@@ -7121,7 +7454,7 @@ function turret(e,dist,toPN,range,spread,can,aft=0,up=4,rest=1.1){
   if(!can||dist>range||e.fireCooldown>0)return;
   e.fireCooldown=.11;if(++e.burstCount>7){e.burstCount=0;e.fireCooldown=(rest+Math.random()*1.4)*DIFF().pace}
   _bmT.set(0,up,-aft).applyQuaternion(e.mesh.quaternion).add(e.mesh.position);
-  aimAtPlayer(_bmD,_bmT,420,1,spread*(2-plane.stealth));spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
+  aimAtPlayer(_bmD,_bmT,420,1,spread*(2-playerStealth()));spawnBullet(_bmT,_bmD,420,true);snd.enemyGun(e,_bmT,e.velocity);
   const mf=spawnP(emitters.muzzle,_bmT,_xStill,.06,0xffcc70,e.type.ship?6:3);if(mf){mf.color.multiplyScalar(3);mf.carry.copy(e.velocity);mf.grow=0;mf.hold=3}
 }
 // The direction from `from` that meets the player with a round at `speed`, `lead` of the way (1 is
@@ -7158,9 +7491,11 @@ function blowUp(mesh,vel,half,n){const at=mesh.position.clone(),q=mesh.quaternio
 // aircraft is too small to show a missing wing, so from there it is the trail that says how badly
 // it is hurt. `f` is the share of its hit points it has left, `down` how many have gone.
 const FLAME_BIG=2.4;
+const KEY_PARTS=new Set(['dome','dish','spine','sail','tanks','tower','vlsF','vlsA','cannon']);
 function showDamage(a,h,vel,f,down,dt,look){
   const stage=damageStage(f),was=h.stage,k=h.scale/2;
-  for(const [name,whole] of h.setStage(stage,down))throwPart(h,name,whole,vel,stage>1?{burn:2.5}:{});
+  for(const [name,whole] of h.setStage(stage,down)){throwPart(h,name,whole,vel,stage>1?{burn:2.5}:{});
+    if(a!==player&&!(mission&&a===mission.ally)&&KEY_PARTS.has(name)){score+=100;runStats.partsBroken++;runStats.skillBonus+=100}}
   if(stage>was)spawnDebris(h.body.position,stage>2?2:1,vel,a===player?burntGrey:burntSkin);
   h.update(dt,down,stage>2);
   if(a===player)return;
@@ -7182,24 +7517,38 @@ function updateDamage(dt){
   WOUND_PLAYER.aft=(plane.length-plane.cg)*AIR_M*JET_SCALE-4;emitWound(player,h,player.velocity,(70-hp)/70,dt,WOUND_PLAYER);
   if(out>=0&&hp>0){const blaze=1-hp/ENGINE_DEAD_HP;emitFlame(player,h,h.shape.engines[out],player.velocity,30+60*blaze,1.6*(.6+blaze),dt)}}
 
-function killEnemy(e,sv){e.alive=false;
+let _killBy='';
+function killEnemy(e,sv){const by=_killBy;_killBy='';e.alive=false;
   // Its trail tapers off where it blew up; left alone it would hang there with a square end.
   if(!e.type.ship&&!e.type.ground)layContrail(e.contrail,e.mesh.position,_trailDir.set(0,0,-1).applyQuaternion(e.mesh.quaternion),0,contrailNow,0);
-  const big=e.type.big;spawnExplosion(e.mesh.position,e.type.boss?120:big?95:sv>100?55:45,emitters.explosion,e.velocity);
+  const big=e.type.big,killDist=e.mesh.position.distanceTo(playerJet.position);
+  spawnExplosion(e.mesh.position,e.type.boss?120:big?95:sv>100?55:45,emitters.explosion,e.velocity);
   if(big)blowUp(e.mesh,e.type.ship||e.type.ground?NO_CARRY:e.velocity,e.type.half||28,e.type.boss?8:e.type.craft==='cruiser'||e.type.craft==='rig'?6:3);
-  if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);sv=Math.round(sv*e.type.worth*DIFF().worth);
+  if(e.type.ship)sinkShip(e.mesh);else burstApart(e.hurt,e.velocity);
+  combo=comboTimer>0?Math.min(combo+1,5):1;comboTimer=14;runStats.maxCombo=Math.max(runStats.maxCombo,combo);
+  let tag='',bonus=0;
+  if(by==='gun'){runStats.gunKills++;tag='GUNSLINGER';bonus=150}
+  else if(by==='missile'){runStats.mslKills++;if(killDist>2400){tag='BVR SNIPER';bonus=200}}
+  if(!tag){const agl=playerJet.position.y-getGroundHeight(playerJet.position.x,playerJet.position.z);
+    if(agl<120){tag='WAVETOP';bonus=150}else if(gForce>4.0){tag='HIGH-G ACE';bonus=150}}
+  sv=Math.round(sv*e.type.worth*DIFF().worth*(1+(combo-1)*.25))+bonus;
+  if(bonus)runStats.skillBonus+=bonus;
   shakeFrom(e.mesh.position,e.type.boss?1.5:1);
-  snd.explosion(e.mesh.position);snd.hitMarker();
+  snd.explosion(e.mesh.position);snd.hitMarker();if(combo>1)snd.comboChime(combo);
   if(!e.type.ship)scene.remove(e.mesh);const idx=enemies.indexOf(e);if(idx>=0)enemies.splice(idx,1);
   if(mission){
     if(e.type.boss)radioSay('OVERLORD: Splash the Arsenal Fortress! Massive breakup across the sky!',7);
     else if(e.type.craft==='awacs')radioSay('OVERLORD: Splash enemy AWACS! Seeker clarity restored.',5);
     else if(e.type.craft==='radar')radioSay('OVERLORD: Coastal radar array destroyed — their BVR grid is blind!',5);
     else if(e.type.craft==='cruiser')radioSay('OVERLORD: Flagship cruiser is going down! Outstanding strike.',6);
+    else if(e.type.craft==='sub')radioSay('OVERLORD: Ballistic submarine breaking up and sinking!',6);
+    else if(e.type.craft==='corvette')radioSay('OVERLORD: Stealth missile corvette sunk!',5);
+    else if(e.type.craft==='gunship')radioSay('OVERLORD: Heavy attack gunship splashed!',5);
     else if(e.type.craft==='rig')radioSay('OVERLORD: Offshore fuel rig destroyed — massive secondary blasts!',5);
     else if(e.type.ground)radioSay('OVERLORD: SAM battery neutralized. Airspace clear of ridge fire.',5)}
-  score+=sv;kills++;const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,plane.missiles);
-  addKillNotification(sv,player.missileAmmo-ammo,e.type);fovPulse=.3;
+  score+=sv;kills++;progress.careerKills=(progress.careerKills||0)+1;progress.bestStreak=Math.max(progress.bestStreak||0,combo);
+  const ammo=player.missileAmmo;player.missileAmmo=Math.min(ammo+2,plane.missiles);
+  addKillNotification(sv,player.missileAmmo-ammo,e.type,combo,tag);fovPulse=.3;
   waveKilled++;
   if(!mission&&waveKilled>=waveTotal&&enemies.length===0){
     waveState='cleared';waveTimer=4;waveDisplayText=`WAVE ${waveNumber} CLEARED`;waveDisplayTimer=3;
@@ -7235,7 +7584,7 @@ function updateBullets(dt){for(const b of bulletPool){if(!b.userData.active)cont
         e.hp-=GUN_DAMAGE;e.wasHit=true;e.hurt.hit(b.position,_rndB.subVectors(b.userData.vel,e.velocity),GUN_DAMAGE,_rndA);
         if(b.visible&&freeParticles.length>HIT_SPARK_FLOOR)emitHit(_rndA,b.userData.vel,e.velocity);
         b.userData.active=false;b.visible=false;snd.hitMarker();snd.roundHit('metal',b.position,e.velocity,e);
-        if(e.hp<=0)killEnemy(e,100)}}}
+        if(e.hp<=0){_killBy='gun';killEnemy(e,100)}}}}
   if(b.userData.active&&b.position.y<getGroundHeight(b.position.x,b.position.z)){if(b.visible)landRound(b,dt);b.userData.active=false;b.visible=false}}}
 
 const _mslToT=new THREE.Vector3(),_mslVelD=new THREE.Vector3();
@@ -7272,7 +7621,7 @@ function updateMissiles(dt){
       if(hitTime>=0&&hitTime<firstHitTime&&hitTime<terrainHitTime){hitEnemy=e;firstHitTime=hitTime}}
     if(hitEnemy){m.position.copy(_missileStepStart).addScaledVector(_missileStepDelta,firstHitTime);
       const dmg=u.dmg||50;hitEnemy.hp-=dmg;hitEnemy.wasHit=true;hitEnemy.hurt.hit(m.position,_rndB.subVectors(u.vel,hitEnemy.velocity),dmg);hitEnemy.hurt.blown=true;u.active=false;m.visible=false;
-      if(hitEnemy.hp<=0)killEnemy(hitEnemy,200);else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
+      if(hitEnemy.hp<=0){_killBy='missile';killEnemy(hitEnemy,200)}else{spawnExplosion(m.position,30,emitters.impact,hitEnemy.velocity);snd.explosion(m.position,.6);shakeFrom(m.position,.6)}}
   }
   if(u.active&&u.isEnemy&&mission&&u.target===mission.ally){
     const ap=u.target.mesh.position,hitTime=movingSphereHitTime(_missileStepStart,m.position,ap,ap,48);
@@ -7712,6 +8061,7 @@ function drawMarkers(w,h,boxed){
     hud.font=HF[12];hud.textAlign='center';hud.fillText(t,p.x,p.y-13);hud.textAlign='left'};
   if(mission&&mission.ally&&mission.ally.alive)mark(mission.ally.mesh.position,HUD_ALLY,mission.ally.name,60);
   if(activeCarrier)mark(activeCarrier.mesh.position,HUD_ALLY,'VANGUARD',54);
+  if(wingman.active&&wingman.mesh&&wingman.attackT>0)mark(wingman.mesh.position,'#4ce6ff','VIPER-2',14);
   for(const e of enemies)if(e.alive&&e!==boxed&&e.type.mark)mark(e.mesh.position,e.type.boss?'#ff3b5c':'#ff8800',e.type.name,e.type.ship?60:e.type.ground?32:0)}
 // The flight symbols of the cockpit view, on the HUD's glass (hudToGlass puts them there). They
 // are laid out for a head held straight, about the middle of the window, in units of f, the
@@ -7808,16 +8158,21 @@ function drawDisplays(){
   const line=(l,v,y,c='#9ff')=>{g.font=`bold 19px ${HUD_FACE}`;g.textAlign='left';g.fillStyle=mfdC;g.fillText(l,8,y);g.textAlign='right';g.fillStyle=c;g.fillText(v,152,y);g.textAlign='left'};
   const bar=(y,r,c)=>{g.fillStyle='#0d211d';g.fillRect(8,y,144,10);g.fillStyle=c;g.fillRect(8,y,144*Math.max(0,Math.min(1,r)),10);g.lineWidth=1;g.strokeStyle=mfdC;g.strokeRect(8,y,144,10)};
   page(0);
-  const m=player.missileAmmo,fl=player.flares,sk=seekerLine(),burn=player.throttle>plane.abAt;
+  const m=player.missileAmmo,fl=player.flares,sk=seekerLine(),burn=player.throttle>plane.abAt,ab=plane.ability;
   line('MSL',m?`${m}/${plane.missiles}`:'EMPTY',21,m?'#ff9a3a':HUD_BAD);marks(m,plane.missiles,8,28,144,9,'#ff9a3a');
-  g.font=`bold 16px ${HUD_FACE}`;g.fillStyle=sk[1]===HUD_DIM?'#4a8f84':sk[1];g.fillText(sk[0].replace(/^(RIGHT BTN) TO/,'$1:'),8,55);
-  line('FLARES',fl?`${fl}/${plane.flares}`:'EMPTY',86,fl?'#ffe07a':HUD_BAD);marks(fl,plane.flares,8,93,144,9,'#ffe07a');
-  line('THR',`${Math.round(player.throttle*100)}%`,131,burn?HUD_WARN:HUD_OK);bar(138,player.throttle,burn?HUD_WARN:HUD_OK);g.fillStyle='#d6f6ff';g.fillRect(8+144*plane.abAt,136,1,14);   // where the burner lights
+  g.font=`bold 16px ${HUD_FACE}`;g.fillStyle=sk[1]===HUD_DIM?'#4a8f84':sk[1];g.fillText(sk[0].replace(/^(RIGHT BTN) TO/,'$1:'),8,54);
+  line('FLARES',fl?`${fl}/${plane.flares}`:'EMPTY',78,fl?'#ffe07a':HUD_BAD);marks(fl,plane.flares,8,85,144,9,'#ffe07a');
+  const abTxt=player.specialT>0?`${Math.ceil(player.specialT)}s`:player.specialCd>0?`${Math.ceil(player.specialCd)}s`:'RDY';
+  const wmTxt=wingman.attackT>0?'ENG':wingman.cd>0?`${Math.ceil(wingman.cd)}s`:'RDY';
+  g.font=`bold 16px ${HUD_FACE}`;g.textAlign='left';g.fillStyle=player.specialT>0?'#4ce6ff':player.specialCd>0?'#4a8f84':HUD_OK;g.fillText(`E:${ab?ab.name.slice(0,4):''} ${abTxt}`,8,113);
+  g.textAlign='right';g.fillStyle=wingman.attackT>0?'#4ce6ff':wingman.cd>0?'#4a8f84':HUD_OK;g.fillText(`Q:${wmTxt}`,152,113);g.textAlign='left';
+  line('THR',`${Math.round(player.throttle*100)}%`,136,burn?HUD_WARN:HUD_OK);bar(143,player.throttle,burn?HUD_WARN:HUD_OK);g.fillStyle='#d6f6ff';g.fillRect(8+144*plane.abAt,141,1,14);   // where the burner lights
   page(1);g.translate(80,80);drawRadar(g,0,0,75,1.5);
   page(2);const hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft();
   line('HULL',`${Math.round(hp*100)}%`,21,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);bar(28,hp,hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD);
   if(mission)line('PHASE',`${Math.max(mission.phase,0)+1}/${mission.def.phases.length}`,62);else line('WAVE',`${waveNumber}`,62);
-  line('HOSTILE',`${left}`,84,left>0?'#ff9a3a':HUD_OK);line('KILLS',`${kills}`,106);line('SCORE',`${score}`,128);line('TIME',clockText(),150,'#8ac');
+  line('HOSTILE',`${left}`,84,left>0?'#ff9a3a':HUD_OK);line('KILLS',`${kills}`,106);
+  line('SCORE',combo>1&&comboTimer>0?`x${combo} ${score}`:`${score}`,128,combo>1&&comboTimer>0?'#ffd24a':'#9ff');line('TIME',clockText(),150,'#8ac');
   // The attitude indicator: the sky and the ground as the jet sits in them.
   g.setTransform(1,0,0,1,64,P+64);_hudEuler.setFromQuaternion(playerJet.quaternion,'YXZ');const R=64,pp=_hudEuler.x*R/(Math.PI/4);
   g.save();g.beginPath();g.rect(-64,-64,128,128);g.clip();g.rotate(-_hudEuler.z);g.fillStyle='#1d6fa8';g.fillRect(-150,-400,300,400+pp);g.fillStyle='#6b4a26';g.fillRect(-150,pp,300,400);
@@ -7867,15 +8222,22 @@ function drawRadar(hud,rX,rY,rR,k=1){
   for(const e of enemies){if(!e.alive)continue;const px=e.mesh.position.x-playerJet.position.x,pz=e.mesh.position.z-playerJet.position.z;
     if(px*px+pz*pz>radarRange*radarRange)continue;
     const ex=rX+(pz*fX-px*fZ)/radarRange*rR,ey=rY-(px*fX+pz*fZ)/radarRange*rR;
-    if(e.type.ship){hud.strokeStyle=HUD_BAD;hud.lineWidth=1.5*k;hud.strokeRect(ex-3.8*k,ey-3.8*k,7.6*k,7.6*k)}
+    if(e.type.ship){
+      if(e.type.craft==='sub'){hud.fillStyle='#ff5040';hud.fillRect(ex-2.2*k,ey-5.5*k,4.4*k,11*k);hud.strokeStyle='#ffd0c8';hud.lineWidth=1;hud.strokeRect(ex-2.2*k,ey-5.5*k,4.4*k,11*k)}
+      else{hud.strokeStyle=HUD_BAD;hud.lineWidth=1.5*k;hud.strokeRect(ex-3.8*k,ey-3.8*k,7.6*k,7.6*k)}}
     else if(e.type.ground){hud.fillStyle=e.type.ecm?'#ffd24a':'#ff9a3a';hud.beginPath();hud.moveTo(ex,ey-4.2*k);hud.lineTo(ex+4.2*k,ey);hud.lineTo(ex,ey+4.2*k);hud.lineTo(ex-4.2*k,ey);hud.closePath();hud.fill();
       if(e.type.ecm){hud.strokeStyle='#ffd24a';hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,6.5*k,0,Math.PI*2);hud.stroke()}}
     else{_hudV.set(0,0,-1).applyQuaternion(e.mesh.quaternion);
       hud.save();hud.translate(ex,ey);hud.rotate(Math.atan2(_hudV.z*fX-_hudV.x*fZ,_hudV.x*fX+_hudV.z*fZ));
-      const sc=e.type.boss?1.45:1;
-      hud.fillStyle=e.type.boss?'#ff3b5c':e.type.ecm?'#ffd24a':HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k*sc);hud.lineTo(-3.2*k*sc,3.2*k*sc);hud.lineTo(3.2*k*sc,3.2*k*sc);hud.closePath();hud.fill();hud.restore();
-      if(e.type.ecm||e.type.boss){hud.strokeStyle=e.type.boss?'#ff3b5c':'#ffd24a';hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,(e.type.boss?8:6.5)*k,0,Math.PI*2);hud.stroke()}}
+      const sc=e.type.boss?1.45:e.type.orbit?1.2:1;
+      hud.fillStyle=e.type.boss?'#ff3b5c':e.type.ecm?'#ffd24a':e.type.orbit?'#ff8844':HUD_BAD;hud.beginPath();hud.moveTo(0,-4.5*k*sc);hud.lineTo(-3.2*k*sc,3.2*k*sc);hud.lineTo(3.2*k*sc,3.2*k*sc);hud.closePath();hud.fill();hud.restore();
+      if(e.type.ecm||e.type.boss||e.type.orbit){hud.strokeStyle=e.type.boss?'#ff3b5c':e.type.orbit?'#ff8844':'#ffd24a';hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,(e.type.boss?8:6.5)*k,0,Math.PI*2);hud.stroke()}}
     if(px*px+pz*pz<640000&&Math.sin(gameTime*8)>0){hud.strokeStyle=HUD_BAD;hud.lineWidth=1;hud.beginPath();hud.arc(ex,ey,7*k,0,Math.PI*2);hud.stroke()}}
+  // Allied Wingman VIPER-2: cyan chevron.
+  if(wingman.active&&wingman.mesh){const p=wingman.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z;
+    if(px*px+pz*pz<=radarRange*radarRange){
+      const wx=rX+(pz*fX-px*fZ)/radarRange*rR,wy=rY-(px*fX+pz*fZ)/radarRange*rR;
+      hud.fillStyle='#4ce6ff';hud.beginPath();hud.moveTo(wx,wy-4.2*k);hud.lineTo(wx-3*k,wy+3*k);hud.lineTo(wx+3*k,wy+3*k);hud.closePath();hud.fill()}}
   // Allied carrier Vanguard: elongated friendly hull icon, pinned to rim if outside range.
   if(activeCarrier){const p=activeCarrier.mesh.position,px=p.x-playerJet.position.x,pz=p.z-playerJet.position.z,q=rR/Math.max(radarRange,Math.hypot(px,pz)*1.04);
     const cx=rX+(pz*fX-px*fZ)*q,cy=rY-(px*fX+pz*fZ)*q;
@@ -8044,30 +8406,36 @@ function drawHUD(){
   // are their origins. No text in them is under 12 units: at 720p that is 16.5 px, the size a
   // playtest settled on.
   if(!(mfds&1)){hud.save();hud.translate(HUD_MX,h-HUD_MY);hud.scale(hk,hk);
-  const empty=player.missileAmmo<=0,sk=seekerLine();
+  const empty=player.missileAmmo<=0,sk=seekerLine(),ab=plane.ability;
   hud.fillStyle=HUD_SCRIM;hud.fillRect(0,-HUD_LH,HUD_PW,HUD_LH);
-  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SKR',12,-8);
-  hud.fillText('SPEED',12,-121);hud.fillText('ALTITUDE',102,-121);
-  hud.fillText('THR',12,-59);hud.fillText('MSL',12,-42);hud.fillText('FLR',12,-25);
-  hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;hud.beginPath();hud.moveTo(12,-76);hud.lineTo(178,-76);hud.stroke();
+  hud.font=HF[12];hud.fillStyle=HUD_DIM;hud.fillText('SKR',12,-19);
+  hud.fillText('SPEED',12,-124);hud.fillText('ALTITUDE',102,-124);
+  hud.fillText('THR',12,-64);hud.fillText('MSL',12,-49);hud.fillText('FLR',12,-34);
+  hud.strokeStyle=HUD_FAINT;hud.lineWidth=1;hud.beginPath();hud.moveTo(12,-79);hud.lineTo(178,-79);hud.stroke();
   // velocity is in m/s: knots for the readout, Mach from the raw figure.
   const alt=Math.round(playerJet.position.y),mps=player.velocity.length();
-  hud.font=HFB[17];hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(mps*1.94384)} kt`,12,-103);hud.fillText(`${alt} m`,102,-103);
-  hud.font=HF[12];hud.fillText(`M ${(mps/SPEED_OF_SOUND).toFixed(2)}`,12,-86);
-  hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,102,-86);
+  hud.font=HFB[17];hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(mps*1.94384)} kt`,12,-106);hud.fillText(`${alt} m`,102,-106);
+  hud.font=HF[12];hud.fillText(`M ${(mps/SPEED_OF_SOUND).toFixed(2)}`,12,-89);
+  hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,102,-89);
   // Throttle, with a mark where the burner lights.
-  hud.fillStyle=HUD_FAINT;hud.fillRect(42,-67,106,7);
-  hud.fillStyle=player.throttle>plane.abAt?HUD_WARN:HUD_OK;hud.fillRect(42,-67,106*player.throttle,7);
-  hud.fillStyle=HUD_TXT;hud.fillRect(42+106*plane.abAt,-69,1,11);
+  hud.fillStyle=HUD_FAINT;hud.fillRect(42,-72,106,7);
+  hud.fillStyle=player.throttle>plane.abAt?HUD_WARN:HUD_OK;hud.fillRect(42,-72,106*player.throttle,7);
+  hud.fillStyle=HUD_TXT;hud.fillRect(42+106*plane.abAt,-74,1,11);
   // The missile rack and the flare salvos, a pip each, and under them what the seeker is doing
   // while F is held. An empty rack blinks for 2 s when it empties and whenever F is pressed
   // with none left.
-  pips(hud,42,-51,108,9,player.missileAmmo,plane.missiles);
-  pips(hud,42,-34,108,9,player.flares,plane.flares);
-  hud.textAlign='right';hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(player.throttle*100)}%`,180,-59);
-  hud.fillStyle=empty?sk[1]:HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-42);
-  hud.fillStyle=player.flares>0?HUD_TXT:HUD_BAD;hud.fillText(`${player.flares}`,180,-25);
-  hud.textAlign='left';hud.fillStyle=sk[1];hud.fillText(sk[0],42,-8);
+  pips(hud,42,-57,108,8,player.missileAmmo,plane.missiles);
+  pips(hud,42,-42,108,8,player.flares,plane.flares);
+  hud.textAlign='right';hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(player.throttle*100)}%`,180,-64);
+  hud.fillStyle=empty?sk[1]:HUD_TXT;hud.fillText(`${player.missileAmmo}`,180,-49);
+  hud.fillStyle=player.flares>0?HUD_TXT:HUD_BAD;hud.fillText(`${player.flares}`,180,-34);
+  hud.textAlign='left';hud.fillStyle=sk[1];hud.fillText(sk[0],42,-19);
+  // Signature jet ability [E] & Wingman VIPER-2 [Q] inside the 190x140 panel.
+  const abS=player.specialT>0?`${Math.ceil(player.specialT)}s`:player.specialCd>0?`${Math.ceil(player.specialCd)}s`:'RDY';
+  const wmS=wingman.attackT>0?'ENG':wingman.cd>0?`${Math.ceil(wingman.cd)}s`:'RDY';
+  hud.font=HF[11];
+  hud.fillStyle=player.specialT>0?'#4ce6ff':player.specialCd>0?HUD_DIM:HUD_OK;hud.fillText(`[E] ${ab?ab.name:''} ${abS}`,12,-6);
+  hud.textAlign='right';hud.fillStyle=wingman.attackT>0?'#4ce6ff':wingman.cd>0?HUD_DIM:HUD_OK;hud.fillText(`[Q] VPR ${wmS}`,180,-6);
   hud.restore()}
 
   if(!(mfds&4)){hud.save();hud.translate(w-HUD_MX,h-HUD_MY);hud.scale(hk,hk);
@@ -8077,7 +8445,8 @@ function drawHUD(){
   const remaining=hostilesLeft(),hpR=Math.max(player.hp/MAX_PLAYER_HP,0);
   hud.font=HF[12];hud.textAlign='right';
   if(mission?mission.state==='fight':waveState==='active'){hud.fillStyle=remaining>0?HUD_WARN:HUD_OK;hud.fillText(`${remaining} LEFT`,-10,-86)}
-  hud.fillStyle=HUD_TXT;hud.fillText(`${score}`,-10,-65);hud.fillText(`${kills}`,-10,-49);
+  hud.fillStyle=combo>1&&comboTimer>0?'#ffd24a':HUD_TXT;hud.fillText(combo>1&&comboTimer>0?`x${combo}  ${score}`:`${score}`,-10,-65);
+  hud.fillStyle=HUD_TXT;hud.fillText(`${kills}`,-10,-49);
   hud.fillText(clockText(),-10,-33);
   hud.fillText(`${Math.round(hpR*100)}%`,-10,-10);hud.textAlign='left';
   hud.fillStyle=HUD_FAINT;hud.fillRect(-143,-19,90,8);
@@ -8150,7 +8519,8 @@ function endGame(kind){
   if(gameOver)return;
   gameOver=true;endKind=kind;snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
   deathCamCenter.copy(kind==='lost'?mission.ally.mesh.position:playerJet.position);
-  if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);saveProgress()}
+  if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);
+    const jk=`${id}:${settings.aircraft}`;progress.jetMedals[jk]=Math.max(progress.jetMedals[jk]||0,mission.medal);saveProgress()}
   keepRecord();
   if(kind!=='dead')return;
   rumble(600,1,1);
@@ -8188,7 +8558,8 @@ function resetJetVisuals(){
 function resetPool(pool){for(const item of pool){item.userData.active=false;item.visible=false}}
 function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeAircraft(settings.aircraft);resetJetVisuals();player.hp=MAX_PLAYER_HP;player.throttle=.3;player.velocity.set(0,0,-SPAWN_SPEED).applyQuaternion(SPAWN_QUAT);
   player.rollRate=player.pitchRate=player.yawRate=0;player.burner=0;player.wasSupersonic=false;player.highGTime=0;player.gLoc=0;player.cloudMist=0;hitArcTimer=0;player.missileCooldown=0;player.gunSpin=player.gunPhase=player.gunRound=0;player.onGround=false;
-  player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;
+  player.missileAmmo=plane.missiles;player.missileSide=1;player.fWasDown=false;player.flares=plane.flares;player.flareCooldown=0;player.specialT=0;player.specialCd=0;player.specialWasDown=false;
+  combo=0;comboTimer=0;runStats.gunKills=runStats.mslKills=runStats.maxCombo=runStats.skillBonus=runStats.partsBroken=0;
   playerJet.position.copy(SPAWN_POS);player.prevPosition.copy(playerJet.position);playerJet.quaternion.copy(SPAWN_QUAT);
   rebuildWorldAround(playerJet.position.x,playerJet.position.z);if(volumetricClouds)volumetricClouds.seen=false;
   score=0;kills=0;gameTime=0;gameOver=false;paused=false;camInit=false;screenShake=0;hitFlash=0;gForce=1;fovPulse=0;
@@ -8199,7 +8570,7 @@ function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeA
   deathCamTimer=0;killNotifications.length=0;resetContrails();player.woundT=0;
   camera.fov=68;camera.updateProjectionMatrix();
   for(const e of enemies)scene.remove(e.mesh);enemies.length=0;timers.length=0;for(const k of hulks)scene.remove(k.mesh);hulks.length=0;
-  clearMissionProps();radioMsg='';radioTimer=0;
+  clearMissionProps();clearWingman();radioMsg='';radioTimer=0;
   if(mission&&mission.ally)scene.remove(mission.ally.mesh);mission=null;endKind='dead';bannerSub='';
   resetPool(bulletPool);resetPool(missilePool);resetFlares();resetParticlePool();resetPool(speedLines);resetPool(debrisPool);resetPool(partPool);
   document.getElementById('game-over').style.display='none';
@@ -8207,8 +8578,8 @@ function resetGame(){snd.silence(true);snd.pause(false);showCockpit(false);takeA
   worldElapsed=pauseOffset=pauseAt=0;
   clock=new THREE.Clock()}
 
-function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','drone','ace']);
-  if(m)startMission(m);lockMouse()}}
+function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame();readyCraft(m?[...m.phases.flatMap(p=>Object.keys(p.foes)).map(k=>ENEMY_TYPES[k].craft),...(m.ally?['ally']:[])]:['fighter','interceptor','drone','ace','gunship','awacs','arsenal']);
+  spawnWingman();if(m)startMission(m);lockMouse()}}
 
 /* ═══════════════════ SCREENS ═══════════════════ */
 // The start, pause and end screens. A click anywhere on one does the obvious thing (launch,
@@ -8217,6 +8588,7 @@ function startGame(){try{snd.init()}finally{const m=MISSIONS[selected];resetGame
 const $=id=>document.getElementById(id),show=(id,on)=>{$(id).style.display=on?'flex':'none'};
 const CONTROLS=[['Throttle up / down','W / S','Wheel','RT / LT'],['Nose down / up','↑ / ↓','2:Point where to fly','Left stick'],['Roll','← / →',null,'Left stick'],['Yaw','A / D','','LB / RB'],
   ['Guns','SPACE','Left button','A'],['Lock on; fires when locked','hold F','hold right button','hold X'],['Flares, against a missile','C','Middle button','B'],
+  ['Signature jet ability','E','','D-pad up'],['Wingman strike (VIPER-2)','Q','','D-pad down'],
   ['Cockpit or chase view','V','','Press right stick'],['Camera on the target','T','','Y'],['Next target','TAB','','D-pad right'],['Look round','','','Right stick'],['Volume, mute','− / +, M','',''],['Pause','ESC','','Start']];
 const MEDALS=['','BRONZE','SILVER','GOLD'],medal=n=>n?`<i class="medal m${n}"></i>${MEDALS[n]}`:'';
 // A drawing of each aircraft for its card, made from the airframe itself: every triangle that faces
@@ -8237,18 +8609,28 @@ takeAircraft(settings.aircraft);
 function drawOptions(){
   // Chosen on the start screen, an aircraft is there at once; in the middle of a flight, from the next.
   const bar=v=>`<span class="pbar"><i style="width:${v}%"></i></span>`;
-  const cards=Object.entries(AIRCRAFT).map(([k,a])=>`<button class="card plane${settings.aircraft===k?' next':''}" data-set="aircraft" data-to='"${k}"'><img src="${aircraftPictures[k]}" alt=""><span><span class="phead"><h3>${a.name}</h3><span class="prole">${a.role}</span></span><p>${a.about}</p><span class="pstats"><span>SPD</span>${bar(a.stats.spd)}<span>AGI</span>${bar(a.stats.agi)}<span>ARM</span>${bar(a.stats.arm)}<span>STL</span>${bar(a.stats.stl)}</span><span class="ptrait">${a.trait}</span><em>MACH ${(a.speed/343).toFixed(1)}, ${a.missiles} MISSILES${gameStarted&&settings.aircraft===k&&plane!==a?', FROM YOUR NEXT FLIGHT':''}</em></span></button>`).join('');
+  const jetWins=k=>MISSIONS.reduce((n,m)=>n+(progress.jetMedals&&progress.jetMedals[`${m.id}:${k}`]?1:0),0);
+  const cards=Object.entries(AIRCRAFT).map(([k,a])=>{const w=jetWins(k);return `<button class="card plane${settings.aircraft===k?' next':''}" data-set="aircraft" data-to='"${k}"'><img src="${aircraftPictures[k]}" alt=""><span><span class="phead"><h3>${a.name}</h3><span class="prole">${a.role}</span></span><p>${a.about}</p><span class="pstats"><span>SPD</span>${bar(a.stats.spd)}<span>AGI</span>${bar(a.stats.agi)}<span>ARM</span>${bar(a.stats.arm)}<span>STL</span>${bar(a.stats.stl)}</span><span class="ptrait">${a.trait}</span><em>MACH ${(a.speed/343).toFixed(1)}, ${a.missiles} MISSILES${w?` · ★ ${w}/${MISSIONS.length}`:''}${gameStarted&&settings.aircraft===k&&plane!==a?', FROM YOUR NEXT FLIGHT':''}</em></span></button>`}).join('');
   for(const el of document.querySelectorAll('.planes'))el.innerHTML=cards;
   const pick=(name,key,vals)=>`<div><label>${name}</label>${vals.map(([v,t])=>`<button data-set="${key}" data-to='${JSON.stringify(v)}'${settings[key]===v?' class="on"':''}>${t}</button>`).join('')}</div>`;
   const html=pick('DIFFICULTY','difficulty',Object.entries(DIFFICULTY).map(([k,d])=>[k,d.name]))+pick('TIME OF DAY','time',[['auto','MISSION\'S OWN'],...Object.entries(TIMES).map(([k,t])=>[k,t.name])])+pick('VIEW','cockpit',[[false,'CHASE'],[true,'COCKPIT']])+pick('MOUSE FLIGHT','mouse',[[true,'ON'],[false,'OFF']])+
     `<div><label>MOUSE SPEED</label><button data-sens="-1">−</button><b>${settings.sens.toFixed(1)}</b><button data-sens="1">+</button></div>`+pick('INVERT MOUSE AND STICK','invert',[[false,'OFF'],[true,'ON']])+pick('GRAPHICS','graphics',[['auto','AUTO'],...Object.entries(GRAPHICS).map(([k,g])=>[k,g.name])])+
     `<div><label>SOUND</label><button data-vol="-1">−</button><b>${settings.muted?'MUTED':Math.round(settings.volume*100)+'%'}</b><button data-vol="1">+</button><button data-mute="1"${settings.muted?' class="on"':''}>MUTE</button></div>`;
   for(const el of document.querySelectorAll('.options'))el.innerHTML=html}
+let activeAct=0;
+function pilotRank(){
+  const stars=Object.values(progress.medals).reduce((a,b)=>a+b,0),k=progress.careerKills||0,pts=stars*40+k*2+(progress.wave||0)*12;
+  const ranks=[[0,'ENSIGN'],[120,'LIEUTENANT'],[280,'CAPTAIN'],[500,'MAJOR'],[800,'COMMANDER'],[1200,'WING COMMANDER'],[1750,'SKY MARSHAL']];
+  let r=ranks[0][1];for(const [t,name] of ranks)if(pts>=t)r=name;return `${r} · ★ ${stars}/${MISSIONS.length*3}`}
 function drawMenu(){
   const next=nextMission();setTime(hourFor(next));
+  const actDefs=[{id:0,name:'ACT I · STRAIT DEFENSE'},{id:1,name:'ACT II · IRON HORIZON'}];
+  const actCount=id=>MISSIONS.filter(m=>(m.act||0)===id).reduce((n,m)=>n+(progress.medals[m.id]?1:0),0);
+  $('acts').innerHTML=actDefs.map(a=>`<button data-act="${a.id}" class="${activeAct===a.id?'on':''}">${a.name} (${actCount(a.id)}/6)</button>`).join('')+`<span class="rank">${pilotRank()}</span>`;
   const card=(i,no,name,brief,mark,meta='')=>`<button class="card${i===next?' next':''}" data-fly="${i}"><b>${no}</b><h3>${name}</h3><p>${brief}</p>${meta?`<span class="mmeta">${meta}</span>`:''}<em>${mark}</em></button>`;
-  $('missions').innerHTML=MISSIONS.map((m,i)=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]),`<span>${TIMES[m.time].name}</span><span>${m.phases.length} PHASES</span>`)).join('')+
-    card(-1,'∞','SURVIVAL','Wave after wave of fighters, stealth drones, interceptors and aces, for as long as you can stay up.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'','<span>ENDLESS</span><span>ALL HOURS</span>');
+  const shown=MISSIONS.map((m,i)=>[m,i]).filter(([m])=>(m.act||0)===activeAct);
+  $('missions').innerHTML=shown.map(([m,i])=>card(i,i+1,m.name,m.brief,medal(progress.medals[m.id]),`<span>${TIMES[m.time].name}</span><span>${m.phases.length} PHASES</span>`)).join('')+
+    card(-1,'∞','SURVIVAL','Wave after wave of fighters, drones, interceptors, gunships, AWACS, aces & Arsenal bosses.',progress.wave?`WAVE ${progress.wave}, ${progress.best}`:'','<span>ENDLESS</span><span>ALL HOURS</span>');
   $('launch').textContent=`[ CLICK TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
 function launch(i){keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
 function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
@@ -8256,7 +8638,8 @@ function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
   $('end-title').textContent=won?'MISSION COMPLETE':endKind==='lost'?`${m.ally.name} LOST`:'AIRCRAFT DESTROYED';$('game-over').classList.toggle('won',won);
   $('end-medal').innerHTML=won?medal(m.medal):'';$('final-score').textContent=score;
-  $('end-stats').textContent=(m?`${m.def.name}   `:`WAVE ${waveNumber}   `)+`${kills} KILLS   ${mm(m?m.time:gameTime)}`+(won?`   (GOLD: ${mm(m.def.par)}, ${m.ally?'SHIP UNHURT':'60% HULL'})`:!m&&progress.best?`   BEST ${progress.best}, WAVE ${progress.wave}`:'');
+  const extra=[runStats.gunKills||runStats.mslKills?`GUN ${runStats.gunKills} / MSL ${runStats.mslKills}`:'',runStats.maxCombo>1?`MAX x${runStats.maxCombo}`:'',runStats.skillBonus?`BONUS +${runStats.skillBonus}`:''].filter(Boolean).join('   ');
+  $('end-stats').textContent=(m?`${m.def.name}   `:`WAVE ${waveNumber}   `)+`${kills} KILLS   ${mm(m?m.time:gameTime)}`+(extra?`   ${extra}`:'')+(won?`   (GOLD: ${mm(m.def.par)}, ${m.ally?'SHIP UNHURT':'60% HULL'})`:!m&&progress.best?`   BEST ${progress.best}, WAVE ${progress.wave}`:'');
   $('end-go').textContent=won?(selected+1<MISSIONS.length?`[ CLICK FOR ${MISSIONS[selected+1].name} ]`:'[ CLICK FOR SURVIVAL ]'):'[ CLICK TO RESTART ]';show('game-over',true)}
 function endClick(){if(endKind==='won')launch(selected+1<MISSIONS.length?selected+1:-1);else launch(selected)}
 $('blocker').addEventListener('click',()=>launch(nextMission()));
@@ -8265,8 +8648,9 @@ $('pause').addEventListener('click',()=>{togglePause()});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;e.stopPropagation();const d=b.dataset;
   // The button lets go of the keyboard, or Space in flight would press it again. But one pressed from
   // the keyboard (no clicks: detail 0) on a screen that stays keeps its place, though drawOptions makes it anew.
-  const home=e.detail===0&&(d.set||d.sens||d.vol||d.mute)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
+  const home=e.detail===0&&(d.set||d.sens||d.vol||d.mute||d.act!==undefined)&&b.closest('.overlay'),at=home&&[...home.querySelectorAll('button')].indexOf(b);b.blur();
   if(d.fly!==undefined)launch(+d.fly);
+  else if(d.act!==undefined){activeAct=+d.act;drawMenu()}
   else if(d.set){settings[d.set]=JSON.parse(d.to);saveSettings();if(d.set==='mouse'&&!settings.mouse)ctl.by='keys';if(d.set==='graphics')applyGraphics();if(d.set==='aircraft'&&!gameStarted){takeAircraft(settings.aircraft);resetJetVisuals()}
     // Paused, only the picture is drawn again, so the shadows on the land and sea mirror are updated here.
     if(d.set==='time'){setTime(gameStarted?settings.time!=='auto'||selected>=0?hourFor(selected):timeNow:hourFor(nextMission()));if(paused){landMaps.update();renderWaterReflection()}}drawOptions()}
@@ -8733,7 +9117,8 @@ function animate(){requestAnimationFrame(animate);
   const dt=Math.min(clock.getDelta(),.05);const elapsed=clock.getElapsedTime();
   lastFrameDt=dt;
   if(gameStarted&&!gameOver){
-    watchFrameRate(dt);gameTime+=dt;updatePlayer(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateDamage(dt);updateFlares(dt);
+    watchFrameRate(dt);gameTime+=dt;if(comboTimer>0){comboTimer-=dt;if(comboTimer<=0){comboTimer=0;combo=0}}
+    updatePlayer(dt);updateWingman(dt);updateEnemies(dt);updateBullets(dt);updateMissiles(dt);updateDamage(dt);updateFlares(dt);
     updateParticles(dt);updateDebris(dt);updateSpeedLines(dt);updateContrails(dt);
     updateKillNotifications(dt);updateThreatDetection();updateCamera(dt);
     updateTerrain(playerJet.position.x,playerJet.position.z);updateClouds(playerJet.position.x,playerJet.position.z,dt);

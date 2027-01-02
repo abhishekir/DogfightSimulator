@@ -1608,8 +1608,8 @@ function syncPostResolution(w, h) {
 }
 syncPostResolution(view.w, view.h);
 function fitView(force) {
-  const w0 = view.w, h0 = view.h, l0 = view.l, r0 = view.r; measureView(); const { w, h } = view;
-  if (force !== true && w === w0 && h === h0 && view.l === l0 && view.r === r0) return;
+  const w0 = view.w, h0 = view.h, l0 = view.l, r0 = view.r, t0 = view.t, b0 = view.b; measureView(); const { w, h } = view;
+  if (force !== true && w === w0 && h === h0 && view.l === l0 && view.r === r0 && view.t === t0 && view.b === b0) return;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
   if (reflectRT) reflectRT.setSize(Math.round(w * graphics.reflect), Math.round(h * graphics.reflect));
@@ -8258,20 +8258,21 @@ function bannerExtent(){if(_bn.p===_lay.bp&&_bn.t===waveDisplayText&&_bn.n===wav
   hud.restore()}
 // Where the HUD's pieces go. On a phone the buttons have the corners: the radar is small and at the
 // bottom, the two corner panels become a few lines beside it and under the top row of buttons, and
-// what shows on a button is not written again.
-const _lay={phone:false,tw:150,rx:0,ry:0,rr:85,ox:HUD_MX,bp:36,bd:30,bx:0,kx:0,kw:0,px:0};
-function hudLayout(w,h){const o=_lay,p=o.phone=ctl.by==='touch';o.tw=p?Math.min(100,w/2-view.r-222):150;o.rr=p?Math.min(44,h*.125):85;o.rx=w/2;o.ry=p?h-view.b-o.rr-8:h-105;
+// what shows on a button is not written again. `t` is the height of a status bar or a notch over the
+// top edge, and everything up there hangs from it; only a tablet or a phone has one.
+const _lay={phone:false,tw:150,rx:0,ry:0,rr:85,ox:HUD_MX,bp:36,bd:30,bx:0,kx:0,kw:0,px:0,t:0};
+function hudLayout(w,h){const o=_lay;o.t=view.t;const p=o.phone=ctl.by==='touch';o.tw=p?Math.min(100,w/2-view.r-222):150;o.rr=p?Math.min(44,h*.125):85;o.rx=w/2;o.ry=p?h-view.b-o.rr-8:h-105;
   o.ox=p?view.l+10:HUD_MX;o.bp=p?22:36;o.bd=p?19:30;o.kx=p?Math.min(w*.77-view.r*.5,w-view.r-148):w/2;o.kw=150;o.px=w-view.r-10;o.bx=w/2;return o}
 // A phone's readings: speed, height, Mach, G and hull left of the radar; the phase, what is left of
 // it, the score and the clock under the buttons at the top right.
-function drawPhoneData(L){const x=L.rx-L.rr-14,y=L.ry+L.rr,hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft(),v=player.velocity.length();
+function drawPhoneData(L){const x=L.rx-L.rr-14,y=L.ry+L.rr,t=L.t,hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft(),v=player.velocity.length();
   if(inCockpit){hud.fillStyle='rgba(4,11,18,.90)';hud.beginPath();hud.arc(L.rx,L.ry,L.rr,0,6.2832);hud.fill()}else hud.fillStyle=HUD_SCRIM;
-  hud.fillRect(x-L.kw,y-56,L.kw,56);hud.fillStyle=HUD_SCRIM;hud.fillRect(L.px-L.kw,54,L.kw,36);
+  hud.fillRect(x-L.kw,y-56,L.kw,56);hud.fillStyle=HUD_SCRIM;hud.fillRect(L.px-L.kw,t+54,L.kw,36);
   hud.textAlign='right';hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(v*1.94384)} kt`,x-78,y-38);hud.fillText(`${Math.round(playerJet.position.y)} m`,x-6,y-38);
   hud.font=HF[12];hud.fillText(`M ${(v/SPEED_OF_SOUND).toFixed(2)}`,x-78,y-22);hud.fillStyle=gForce>plane.gTol-1?HUD_BAD:gForce>3?HUD_WARN:HUD_TXT;hud.fillText(`${gForce.toFixed(1)} G`,x-6,y-22);
-  hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(hp*100)}%`,x-6,y-6);hud.fillStyle=combo>1&&comboTimer>0?'#ffd24a':HUD_TXT;hud.fillText(combo>1&&comboTimer>0?`x${combo} ${score}`:`${score}`,L.px-6,84);
-  hud.fillStyle=left>0?HUD_WARN:HUD_OK;if(mission?mission.state==='fight':waveState==='active')hud.fillText(`${left} LEFT`,L.px-6,68);
-  hud.textAlign='left';hud.fillStyle=HUD_DIM;hud.fillText('HULL',x-L.kw+6,y-6);hud.fillText(clockText(),L.px-L.kw+6,84);hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,L.px-L.kw+6,68);
+  hud.fillStyle=HUD_TXT;hud.fillText(`${Math.round(hp*100)}%`,x-6,y-6);hud.fillStyle=combo>1&&comboTimer>0?'#ffd24a':HUD_TXT;hud.fillText(combo>1&&comboTimer>0?`x${combo} ${score}`:`${score}`,L.px-6,t+84);
+  hud.fillStyle=left>0?HUD_WARN:HUD_OK;if(mission?mission.state==='fight':waveState==='active')hud.fillText(`${left} LEFT`,L.px-6,t+68);
+  hud.textAlign='left';hud.fillStyle=HUD_DIM;hud.fillText('HULL',x-L.kw+6,y-6);hud.fillText(clockText(),L.px-L.kw+6,t+84);hud.fillStyle=HUD_TXT;hud.fillText(mission?`PHASE ${Math.max(mission.phase,0)+1}`:`WAVE ${waveNumber}`,L.px-L.kw+6,t+68);
   hud.fillStyle=HUD_FAINT;hud.fillRect(x-L.kw+42,y-14,66,8);hud.fillStyle=hp>.5?HUD_OK:hp>.25?HUD_WARN:HUD_BAD;hud.fillRect(x-L.kw+42,y-14,66*hp,8)}
 // A radio message in two lines, broken at the space nearest the middle: one line of a phone's panel
 // squeezes it past reading. The pair is kept until the message changes.
@@ -8282,7 +8283,7 @@ function radioLines(){if(_radio[0]!==radioMsg){const t=radioMsg,m=t.length/2;let
 // guarding what is left of her and how near the closest bomber is. Under the heading tape's
 // level where the window is too narrow for both side by side.
 const OBJ_W=262,_obj={x:0,y:0,w:0,h:0,k:1,top:44};
-function objectiveBox(w,h){const o=_obj,p=_lay.phone;o.k=p?1:hudPanelScale(w,h);o.w=OBJ_W*o.k;o.top=p?56:44;o.h=(mission.ally?38+o.top:o.top)*o.k;o.x=_lay.ox;o.y=o.x+o.w>w/2-_lay.tw-9?46:p?8:HUD_MY;return o}
+function objectiveBox(w,h){const o=_obj,p=_lay.phone;o.k=p?1:hudPanelScale(w,h);o.w=OBJ_W*o.k;o.top=p?56:44;o.h=(mission.ally?38+o.top:o.top)*o.k;o.x=_lay.ox;o.y=_lay.t+(o.x+o.w>w/2-_lay.tw-9?46:p?8:HUD_MY);return o}
 function objectiveText(){const m=mission;return m.phase<0?m.def.phases[0].say:m.state==='rest'?'AREA CLEAR':m.state==='won'?'MISSION COMPLETE':m.def.phases[m.phase].say}
 function drawObjective(w,h){const o=objectiveBox(w,h),m=mission,a=m.ally,ecm=awacsActive(),hasR=radioTimer>0&&radioMsg;
   hud.save();hud.translate(o.x,o.y);hud.scale(o.k,o.k);
@@ -8595,7 +8596,7 @@ function drawHUD(){
   // With the cockpit's panel in view there is no radar to clear, and they go on the glareshield,
   // under the glass; the banner goes above the glass, and the kill notifications above it.
   const mslH=phone?26:44,yMsl=phone?L.ry-L.rr-5-mslH-3:dash?Math.round(cy+.255*gf):Math.min(cy+94,h-238),yInc=phone?missileThreat>0?yMsl-31:yMsl-2:missileThreat>0?Math.min(cy+58,yMsl-34,dash?Math.round(cy+.19*gf)-Math.max(9,Math.round(.0175*gf))-30:yMsl):dash?yMsl:cy+58,   // clear of the seeker's line on the glass
-    bnY=phone?Math.round(h*.255):dash?Math.max(40,cy-Math.round(.30*gf)-44):cy-140,knY=phone?Math.max(134,Math.round(h*.37)):dash?Math.max(20,bnY-62):cy-80,K=_indKeep;let nk=0,incA=0,mslA=0;
+    bnY=phone?Math.max(L.t+76,Math.round(h*.255)):dash?Math.max(40,cy-Math.round(.30*gf)-44):cy-140,knY=phone?Math.max(L.t+134,Math.round(h*.37)):dash?Math.max(20,bnY-62):cy-80,K=_indKeep;let nk=0,incA=0,mslA=0;
   if(incomingThreat){K[0]=cx-65;K[1]=yInc;K[2]=cx+65;K[3]=yInc+28;nk=1;
     if(!(missileThreat>0)){hudBearing(threatPos,cx,cy);incA=_hb[HB_A];nk=indKeepArrow(nk,cx,cy,incA,55,43,6,1.5)}}
   if(missileThreat>0){K[nk*4]=cx-90;K[nk*4+1]=yMsl;K[nk*4+2]=cx+90;K[nk*4+3]=yMsl+mslH;nk++;
@@ -8615,23 +8616,23 @@ function drawHUD(){
   if(glassOn){hud.save();glassPath();hud.clip();nk=drawGlass(nk,gf,hdg,pitch,gs);hud.restore()}
   // The heading tape (its box and the caret under it) and the radar's disc, 3 px clear all
   // round (everything the radar draws is inside it), both drawn after the indicators.
-  if(tape){const hw=beside?241:L.tw+1;K[nk*4]=cx-hw;K[nk*4+1]=7;K[nk*4+2]=cx+hw;K[nk*4+3]=39;nk++}
+  if(tape){const hw=beside?241:L.tw+1;K[nk*4]=cx-hw;K[nk*4+1]=L.t+7;K[nk*4+2]=cx+hw;K[nk*4+3]=L.t+39;nk++}
   if(!(mfds&2)||phone){const r=L.rr+5;K[nk*4]=L.rx-r;K[nk*4+1]=L.ry-r;K[nk*4+2]=L.rx+r;K[nk*4+3]=L.ry+r;nk++}
   // The two corner panels, scaled by hk about their outer bottom corners (see there): drawn
   // after the indicators, and opaque enough in places (the bars, the text) to hide an arc.
-  if(phone){const x=L.rx-L.rr-14,y=L.ry+L.rr;K[nk*4]=x-L.kw;K[nk*4+1]=y-56;K[nk*4+2]=x;K[nk*4+3]=y;nk++;K[nk*4]=L.px-L.kw;K[nk*4+1]=54;K[nk*4+2]=L.px;K[nk*4+3]=90;nk++}
+  if(phone){const x=L.rx-L.rr-14,y=L.ry+L.rr;K[nk*4]=x-L.kw;K[nk*4+1]=y-56;K[nk*4+2]=x;K[nk*4+3]=y;nk++;K[nk*4]=L.px-L.kw;K[nk*4+1]=L.t+54;K[nk*4+2]=L.px;K[nk*4+3]=L.t+90;nk++}
   if(!(mfds&1)&&!phone){K[nk*4]=HUD_MX;K[nk*4+1]=h-HUD_MY-HUD_LH*hk;K[nk*4+2]=HUD_MX+HUD_PW*hk;K[nk*4+3]=h-HUD_MY;nk++}
   if(!(mfds&4)&&!phone){K[nk*4]=w-HUD_MX-HUD_PW*hk;K[nk*4+1]=h-HUD_MY-HUD_RH*hk;K[nk*4+2]=w-HUD_MX;K[nk*4+3]=h-HUD_MY;nk++}
   // The texts drawn after them while they are up: HULL CRITICAL and PULL UP, which blink, and
   // the volume toast. Each by its ink, measured once (hudTextExt), and 2 px.
-  const hcY=phone?55:dash?Math.round(cy-.165*gf):60,puY=hcY+(phone?16:20);                                // on the glass in the cockpit
+  const hcY=phone?L.t+55:dash?Math.round(cy-.165*gf):L.t+60,puY=hcY+(phone?16:20);                                // on the glass in the cockpit
   if(player.hp<30){hudTextExt(0);nk=indKeepText(nk,0,cx,hcY)}
   if(playerJet.position.y<60){hudTextExt(4);nk=indKeepText(nk,4,cx,puY)}
-  if(performance.now()<audioToastUntil){hudTextExt(8);nk=indKeepText(nk,8,cx,58)}
+  if(performance.now()<audioToastUntil){hudTextExt(8);nk=indKeepText(nk,8,cx,L.t+58)}
   // Each kill notification on screen, a rectangle a line. When the slots run out, the rest
   // are folded into the last rectangle, which grows to cover them: none is left out.
   // On a phone, the latest of them, as many as there is room for under the buttons.
-  const kn0=phone?Math.max(0,killNotifications.length-1-Math.max(0,Math.floor((knY-134)/46))):0;
+  const kn0=phone?Math.max(0,killNotifications.length-1-Math.max(0,Math.floor((knY-L.t-134)/46))):0;
   for(let i=kn0;i<killNotifications.length;i++){const kn=killNotifications[i],y=killNoteY(i-kn0,kn.timer/kn.maxTimer,knY),
       tx=kn.tw+2,sx=kn.sw+2,y0=y-kn.ta-2,y1=y+kn.td+2,s0=y+25-kn.sa-2,s1=y+25+kn.sd+2;
     if(s1<0)continue;
@@ -8642,17 +8643,17 @@ function drawHUD(){
 
   if(tape){
   // Heading tape: a tick every 10 degrees, a name every 30, and the heading itself in the middle.
-  hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-L.tw,8,L.tw*2,24);
+  hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-L.tw,L.t+8,L.tw*2,24);
   hud.strokeStyle=HUD_DIM;hud.lineWidth=1;hud.fillStyle=HUD_DIM;hud.font=HF[12];hud.textAlign='center';hud.beginPath();
   for(let d=Math.ceil((hdg-42)/10)*10;d<=hdg+42;d+=10){const nd=(d+360)%360,xO=(d-hdg)*3.5;
     if(Math.abs(xO)<27||Math.abs(xO)>L.tw-2)continue;
-    if(nd%30===0){if(Math.abs(xO)<L.tw-14)hud.fillText(nd===0?'N':nd===90?'E':nd===180?'S':nd===270?'W':`${nd}`,cx+xO,24)}
-    else{hud.moveTo(cx+xO,16);hud.lineTo(cx+xO,24)}}
+    if(nd%30===0){if(Math.abs(xO)<L.tw-14)hud.fillText(nd===0?'N':nd===90?'E':nd===180?'S':nd===270?'W':`${nd}`,cx+xO,L.t+24)}
+    else{hud.moveTo(cx+xO,L.t+16);hud.lineTo(cx+xO,L.t+24)}}
   hud.stroke();
-  hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(String(hdg%360).padStart(3,'0'),cx,26);hud.textAlign='left';
-  hud.beginPath();hud.moveTo(cx,32);hud.lineTo(cx-4,38);hud.lineTo(cx+4,38);hud.closePath();hud.fill();
-  if(beside){hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-240,8,84,24);hud.fillRect(cx+156,8,84,24);hud.fillStyle=HUD_TXT;hud.textAlign='center';
-    hud.fillText(`${Math.round(player.velocity.length()*1.94384)} kt`,cx-198,26);hud.fillText(`${Math.round(playerJet.position.y)} m`,cx+198,26);hud.textAlign='left'}}
+  hud.font=HFB[16];hud.fillStyle=HUD_TXT;hud.fillText(String(hdg%360).padStart(3,'0'),cx,L.t+26);hud.textAlign='left';
+  hud.beginPath();hud.moveTo(cx,L.t+32);hud.lineTo(cx-4,L.t+38);hud.lineTo(cx+4,L.t+38);hud.closePath();hud.fill();
+  if(beside){hud.fillStyle=HUD_SCRIM;hud.fillRect(cx-240,L.t+8,84,24);hud.fillRect(cx+156,L.t+8,84,24);hud.fillStyle=HUD_TXT;hud.textAlign='center';
+    hud.fillText(`${Math.round(player.velocity.length()*1.94384)} kt`,cx-198,L.t+26);hud.fillText(`${Math.round(playerJet.position.y)} m`,cx+198,L.t+26);hud.textAlign='left'}}
 
   // The two corner panels, scaled by hk (hudPanelScale) from their outer bottom corners, which
   // are their origins. No text in them is under 12 units: at 720p that is 16.5 px, the size a
@@ -8757,7 +8758,7 @@ function drawHUD(){
     hud.restore();hud.textAlign='left';hud.shadowBlur=0}
 
   if(performance.now()<audioToastUntil){
-    hud.font=HUD_LATE_FONT[2];hud.fillStyle=snd.muted?HUD_WARN:HUD_TXT;hud.textAlign='center';hud.fillText(hudToastText(),cx,58);hud.textAlign='left'}
+    hud.font=HUD_LATE_FONT[2];hud.fillStyle=snd.muted?HUD_WARN:HUD_TXT;hud.textAlign='center';hud.fillText(hudToastText(),cx,L.t+58);hud.textAlign='left'}
   drawIndicatorsOnTop();
   if(inside){if(glassOn)hudToGlass();drawDisplays();drawVignettes(w,h)}
 }

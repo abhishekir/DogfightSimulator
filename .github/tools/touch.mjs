@@ -25,7 +25,7 @@
  * 6. The picture fills the window when the phone is turned, even where the browser sends its one
  *    `resize` with the old size in window.innerWidth, as an iPhone's does; upright the game waits, whatever
  *    is pressed, and goes on by itself when it is turned.
- * 7. At eleven sizes, two with a notch and four of a tablet upright: no button over another, over the HUD's readings or off the safe
+ * 7. At fourteen sizes, three with a notch, three with a bar over the top edge and five of a tablet upright: no button over another, over the HUD's readings or off the safe
  *    part of the screen, and none under 40 px. Frames of each to .github/tools/out/: look at them.
  *
  * It cannot show what a real phone's sensor, browser or GPU does. Exits 1 on a failed check.
@@ -35,7 +35,7 @@ import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 
 const part = arg('part', ''), out = await outDir(), want = p => !part || part === p;
 const results = [], errors = [], check = (name, ok, detail) => { results.push(!!ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
-const X = `window.__x = { tilt, touch, view, launch, spawnEnemy, addKillNotification, hudLayout, objectiveBox, sizes(){return [renderer.domElement.clientWidth,renderer.domElement.clientHeight,hudCanvas.clientWidth,hudCanvas.clientHeight,Math.round(camera.aspect*1000)]},
+const X = `window.__x = { hud: drawHUD, tilt, touch, view, launch, spawnEnemy, addKillNotification, hudLayout, hudCanvas, get keep(){return _indKeep}, objectiveBox, sizes(){return [renderer.domElement.clientWidth,renderer.domElement.clientHeight,hudCanvas.clientWidth,hudCanvas.clientHeight,Math.round(camera.aspect*1000)]},
   get targetCam(){return targetCam}, get chosen(){return chosenTarget}, hold(){waveState='hold'}, threat(v){missileThreat=v}, get wingT(){return wingman.attackT+wingman.queued}, rest(){wingman.cd=wingman.attackT=wingman.queued=0}, endGame, toMenu };\nwindow.__g = {`;
 // `answer`: what the player says when the page asks for the sensor, or null for a browser that has none to ask.
 async function phone(w, h, answer = 'granted', transform = x => splice(stepper(x), 'window.__g = {', X), isMobile = true) {
@@ -176,24 +176,29 @@ async function screen() {
   check('upright the game waits and says why, whatever is pressed; turned it goes on', T.waits && T.says && T.goes && T.stays.every(t => t && t === T.stays[0]), T);
   if (!part && arg('page', '')) return;
   const g = await phone(844, 390), p = g.page, cdp = await p.context().newCDPSession(p); await g.fly(1); const bad = [];
-  for (const [w, h, side, bottom] of [[667, 331, 0, 0], [740, 340, 0, 0], [863, 360, 0, 0], [844, 369, 47, 21], [932, 430, 59, 21], [1024, 768, 0, 20], [1366, 1024, 0, 20], [600, 960, 0, 0], [744, 1133, 0, 20], [768, 1024, 0, 0], [820, 1180, 0, 20]]) {
-    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: side, right: side, bottom, top: 0 } }); await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(150);
-    const r = await p.evaluate(render => { const G = window.__g, x = window.__x; x.tilt.ok = true; G.player.hp = 64; G.jet.position.y = 1500; if (!G.enemies.length) x.spawnEnemy({}, 'bomber'); for (let i = 0; i < 3; i++) G.frame(1 / 30, false); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); G.frame(1 / 30, render);
+  // The boxes at the top as the HUD draws them, not as its layout says.
+  await p.evaluate(() => { const c = window.__x.hudCanvas.getContext('2d'), f = c.fillRect.bind(c); window.__boxes = {}; c.fillRect = (x, y, w, h) => { const k = w === 150 && h === 36 ? 'phase' : h === 24 ? 'tape' : ''; if (k) window.__boxes[k] = [k, x, y, x + w, y + h + (k === 'tape' ? 6 : 0)]; f(x, y, w, h); }; });
+  for (const [w, h, side, bottom, top = 0] of [[667, 331, 0, 0], [740, 340, 0, 0], [863, 360, 0, 0], [844, 369, 47, 21], [932, 430, 59, 21], [1024, 768, 0, 20], [1366, 1024, 0, 20], [600, 960, 0, 0], [744, 1133, 0, 20], [768, 1024, 0, 0], [820, 1180, 0, 20],
+    [768, 1024, 0, 20, 24], [1024, 768, 0, 20, 24], [932, 430, 59, 21, 24]]) {
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: side, right: side, bottom, top } }); await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(150);
+    const r = await p.evaluate(render => { const G = window.__g, x = window.__x; x.tilt.ok = true; G.player.hp = 64; G.jet.position.y = 1500; if (!G.enemies.length) x.spawnEnemy({}, 'bomber'); for (let i = 0; i < 3; i++) G.frame(1 / 30, false); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); window.__boxes = {}; G.frame(1 / 30, render); if (!render) x.hud();
       const L = x.hudLayout(innerWidth, innerHeight), o = x.objectiveBox(innerWidth, innerHeight), ry = L.ry + L.rr, rx = L.rx - L.rr - 14;
       const rects = [...document.querySelectorAll('#touch [data-t]')].map(e => { const b = e.getBoundingClientRect(); return [e.dataset.t, b.left, b.top, b.right, b.bottom, e.classList.contains('tb') && !e.classList.contains('top')]; });
-      return { rects, boxes: [['objective', o.x, o.y, o.x + o.w, o.y + o.h], ['radar', L.rx - L.rr, L.ry - L.rr, L.rx + L.rr, L.ry + L.rr], ['data', rx - L.kw, ry - 56, rx, ry], ['phase', L.px - L.kw, 54, L.px, 90], ['tape', L.rx - L.tw, 8, L.rx + L.tw, 38]], view: { ...x.view } }; }, !flag('no-render'));
+      return { rects, boxes: [['objective', o.x, o.y, o.x + o.w, o.y + o.h], ['radar', L.rx - L.rr, L.ry - L.rr, L.rx + L.rr, L.ry + L.rr], ['data', rx - L.kw, ry - 56, rx, ry], ...Object.values(window.__boxes)], keep: [...x.keep], view: { ...x.view } }; }, !flag('no-render'));
     const hit = (a, b) => { // round buttons by their circles
       const A = [(a[1] + a[3]) / 2, (a[2] + a[4]) / 2, (a[3] - a[1]) / 2], B = [(b[1] + b[3]) / 2, (b[2] + b[4]) / 2, (b[3] - b[1]) / 2];
       if (a[5] && b[5]) return Math.hypot(A[0] - B[0], A[1] - B[1]) < A[2] + B[2] + 3; if (b[5]) return hit(b, a);
       if (a[5]) { const x = Math.max(b[1], Math.min(A[0], b[3])), y = Math.max(b[2], Math.min(A[1], b[4])); return Math.hypot(A[0] - x, A[1] - y) < A[2] + 1; } return a[1] < b[3] && a[3] > b[1] && a[2] < b[4] && a[4] > b[2]; };
     const list = [...r.rects, ...r.boxes];
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (hit(list[i], list[j])) bad.push(`${w}x${h}: ${list[i][0]} on ${list[j][0]}`);
-    for (const q of list) if (q[1] < side || q[2] < 0 || q[3] > w - side || q[4] > h - bottom) bad.push(`${w}x${h}: ${q[0]} off the safe area`);
+    for (const q of list) if (q[1] < side || q[2] < top || q[3] > w - side || q[4] > h - bottom) bad.push(`${w}x${h}: ${q[0]} off the safe area`);
     for (const q of r.rects) if (q[3] - q[1] < 40 || q[4] - q[2] < 40) bad.push(`${w}x${h}: ${q[0]} is ${(q[3] - q[1]).toFixed(0)}x${(q[4] - q[2]).toFixed(0)} px`);
-    if (r.view.l !== side || r.view.b !== bottom) bad.push(`${w}x${h}: insets read as ${JSON.stringify(r.view)}`);
-    if (!flag('no-render')) await p.screenshot({ path: join(out, `touch-${w}x${h}.png`) });
+    if (r.view.l !== side || r.view.b !== bottom || r.view.t !== top) bad.push(`${w}x${h}: insets read as ${JSON.stringify(r.view)}`);
+    for (const k of ['phase', 'tape', 'objective']) { const q = r.boxes.find(b => b[0] === k); let held = false;
+      for (let i = 0; q && i < r.keep.length; i += 4) held ||= r.keep[i] <= q[1] && r.keep[i + 1] <= q[2] && r.keep[i + 2] >= q[3] && r.keep[i + 3] >= q[4]; if (!held) bad.push(`${w}x${h}+${top}: ${k} ${q ? 'is in no keep-out' : 'was not drawn'}`); }
+    if (!flag('no-render')) await p.screenshot({ path: join(out, `touch-${w}x${h}${top ? '-top' + top : ''}.png`) });
   }
-  check('at eleven sizes nothing is on anything else, off the safe area or too small to press', !bad.length, bad);
+  check('at fourteen sizes nothing is on anything else, off the safe area or too small to press', !bad.length, bad);
   await g.done();
 }
 

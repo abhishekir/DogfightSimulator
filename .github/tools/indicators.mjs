@@ -4,7 +4,7 @@
  * sizes for a person to look at.
  *
  *   node .github/tools/indicators.mjs [--page file.html] [--no-render] [--sizes 800x600,1366x625,1280x720]
- *     [--self-test-leak | --self-test-leak-top] [--view cockpit] [--phone]
+ *     [--self-test-leak | --self-test-leak-top] [--view cockpit] [--phone [--top 24]]
  *
  * Nothing is simulated while the cases are drawn: enemies are put at offsets in the jet's
  * frame (ahead, right, up, in metres), the camera is snapped onto the jet, and drawHUD and
@@ -87,7 +87,7 @@
  * on the HUD's glass in place of the heading tape, the radar and the panels. Four cases written
  * for the chase view's layout (inner, fallback, pullin and the forced close0) are left out.
  * With --phone it is done on the HUD a phone has while touch has the stick, at phones' sizes,
- * without those four either.
+ * without those four either. --top is a status bar's height over the top edge.
  *
  * Renders go to .github/tools/out/indicators-<case>-<w>x<h>.png (indicators-cockpit- for that view). Exits 1 on a failed
  * check or a page error.
@@ -97,7 +97,7 @@ import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 
 // --cases a,b: these alone, without the sweep and the checks after it.
 const ONLY = arg('cases', null);
-const PHONE = flag('phone');
+const PHONE = flag('phone'), TOP = Number(arg('top', 0));
 const SIZES = arg('sizes', PHONE ? '667x331,844x369,1024x768' : '800x600,1366x625,1280x720').split(',').map(s => s.split('x').map(Number));
 const DEFAULT_SIZES = new Set(['800x600', '1366x625', '1280x720']);
 const RENDER = !flag('no-render');
@@ -200,6 +200,7 @@ const [W0, H0] = SIZES[0];
 let game, p;
 async function boot() {
   game = await openGame({ transform: h => transform(h), viewport: { width: W0, height: H0 } });
+  if (TOP) await (await game.page.context().newCDPSession(game.page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: TOP, left: 0, right: 0, bottom: 0 } });
   p = game.page;
   await p.waitForFunction(() => window.__g && window.__x, null, { timeout: 90000 });
   await p.evaluate(() => { window.__g.snd.init = () => {}; window.__g.start(); });
@@ -573,7 +574,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
   c.fillRect = (x, y, w, h) => { const R = window.__rec;
     if (R) paint('fillRect', rectBox(x, y, w, h), 0);
     if (R && ((w === 130 && h === 28) || (w === 180 && h === (window.__phone ? 26 : 44)))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
-    if (R && h === 24 && (w === 300 || (window.__phone && y === 8))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
+    if (R && h === 24 && (w === 300 || (window.__phone && y === 8 + (parseFloat(getComputedStyle(document.getElementById('touch')).paddingTop) || 0)))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
     const panel = { '190x140': 'flight panel', '190x106': 'combat panel', '262x82': 'mission panel', '262x44': 'mission panel', ...(window.__phone && { '150x56': 'flight panel', '150x36': 'combat panel', '262x94': 'mission panel', '262x56': 'mission panel' }) }[`${w}x${h}`];
     if (R && panel) { const b = rectBox(x, y, w, h); R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what: panel }); }
     fr(x, y, w, h); };
@@ -898,7 +899,7 @@ for (const [w, h] of SIZES) {
     verify(name, c.list, r, `${w}x${h}`);
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
-        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (PHONE ? Math.min(c.kills || 0, 1 + Math.max(0, Math.floor((Math.round(h * .37) - 134) / 46))) : c.kills || 0)],   // a phone shows the latest that fit
+        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (PHONE ? Math.min(c.kills || 0, 1 + Math.max(0, Math.floor((Math.round(h * .37) - TOP - 134) / 46))) : c.kills || 0)],   // a phone shows the latest that fit
 
         'heading tapes': [/^heading tape$/, COCKPIT ? 0 : 1], 'radar discs': [/^radar$/, COCKPIT ? 0 : 1],
         'corner panels': [/ panel$/, (COCKPIT ? 0 : 2) + (c.mission != null ? 1 : 0)], 'radar range labels': [/^"2 km"$/, COCKPIT ? 0 : 1],

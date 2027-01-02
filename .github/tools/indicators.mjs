@@ -4,7 +4,7 @@
  * sizes for a person to look at.
  *
  *   node .github/tools/indicators.mjs [--page file.html] [--no-render] [--sizes 800x600,1366x625,1280x720]
- *     [--self-test-leak | --self-test-leak-top] [--view cockpit]
+ *     [--self-test-leak | --self-test-leak-top] [--view cockpit] [--phone [--top 24]]
  *
  * Nothing is simulated while the cases are drawn: enemies are put at offsets in the jet's
  * frame (ahead, right, up, in metres), the camera is snapped onto the jet, and drawHUD and
@@ -86,6 +86,8 @@
  * With --view cockpit the same is done from the cockpit, whose keep-outs are the blocks of text
  * on the HUD's glass in place of the heading tape, the radar and the panels. Four cases written
  * for the chase view's layout (inner, fallback, pullin and the forced close0) are left out.
+ * With --phone it is done on the HUD a phone has while touch has the stick, at phones' sizes,
+ * without those four either. --top is a status bar's height over the top edge.
  *
  * Renders go to .github/tools/out/indicators-<case>-<w>x<h>.png (indicators-cockpit- for that view). Exits 1 on a failed
  * check or a page error.
@@ -95,14 +97,16 @@ import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 
 // --cases a,b: these alone, without the sweep and the checks after it.
 const ONLY = arg('cases', null);
-const SIZES = arg('sizes', '800x600,1366x625,1280x720').split(',').map(s => s.split('x').map(Number));
+const PHONE = flag('phone'), TOP = Number(arg('top', 0));
+const SIZES = arg('sizes', PHONE ? '667x331,844x369,1024x768' : '800x600,1366x625,1280x720').split(',').map(s => s.split('x').map(Number));
 const DEFAULT_SIZES = new Set(['800x600', '1366x625', '1280x720']);
 const RENDER = !flag('no-render');
-const COCKPIT = arg('view', '') === 'cockpit', PRE = COCKPIT ? 'indicators-cockpit-' : 'indicators-';
+const COCKPIT = arg('view', '') === 'cockpit', PRE = COCKPIT ? 'indicators-cockpit-' : PHONE ? 'indicators-phone-' : 'indicators-', CHASE = !COCKPIT && !PHONE;
 const OUT = await outDir();
 
 const transform = html => {
   html = stepper(html);
+  if (PHONE) html = splice(html, "const HANDHELD = matchMedia('(pointer: coarse)').matches;", 'const HANDHELD = true; window.__phone = true;');
   html = splice(html, 'while (terrainQueue.length && performance.now() < deadline) {', 'while (terrainQueue.length) {');
   // For the allocation check: a copy of drawEnemyIndicators that stops before it draws, and
   // optionally a known leak planted in both, to show the check catches one.
@@ -196,6 +200,7 @@ const [W0, H0] = SIZES[0];
 let game, p;
 async function boot() {
   game = await openGame({ transform: h => transform(h), viewport: { width: W0, height: H0 } });
+  if (TOP) await (await game.page.context().newCDPSession(game.page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: TOP, left: 0, right: 0, bottom: 0 } });
   p = game.page;
   await p.waitForFunction(() => window.__g && window.__x, null, { timeout: 90000 });
   await p.evaluate(() => { window.__g.snd.init = () => {}; window.__g.start(); });
@@ -563,20 +568,21 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
       paint('stroke', strokeBox(pb, subs), 0, ind); }
     st(...a); };
   // The warnings' boxes: INCOMING 130x28, MISSILE 180x44.
+  // (On a phone the second is 26 tall, the tape narrower, the panels 150x56 and 150x36.)
   // The heading tape, 300x24, and the caret below it to 6 px under its box. The corner panels'
   // backgrounds, 190x140 and 190x106 in their own units, through the transform in force.
   c.fillRect = (x, y, w, h) => { const R = window.__rec;
     if (R) paint('fillRect', rectBox(x, y, w, h), 0);
-    if (R && ((w === 130 && h === 28) || (w === 180 && h === 44))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
-    if (R && w === 300 && h === 24) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
-    const panel = { '190x140': 'flight panel', '190x106': 'combat panel', '262x82': 'mission panel', '262x44': 'mission panel' }[`${w}x${h}`];
+    if (R && ((w === 130 && h === 28) || (w === 180 && h === (window.__phone ? 26 : 44)))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h, what: w === 130 ? 'INCOMING' : 'MISSILE' });
+    if (R && h === 24 && (w === 300 || (window.__phone && y === 8 + (parseFloat(getComputedStyle(document.getElementById('touch')).paddingTop) || 0)))) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: x, y0: y, x1: x + w, y1: y + h + 6, what: 'heading tape' });
+    const panel = { '190x140': 'flight panel', '190x106': 'combat panel', '262x82': 'mission panel', '262x44': 'mission panel', ...(window.__phone && { '150x56': 'flight panel', '150x36': 'combat panel', '262x94': 'mission panel', '262x56': 'mission panel' }) }[`${w}x${h}`];
     if (R && panel) { const b = rectBox(x, y, w, h); R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, what: panel }); }
     fr(x, y, w, h); };
   // The radar's disc: the HUD's only filled circle of radius 87.
   const fl = c.fill.bind(c);
   c.fill = (...a) => { const R = window.__rec, P = a[0] instanceof Path2D;
     if (R) paint(P ? 'fill(Path2D)' : unb ? 'fill with arcTo' : 'fill', P || unb ? ALL : pb, 0);
-    if (R && !P) for (const q of path) if (q.r === 87 && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - 87, y0: q.y - 87, x1: q.x + 87, y1: q.y + 87, what: 'radar' });
+    if (R && !P) for (const q of path) if ((window.__phone ? q.r > 30 && q.r < 50 : q.r === 87) && q.a1 - q.a0 >= 2 * Math.PI - 1e-9) R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, x0: q.x - q.r, y0: q.y - q.r, x1: q.x + q.r, y1: q.y + q.r, what: 'radar' });
     fl(...a); };
   // Text to keep clear of, as measured in the font it is drawn in and where it is drawn.
   c.fillText = (t, x, y, mw) => { const R = window.__rec, b = R ? textBox(t, x, y, mw) : null;
@@ -592,7 +598,7 @@ await p.evaluate(() => { const c = document.getElementById('hud-canvas').getCont
     // text, and the kill notifications' (ENEMY DESTROYED, then the score and the rack).
     // And the texts drawn after the indicators that come and go: HULL CRITICAL, PULL UP and
     // the volume toast.
-    if (R && (/\b36px/.test(c.font) || /HOSTILES INBOUND|^MORE BOMBERS, WITH ESCORT$|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^2 km$/.test(t)))
+    if (R && ((window.__phone ? /\b22px/ : /\b36px/).test(c.font) || /HOSTILES INBOUND|^MORE BOMBERS, WITH ESCORT$|HULL REPAIRED|^ENEMY DESTROYED$|^\+\d+( MSL)?$|^RACK FULL$|^WARNING: HULL CRITICAL$|^PULL UP$|^AUDIO MUTED$|^VOLUME \[|^2 km$/.test(t)))
       R.boxes.push({ seq: R.seq = (R.seq || 0) + 1, ...textBox(t, x, y), what: `"${t}"` });
     ft(t, x, y, mw); }; });
 
@@ -893,7 +899,8 @@ for (const [w, h] of SIZES) {
     verify(name, c.list, r, `${w}x${h}`);
     if (name === 'eight') check(r.arcs.some(a => Math.abs(a.rr - r.R) > .5), `${w}x${h}: the eight-enemy case moved no arc off the ring`);
     { const kinds = { warnings: [/^(INCOMING|MISSILE)$/, (c.warn || '').length], arrows: [/arrow|chevron/, (c.warn || '').length ? 1 : 0],
-        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (c.kills || 0)],
+        'banner lines': [/^"(WAVE|\d+ HOSTILES|\+25 HULL|SHIELD|MORE BOMBERS)/, c.bannerLines ?? (c.banner ? 2 : 0)], 'kill notification lines': [/^"(ENEMY|\+\d+( MSL)?"$|RACK)/, 3 * (PHONE ? Math.min(c.kills || 0, 1 + Math.max(0, Math.floor((Math.round(h * .37) - TOP - 134) / 46))) : c.kills || 0)],   // a phone shows the latest that fit
+
         'heading tapes': [/^heading tape$/, COCKPIT ? 0 : 1], 'radar discs': [/^radar$/, COCKPIT ? 0 : 1],
         'corner panels': [/ panel$/, (COCKPIT ? 0 : 2) + (c.mission != null ? 1 : 0)], 'radar range labels': [/^"2 km"$/, COCKPIT ? 0 : 1],
         'late texts': [/^"(WARNING: HULL CRITICAL|PULL UP|AUDIO MUTED|VOLUME \[.*)"$/, c.late ? 3 : 0] };
@@ -945,14 +952,14 @@ if (ONLY) { for (const f of fails) console.log(`FAIL ${f}`); console.log(fails.l
   const r = await snap(c, RENDER); verify('kills13', c.list, r, '1280x1400');
   const lines = r.boxes.filter(b => /^"(ENEMY|\+\d+( MSL)?"$|RACK)/.test(b.what) && b.y1 >= 0).length;
   console.log(`1280x1400 kills13: ${lines} notification lines on screen, ${r.keeps.length} keep-out rectangles`);
-  if (!COCKPIT) check(lines === 39 && r.keeps.length === 32, `1280x1400 kills13: expected 39 notification lines on screen and all 32 keep-out slots in use, got ${lines} and ${r.keeps.length}`);
+  if (CHASE) check(lines === 39 && r.keeps.length === 32, `1280x1400 kills13: expected 39 notification lines on screen and all 32 keep-out slots in use, got ${lines} and ${r.keeps.length}`);
   if (RENDER) { const f = join(OUT, PRE + 'kills13-1280x1400.png'); await p.screenshot({ path: f }); shots.push(f); } }
 
 // The inner radii when the band's width alone puts the ring's first radius past the screen
 // (review): at 640x360, pulled up for 95 frames, a target 35 m ahead and one contact at 5
 // degrees behind the camera. The gun ring is just inside the indicators' ring, every radius
 // outside it clips the top of the screen, and one inside the gun ring is clear.
-if (!COCKPIT) { await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(200);
+if (CHASE) { await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(200);
   const c = { pose: { bank: 0, pull: 95 }, list: [{ at: [35, 0, 3] }, { cam: [5, 900] }] };
   const r = await snap(c, RENDER); verify('inner', c.list, r, '640x360');
   console.log(`640x360 inner: ring ${r.R.toFixed(1)} px, gun ring ${r.ring.toFixed(1)} px, the arc at ${r.arcs.map(a => a.rr.toFixed(1) + ' px over ' + a.over).join(', ')}`);
@@ -968,7 +975,7 @@ if (!COCKPIT) { await p.setViewportSize({ width: 640, height: 360 }); await p.wa
 // set of warnings, pulled up for 0, 30 and 95 frames). So it is reached here by forcing, in that
 // same layout, the seven arcs onto one at 395 px, just past the gun ring's ticks: only the count
 // is checked, since the placement is not the game's.
-if (!COCKPIT) { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
+if (CHASE) { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
   const c = { pose: { bank: 0, pull: 30 }, warn: 'im',
     list: [{ at: [26, 0, 3] }, ...[0, 1, 2, 3, 4, 5, 6].map(k => ({ cam: [-90, 300 + 20 * k] }))] };
   await p.evaluate(() => window.__x.forcePlace([[395, -1], [395, 0]]));
@@ -992,7 +999,7 @@ if (!COCKPIT) { await p.setViewportSize({ width: 800, height: 600 }); await p.wa
 // game without the pull-in cannot put the count clear. (It was a layout with the banner's
 // second line and a missile up together, which play does not reach, and which needed the
 // pull-in only for a banner reading "0 HOSTILES INBOUND": a review.)
-if (!COCKPIT) { await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(200);
+if (CHASE) { await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(200);
   const c = { warn: 'm', list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3, 4].map(k => ({ cam: [35, 300 + 20 * k] }))] };
   const r = await snap(c, RENDER); verify('pullin', c.list, r, '640x360');
   const a = r.arcs.find(a => a.cnt > 1), ai = r.arcs.indexOf(a), cp = (r.countPlaces || []).find(x => x.k === ai);
@@ -1009,7 +1016,7 @@ if (!COCKPIT) { await p.setViewportSize({ width: 640, height: 360 }); await p.wa
 // contacts dead ahead behind a target 32 m away, three merged at 251.8 px and one at 237.8,
 // inside a gun ring of 260 px, at 800x600). The count went onto the arc at 237.8 px; pulled in
 // clear of the line, it must take a place along the ring.
-if (!COCKPIT) { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
+if (CHASE) { await p.setViewportSize({ width: 800, height: 600 }); await p.waitForTimeout(200);
   const c = { list: [{ at: [32, 0, 3] }, ...[0, 1, 2, 3].map(k => ({ cam: [0, 300 + 20 * k] }))] };
   await p.evaluate(() => window.__x.forcePlace([[251.8, -1], [237.8, -1], [251.8, 0]]));
   const r = await snap(c, RENDER);

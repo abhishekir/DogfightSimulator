@@ -77,6 +77,8 @@ window.__g = {
   get lockProgress(){return lockProgress}, get lockTarget(){return lockTarget}, get deathCamTimer(){return deathCamTimer},
   get terrainQueue(){return terrainQueue.length}, get camera(){return camera},
   ground: getGroundHeight, togglePause,
+  // A phone's tilt and touch, or null on a copy of the game from before them.
+  get touch(){return typeof touch==='undefined'?null:touch}, get tilt(){return typeof tilt==='undefined'?null:tilt},
   // The missions (null on a copy of the game from before them): the one being flown, how to
   // launch one by its index, and picking a target as TAB does, pressed until it is this one.
   get mission(){return typeof mission==='undefined'?null:mission}, get endKind(){return typeof endKind==='undefined'?'dead':endKind},
@@ -137,8 +139,9 @@ export const straightTargets = html => splice(html,
  * Load the game with `transform` applied to its source. Returns the browser, the page and
  * `errors`, a Map of everything the page reported as broken (uncaught exceptions, console
  * errors, WebGL errors, failed requests) with a count for each.
+ * `context` is anything else for the browser's context, such as a phone's touch screen.
  */
-export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, scale = 1, args = [] } = {}) {
+export async function openGame({ transform = h => h, viewport = { width: 640, height: 360 }, scale = 1, args = [], context: more = {} } = {}) {
   const page = arg('page', join(ROOT, 'index.html'));
   let source = await readFile(page, 'utf8');
   const aircraft = arg('aircraft', '');
@@ -150,7 +153,7 @@ export async function openGame({ transform = h => h, viewport = { width: 640, he
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
     '--ignore-gpu-blocklist', '--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required', ...args] });
-  const context = await browser.newContext({ viewport, deviceScaleFactor: scale });
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale, ...more });
   if (VENDOR) {
     if (!existsSync(VENDOR)) throw new Error(`SMOKE_VENDOR_DIR does not exist: ${VENDOR}`);
     await context.route('https://cdn.jsdelivr.net/npm/three@*/**', route => {

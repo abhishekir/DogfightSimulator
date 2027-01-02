@@ -66,10 +66,15 @@ detail behind everything below; read it before starting work.**
 - **Use `smoothT(k, dt)` for smoothing, never `lerp(a, b, k * dt)`.** The latter
   is frame-rate dependent and diverges outright once `k * dt` exceeds 2, which a
   single long frame is enough to trigger.
-- **One stick.** Keys, mouse and gamepad all fill `ctl`, and `updatePlayer` flies
+- **One stick.** Keys, mouse, gamepad and touch all fill `ctl`, and `updatePlayer` flies
   from that and nothing else. Read a new control there, never `keys` further
   down, and give it a row in `CONTROLS`, which draws the table on the start and
   pause screens.
+- **The window's size is `view`**, never `window.innerWidth`: an iPhone reports the old one while it
+  turns. `view.l/r/t/b` are the edges under a notch or home bar. Where the HUD's pieces go is
+  `hudLayout`, which has a phone's arrangement too: move a piece there and both must be looked at.
+- **A touch button's label takes no touches** (`pointer-events:none`). It is replaced while the finger
+  is down, and the lift of a finger whose element has gone is told to nobody: the button stuck.
 - **The player's aircraft is one row of `AIRCRAFT`** (`plane` is the one flying):
   its builder, its hard points, camera, rates, speed and stores. Never write a
   wingtip, a rate or a missile count as a number elsewhere. Shapes are built in
@@ -114,7 +119,7 @@ left unset, because fetching the pinned CDN URLs for real is part of what is
 being tested.
 
 It is a smoke test, not a test suite. It proves the game still starts and draws.
-Nineteen more tools in `.github/tools/` go further. They run locally, not in CI,
+Twenty more tools in `.github/tools/` go further. They run locally, not in CI,
 take the same two environment variables, and exit non-zero on failure; each
 takes `--page <file>` to test another copy of the game, which is how a
 before/after comparison is done, `--aircraft f22|j36|f47` to fly another of the
@@ -129,7 +134,7 @@ the view themselves).
   explosion, impact or hit spark refused a particle. Ten game-minutes take
   about a minute. It also reports how close the particle pool came to empty
   and, per emitter, how many particles were requested, dropped and evicted.
-  `--mouse` has the person-like pilot fly with the mouse, and `--level
+  `--mouse` has the person-like pilot fly with the mouse, `--touch` by tilting a phone, and `--level
   cadet|pilot|ace` sets the difficulty.
   `--pilot person` flies the person-like pilot (`person.mjs`: steers by the
   HUD, with a reaction delay and aim noise) instead, and for either pilot it
@@ -171,6 +176,12 @@ the view themselves).
   that it holds, stays upright and inside its limits, which device has the stick
   and when it changes hands, every pad and mouse button, the wheel in pixels and
   lines and from a trackpad, and that the keys fly the same with a pad plugged in. Run it after touching the controls.
+- `touch.mjs [--part steer|buttons|screen] [--no-render]` — a page that believes it is a phone: the
+  tilt worked out from made-up sensor readings in every orientation, what the jet does with it at 60
+  and 30 fps, every touch button pressed where it is drawn, the sensor allowed, refused and absent,
+  the picture filling the window after a turn that reports the old size, and at fourteen sizes nothing
+  over anything else or under a notch. Run it after touching the controls, the HUD's layout or the
+  screens, and look at its frames. It knows nothing of a real phone's sensor, browser or GPU.
 - `views.mjs [--no-render]` — the cockpit glass's symbols lie on what they stand
   for; the target camera holds the target from every side, never goes through
   the jet or the ground, and moves on when the target dies; the cockpit is seen
@@ -300,7 +311,8 @@ the view themselves).
   reading over the limit is a real allocation, however intermittent (the
   12.5 B a call some runs once read was a double boxed on return from a
   function V8 sometimes did not inline; TODO.md). With `--view cockpit` it checks
-  the same against the text on the HUD's glass; run both.
+  the same against the text on the HUD's glass, and with `--phone` against a phone's HUD (`--top 24` puts
+  a status bar over its top edge); run all three.
 
 Everything below is still on you.
 

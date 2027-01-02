@@ -1315,16 +1315,24 @@ did before there was anything else (`controls.mjs` checks it).
   not, with rumble on hits. Not tried on a real pad: the checks feed the game a
   made-up one.
 - **Touch** (`touch`, `tilt`, `readTouch`, `syncTouch`). Tilting the phone moves the mouse's aim point
-  at a rate, up to 50°/s across and 40°/s up, always along the horizon, and `flyToAim` does the
-  rest. Full rate is at 23° of lean, with 2° of slack and the pad's curve between. How it
+  at a rate, up to nearly the jet's own pitch rate (`TOUCH_TURN`, `TOUCH_CLIMB`), always along the
+  horizon, and `flyToAim` does the rest. Full rate is at 16° of lean, with 1.5° of slack and a nearly
+  straight curve between (`easeTilt`). How it
   is held is worked out from gravity (`onTilt`), not from the browser's beta and gamma, which jump
   with the phone upright in landscape; straight ahead is how it was held in the first 0.6 s of a flight,
   after a pause, or since LEVEL. An iPhone gives the sensor only after a tap and a question
   (`askTilt`), so a flight launches once that is answered; refused, or with no sensor, a dragged thumb
-  does the same job. `touch.mjs` checks it with made-up readings. The person-like pilot tilting
-  (`soak.mjs --touch`) made 2.5 ± 0.3 kills a minute against 3.7 ± 0.04 with the mouse, from two
-  10-minute runs each: enough to say it can be flown and fought with, not to compare closely.
-  **Not tried on a real phone**: the rates, the lean and the size of the buttons are first guesses.
+  does the same job. `touch.mjs` checks it with made-up readings.
+  The first report from a real phone (Android, Chrome) was that the directions were right and the
+  steering sluggish. Measured, a flick of 20° in 0.1 s had turned the nose 1.2–1.4° after 0.25 s, where
+  holding a key gives 6.5° in pitch. Six things each added to it: 23° to full and the pad's curve, a
+  smoothing of 55 ms, the sweep smoothed again in `moveAim`, an aim free to run 30° ahead of the nose
+  (so it went on turning once level), the stick's own 0.2 s (`STICK_TOUCH`), and the chase camera's
+  (`CHASE_TURN_TOUCH`). It is now 5.7° across and 8.4° up. `TILT_AHEAD` reads the phone a little ahead by how fast it
+  is turning. The mouse, the keys and the pad fly as they did. The person-like pilot tilting
+  (`soak.mjs --touch`) went from 2.44 ± 0.10 kills a minute to 2.77 ± 0.13 in eight 15-minute runs each;
+  with the mouse it made 3.7 in two earlier runs. What the checks cannot see is the phone's own delay: its
+  sensor, its frame rate and its screen. The new feel has **not been tried on a real phone** yet.
 - **The whole screen.** Android goes full screen and is held in landscape by `fillScreen`. An
   iPhone has no full screen for a page, so there the page fills what the browser leaves
   (`viewport-fit=cover`, `fitView`), and everything when opened from the home screen. The first

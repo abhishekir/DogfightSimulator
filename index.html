@@ -1353,8 +1353,14 @@ const touched = () => performance.now() - touch.at < 800;
 // picture is turned up from lying flat. Neither jumps where the browser's own three angles do, with
 // the phone upright in landscape. Steering is from how it was held over the first TILT_SETTLE
 // seconds of a flight, or since LEVEL was pressed.
-const TILT_DEAD = 2 * Math.PI / 180, TILT_FULL = 23 * Math.PI / 180, TILT_SETTLE = .6;
-const tilt = { ok: false, asked: false, waiting: false, denied: false, side: 0, lift: 0, side0: 0, lift0: 0, settle: TILT_SETTLE };
+// Full stick is a flick of the wrists, and the curve is nearly straight: with 23 degrees to full and
+// the pad's curve, a flick of 12 asked for a quarter of the turn the jet has, and felt like lag.
+// TILT_AHEAD is how far ahead of the sensor it reads, by how fast the phone is turning: about what
+// the sensor, the smoothing and the screen take.
+const TILT_DEAD = 1.5 * Math.PI / 180, TILT_FULL = 16 * Math.PI / 180, TILT_SETTLE = .6, TILT_AHEAD = .045;
+const easeTilt = a => .7 * a + .3 * a * a * a;
+const tilt = { ok: false, asked: false, waiting: false, denied: false, side: 0, lift: 0, side0: 0, lift0: 0, sideV: 0, liftV: 0, sideWas: 0, liftWas: 0, settle: TILT_SETTLE };
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 function onTilt(e) {
   if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;   // a browser with no sensor sends one empty event
   const R = Math.PI / 180, b = e.beta * R, g = e.gamma * R, a = (window.orientation ?? screen.orientation?.angle ?? 0) * R;
@@ -1407,10 +1413,17 @@ function readTouch(dt) {
   let x = 0, y = 0; const f = touch.held.steer, c = THREE.MathUtils.clamp;
   if (tilting()) {
     if (tilt.settle > 0) { tilt.settle -= dt; tilt.side0 = tilt.side; tilt.lift0 = tilt.lift; }
-    const bend = v => { const a = c((Math.abs(v) * settings.sens - TILT_DEAD) / (TILT_FULL - TILT_DEAD), 0, 1); return Math.sign(v) * easeStick(a); };
-    x = bend(tilt.side - tilt.side0); y = bend(Math.atan2(Math.sin(tilt.lift - tilt.lift0), Math.cos(tilt.lift - tilt.lift0)));
+    const bend = v => { const a = c((Math.abs(v) * settings.sens - TILT_DEAD) / (TILT_FULL - TILT_DEAD), 0, 1); return Math.sign(v) * easeTilt(a); }, kv = smoothT(20, dt), dt1 = Math.max(dt, 1e-3);
+    tilt.sideV += ((tilt.side - tilt.sideWas) / dt1 - tilt.sideV) * kv; tilt.liftV += (wrapAngle(tilt.lift - tilt.liftWas) / dt1 - tilt.liftV) * kv;
+    tilt.sideWas = tilt.side; tilt.liftWas = tilt.lift;
+    if (tilt.settle > 0) tilt.sideV = tilt.liftV = 0;
+    // Never past level: levelled quickly, it would otherwise ask for a turn the other way.
+    const ahead = (v, rate) => { const p = v + rate * TILT_AHEAD; return p * v > 0 ? p : 0; };
+    x = bend(ahead(tilt.side - tilt.side0, tilt.sideV)); y = bend(ahead(wrapAngle(tilt.lift - tilt.lift0), tilt.liftV));
+    // Across and up together ask for no more than either alone, as the thumb's circle does.
+    const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
   } else if (f) { const dx = (f.x - f.x0) * settings.sens / STICK_REACH, dy = (f.y0 - f.y) * settings.sens / STICK_REACH, d = Math.hypot(dx, dy), k = d > 1e-3 ? easeStick(Math.min(d, 1)) / d : 0; x = dx * k; y = dy * k; }
-  const k = smoothT(18, dt); touch.x += (x - touch.x) * k; touch.y += ((settings.invert ? -y : y) - touch.y) * k;
+  const k = smoothT(45, dt); touch.x += (x - touch.x) * k; touch.y += ((settings.invert ? -y : y) - touch.y) * k;
   if (Math.hypot(x, y) > .2) touch.steered += dt;
 }
 // A flight on a phone takes the whole screen where the browser has a way to, and holds it sideways.
@@ -6449,6 +6462,9 @@ function targetView(dt){
 // The outside of the jet or the inside: one or the other, never both.
 function showCockpit(on){for(const m of playerJet.userData.canopy)m.visible=!on;if(inCockpit===on)return;
   inCockpit=glassPass.enabled=on;_head.set(0,0,0);_headShake.set(0,0);_mfdAt=-1;snd.setCabin(on)}
+// How fast the chase camera comes round after the jet, per second. By touch there is no aim point out
+// ahead to show that the jet has heard, so the picture itself has to turn sooner.
+const CHASE_TURN=-Math.log(.008),CHASE_TURN_TOUCH=10;
 function updateCamera(dt){
   if(gameOver && deathCamTimer>0)return;
   const jw=playerJet.position,at=targetView(dt);showCockpit(settings.cockpit);
@@ -6479,7 +6495,7 @@ function updateCamera(dt){
       head.yaw+=(-ctl.lookX*2.6-head.yaw)*smoothT(8,dt);head.pitch+=(-ctl.lookY*1.1-head.pitch)*smoothT(8,dt);
       if(Math.abs(head.yaw)+Math.abs(head.pitch)>.002){_camQ.setFromAxisAngle(_axisY,head.yaw).multiply(_camQ2.setFromAxisAngle(_axisX,head.pitch));tP.applyQuaternion(_camQ);tL.applyQuaternion(_camQ)}
       tP.applyQuaternion(playerJet.quaternion).add(jw);tL.applyQuaternion(playerJet.quaternion).add(jw);
-      const lag=camInit?1-Math.pow(.008,dt):1;
+      const lag=camInit?smoothT(ctl.by==='touch'?CHASE_TURN_TOUCH:CHASE_TURN,dt):1;
       if(!camInit){camPos.copy(tP);camLook.copy(tL);camInit=true}
       // It keeps up with most of the jet's speed and is slow only to follow a turn. Left to trail
       // by all of it, it sat 122 m back at Mach 1 instead of plane.camera's 46, and the jet
@@ -6645,7 +6661,9 @@ function gunSight(){
 const ROLL_RESPONSE=15,ROLL_DAMAGED=.63;
 // Pitch and yaw, the same way. (They used to add 5.5 and 3 rad/s^2 and keep 92% a frame, which
 // at 60 fps comes to these rates and this response, and at 30 fps to 4% less.)
-const STICK_RESPONSE=5,PITCH_DAMAGED=.66;
+// By touch it is twice as quick: a key is down at once, but a wrist takes a tenth of a second to turn.
+const STICK_RESPONSE=5,STICK_TOUCH=10,PITCH_DAMAGED=.66;
+const stickResponse=()=>ctl.by==='touch'?STICK_TOUCH:STICK_RESPONSE;
 // One step of an axis: its rate approaches `to` at k per second, integrated exactly over the
 // step, so it responds the same at any frame rate. Returns the angle turned; the new rate is in
 // _axisRate.
@@ -6658,11 +6676,13 @@ function axisStep(rate,to,k,dt){const E=Math.exp(-k*dt);_axisRate=to+(rate-to)*E
 // loop, use the keys: any arrow takes the stick.)
 const AIM_LEAD=30*Math.PI/180,AIM_STEEP=Math.sin(78*Math.PI/180),AIM_GAIN=6,AIM_ROLL_GAIN=6,AIM_TURN=40;
 const _mR=new THREE.Vector3(),_mU=new THREE.Vector3(),_mF=new THREE.Vector3(),_mD=new THREE.Vector3(),_mW=new THREE.Vector3(),_mQ=new THREE.Quaternion(),_mI=new THREE.Quaternion();
-// Touch moves it at a rate instead, up to these, and always across and up as the horizon lies.
-const TOUCH_TURN=50*Math.PI/180,TOUCH_CLIMB=40*Math.PI/180,aiming=()=>ctl.by==='mouse'||ctl.by==='touch';
+// Touch moves it at a rate instead, up to these shares of the jet's own pitch rate (a turn is a pull,
+// banked), and always across and up as the horizon lies. Its aim leads the nose by less, so that the
+// jet stops when the phone is levelled and does not go on to where the aim had got to.
+const TOUCH_TURN=.95,TOUCH_CLIMB=.9,TOUCH_LEAD=7*Math.PI/180,TOUCH_ROLL_GAIN=10,aiming=()=>ctl.by==='mouse'||ctl.by==='touch';
 function moveAim(dt){
   const f=(view.h/2)/Math.tan(camera.fov*Math.PI/360),s=settings.sens/f,a=mouse.aim,byTouch=ctl.by==='touch',
-    across=byTouch?touch.x*TOUCH_TURN*dt:mouse.dx*s,up=byTouch?touch.y*TOUCH_CLIMB*dt:(settings.invert?1:-1)*mouse.dy*s;
+    across=byTouch?touch.x*TOUCH_TURN*plane.pitch*dt:mouse.dx*s,up=byTouch?touch.y*TOUCH_CLIMB*plane.pitch*dt:(settings.invert?1:-1)*mouse.dy*s;
   _mD.copy(a);
   _mF.set(0,0,-1).applyQuaternion(playerJet.quaternion);
   // With Target Camera active the camera can look sideways or astern, which would twist or invert
@@ -6674,10 +6694,13 @@ function moveAim(dt){
   a.applyQuaternion(_mQ.setFromAxisAngle(_mU,-across)).applyQuaternion(_mQ.setFromAxisAngle(_mR,up));
   // A and D still turn the jet: they carry the aim round with them.
   const yaw=(keys['KeyA']?1:0)-(keys['KeyD']?1:0);if(yaw)a.applyQuaternion(_mQ.setFromAxisAngle(_axisY,yaw*plane.yaw*dt));
-  if(Math.abs(a.y)>AIM_STEEP){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
-  const off=_mF.angleTo(a);if(off>AIM_LEAD){_mW.crossVectors(_mF,a).normalize();a.copy(_mF).applyQuaternion(_mQ.setFromAxisAngle(_mW,AIM_LEAD))}
+  const steep=Math.abs(a.y)>AIM_STEEP;if(steep){const k=Math.sqrt((1-AIM_STEEP*AIM_STEEP)/Math.max(a.x*a.x+a.z*a.z,1e-9));a.set(a.x*k,Math.sign(a.y)*AIM_STEEP,a.z*k)}
+  const off=_mF.angleTo(a),lead=byTouch?TOUCH_LEAD:AIM_LEAD;if(off>lead){_mW.crossVectors(_mF,a).normalize();a.copy(_mF).applyQuaternion(_mQ.setFromAxisAngle(_mW,lead))}
   a.normalize();
-  // How fast the aim is being swept, smoothed: the turn the jet needs while it keeps up.
+  // How fast the aim is being swept, smoothed: the turn the jet needs while it keeps up. A mouse
+  // moves in jerks; touch says how fast it wants to turn, and smoothing that again only makes it late.
+  // (Not at the steepest the aim goes: it has stopped there, and the nose would be pushed on past it.)
+  if(byTouch&&!steep){mouse.rate.copy(_mU).multiplyScalar(-across).addScaledVector(_mR,up).divideScalar(Math.max(dt,1e-3));return}
   _mW.crossVectors(_mD,a).divideScalar(Math.max(dt,1e-3));mouse.rate.lerp(_mW,smoothT(6,dt));
 }
 // The stick that turns the nose onto the aim. Pitch and yaw close the angle at AIM_GAIN per
@@ -6690,14 +6713,14 @@ function flyToAim(){
   _mI.copy(playerJet.quaternion).invert();
   _mD.copy(mouse.aim).applyQuaternion(_mI);_mW.copy(mouse.rate).applyQuaternion(_mI);_mU.set(0,1,0).applyQuaternion(_mI);
   const pE=Math.atan2(_mD.y,-_mD.z),yE=Math.atan2(-_mD.x,-_mD.z),c=THREE.MathUtils.clamp;
-  const axis=(err,sweep,rate,max)=>c((AIM_GAIN*err+sweep-AIM_GAIN*(rate-sweep)/STICK_RESPONSE)/max,-1,1);
+  const axis=(err,sweep,rate,max)=>c((AIM_GAIN*err+sweep-AIM_GAIN*(rate-sweep)/stickResponse())/max,-1,1);
   ctl.pitch=axis(pE,_mW.x,player.pitchRate,plane.pitch);ctl.yaw=axis(yE,_mW.y,player.yawRate,plane.yaw);
   // Across the nose, in the jet's frame (x right, y toward the canopy): the turn, less any part
   // of it that points down in the world, then gravity.
   const un=Math.hypot(_mU.x,_mU.y)||1,ux=_mU.x/un,uy=_mU.y/un;
   let tx=-(AIM_GAIN*yE+_mW.y)*AIM_TURN,ty=(AIM_GAIN*pE+_mW.x)*AIM_TURN;const down=Math.min(tx*ux+ty*uy,0);
   tx-=ux*down;ty-=uy*down;tx+=_mU.x*9.81;ty+=_mU.y*9.81;
-  ctl.roll=c(AIM_ROLL_GAIN*Math.atan2(-tx,ty)/plane.roll,-1,1);
+  ctl.roll=c((ctl.by==='touch'?TOUCH_ROLL_GAIN:AIM_ROLL_GAIN)*Math.atan2(-tx,ty)/plane.roll,-1,1);
 }
 // Start from where the nose is.
 function takeAim(){mouse.aim.set(0,0,-1).applyQuaternion(playerJet.quaternion);mouse.rate.set(0,0,0)}
@@ -6859,8 +6882,8 @@ function updatePlayer(dt){
   // degrees from wings level in 0.5 s. (Roll used to add 6.5 rad/s^2 and decay 7% a frame: 82 deg/s
   // at 60 fps, 80 at 30, and 1.3 s to 90 degrees, which made every gun solution late.)
   const hurt=player.hp<20,vecMul=vecOn?1.35:1;
-  const pitchStep=axisStep(player.pitchRate,ctl.pitch*plane.pitch*vecMul*(hurt?PITCH_DAMAGED:1),STICK_RESPONSE,dt);player.pitchRate=_axisRate;
-  const yawStep=axisStep(player.yawRate,ctl.yaw*plane.yaw*vecMul,STICK_RESPONSE,dt);player.yawRate=_axisRate;
+  const pitchStep=axisStep(player.pitchRate,ctl.pitch*plane.pitch*vecMul*(hurt?PITCH_DAMAGED:1),stickResponse(),dt);player.pitchRate=_axisRate;
+  const yawStep=axisStep(player.yawRate,ctl.yaw*plane.yaw*vecMul,stickResponse(),dt);player.yawRate=_axisRate;
   const rollStep=axisStep(player.rollRate,ctl.roll*plane.roll*vecMul*(hurt?ROLL_DAMAGED:1),ROLL_RESPONSE,dt);player.rollRate=_axisRate;
   _qR.setFromAxisAngle(_axisZ,rollStep);
   _qP.setFromAxisAngle(_axisX,pitchStep);

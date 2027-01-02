@@ -72,17 +72,27 @@ async function steer() {
       for (; t < 1 - 1e-6; t += dt) { frame(dt); lag = Math.max(lag, nose().angleTo(G.mouse.aim) * deg); tip = Math.min(tip, u.set(0, 1, 0).applyQuaternion(G.jet.quaternion).y); }
       const r = { turn: wrap(head() - h0) / t, climb: (climb() - c0) / t, lag, tip }; window.hold(side, lift, turn); for (let s = 0; s < 1.5; s += dt) frame(dt); const a = nose().clone(); for (let s = 0; s < 3; s += dt) frame(dt); r.drift = a.angleTo(nose()) * deg;
       r.bank = Math.abs(Math.asin(u.set(1, 0, 0).applyQuaternion(G.jet.quaternion).y)) * deg; for (const k in r) r[k] = +r[k].toFixed(2); return r; };
-    o.right = fly(25, 0); o.left = fly(-25, 0); o.half = fly(12, 0); o.right30 = fly(25, 0, { dt: 1 / 30 }); o.up = fly(0, 12); o.down = fly(0, -12); o.up30 = fly(0, 12, { dt: 1 / 30 });
-    o.other = fly(25, 0, { turn: -90 }); o.bed = fly(25, 0, { lift: 135 }); o.bedUp = fly(0, 12, { lift: 135 }); o.leant = fly(25, 0, { side: 8 }); o.corner = fly(18, 12);
+    o.right = fly(25, 0); o.left = fly(-25, 0); o.half = fly(12, 0); o.right30 = fly(25, 0, { dt: 1 / 30 }); o.up = fly(0, 6); o.down = fly(0, -6); o.up30 = fly(0, 6, { dt: 1 / 30 });
+    o.other = fly(25, 0, { turn: -90 }); o.bed = fly(25, 0, { lift: 135 }); o.bedUp = fly(0, 6, { lift: 135 }); o.leant = fly(25, 0, { side: 8 }); o.corner = fly(18, 6);
     reset(); const s0 = nose().clone(); let seed = 1; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5; for (let i = 0; i < 600; i++) { window.hold(rnd() * 3, 40 + rnd() * 3); frame(1 / 60); } o.shake = +(s0.angleTo(nose()) * deg).toFixed(2);
     reset(); window.hold(20, 55); for (let i = 0; i < 60; i++) frame(1 / 60); x.tilt.settle = .6; for (let i = 0; i < 120; i++) frame(1 / 60); const l0 = nose().clone(); for (let i = 0; i < 120; i++) frame(1 / 60); o.level = +(l0.angleTo(nose()) * deg).toFixed(2);
+    // A flick of 12 or 20 degrees in a tenth of a second, held, then level again: how far the nose has gone a quarter and half
+    // a second after the hand began, how far it goes on once the phone is levelled, and how far it then comes back.
+    const flick = (side, up, dt = 1 / 60) => { reset(); window.hold(0, 40); for (let t = 0; t < 1; t += dt) frame(dt); const at = k => window.hold(side * k, 40 + up * k), ang = a => a.angleTo(nose()) * deg, n0 = nose().clone(), r = {};
+      for (let i = 1, N = Math.round(1 / dt); i <= N; i++) { at(Math.min(1, i * dt / .1)); frame(dt); if (i === Math.round(.25 / dt)) r.quarter = +ang(n0).toFixed(1); if (i === Math.round(.5 / dt)) r.half = +ang(n0).toFixed(1); }
+      const n1 = nose().clone(); let far = 0; for (let i = 1, N = Math.round(1.5 / dt); i <= N; i++) { at(Math.max(0, 1 - i * dt / .1)); frame(dt); far = Math.max(far, ang(n1)); } r.on = +far.toFixed(1); r.back = +(far - ang(n1)).toFixed(1); return r; };
+    // Tilted hard up and across for six seconds: the steepest the nose gets (the aim stops at 78).
+    reset(); window.hold(18, 52); o.steep = 0; for (let i = 0; i < 360; i++) { frame(1 / 60); o.steep = Math.max(o.steep, Math.abs(climb())); } o.steep = +o.steep.toFixed(1);
+    window.hold(0, 40); for (let i = 0; i < 180; i++) frame(1 / 60); o.steepBank = +(Math.abs(Math.asin(u.set(1, 0, 0).applyQuaternion(G.jet.quaternion).y)) * deg).toFixed(1); o.steepUp = u.set(0, 1, 0).applyQuaternion(G.jet.quaternion).y;
+    reset(); window.hold(10, 45); frame(0); frame(1 / 60); frame(0); for (let i = 0; i < 30; i++) frame(1 / 60); o.still = [+x.touch.x.toFixed(2), +x.touch.y.toFixed(2)];
+    o.flicks = [[12, 0], [20, 0], [0, 12], [0, 20]].map(([a, b]) => flick(a, b)); o.flicks30 = [[12, 0], [0, 12]].map(([a, b]) => flick(a, b, 1 / 30));
     G.settings.steer = 'thumb'; const drag = (dx, dy, inv = false) => { reset(); G.settings.invert = inv; window.hold(25, 40); x.touch.held = { steer: { k: 'steer', x0: 200, y0: 200, x: 200 + dx, y: 200 + dy } }; for (let i = 0; i < 60; i++) frame(1 / 60); const h0 = head(), c0 = climb(); for (let i = 0; i < 60; i++) frame(1 / 60); const r = [+wrap(head() - h0).toFixed(1), +(climb() - c0).toFixed(1)]; x.touch.held = {}; return r; };
     o.dragRight = drag(60, 0); o.dragUp = drag(0, -25); o.dragInv = drag(0, -25, true); o.noDrag = drag(0, 0); G.settings.steer = 'tilt';
     return o; });
   check('gravity: how it is held comes out right in every orientation (within 0.01 degrees), and an empty reading is ignored', R.worst < .01 && R.emptyIgnored, +R.worst.toFixed(5));
   const near = (a, b, e) => Math.abs(a - b) <= e;
-  check('leant right it turns right, left left, at 45 to 52 degrees a second', R.right.turn > 45 && R.right.turn < 52 && near(R.left.turn, -R.right.turn, 1), [R.right, R.left]);
-  check('leant half as far it turns less than half as fast', R.half.turn > 5 && R.half.turn < R.right.turn * .5, R.half.turn);
+  check('leant right it turns right, left left, at 54 to 61 degrees a second', R.right.turn > 54 && R.right.turn < 61 && near(R.left.turn, -R.right.turn, 1), [R.right, R.left]);
+  check('leant half as far it turns half to three quarters as fast', R.half.turn > R.right.turn * .5 && R.half.turn < R.right.turn * .75, R.half.turn);
   check('lifted it climbs, lowered it dives', R.up.climb > 5 && near(R.down.climb, -R.up.climb, 1), [R.up.climb, R.down.climb]);
   check('the same at 30 fps', near(R.right30.turn, R.right.turn, 1.5) && near(R.up30.climb, R.up.climb, 1), [R.right30.turn, R.up30.climb]);
   const all = [R.right, R.left, R.half, R.up, R.down, R.other, R.bed, R.leant, R.corner];
@@ -90,6 +100,11 @@ async function steer() {
   check('held level again it flies straight on, wings level', all.every(r => r.drift < .5 && r.bank < 3), [Math.max(...all.map(r => r.drift)), Math.max(...all.map(r => r.bank))]);
   check('the other way up, on one\'s back, or held a little crooked is the same', near(R.other.turn, R.right.turn, 1) && near(R.bed.turn, R.right.turn, 1) && near(R.leant.turn, R.right.turn, 1) && near(R.bedUp.climb, R.up.climb, 1), [R.other.turn, R.bed.turn, R.leant.turn, R.bedUp.climb]);
   check('a hand shaking by 1.5 degrees does not move it', R.shake < .5, R.shake);
+  const fl = [...R.flicks, ...R.flicks30];
+  check('a flick of the wrists is answered at once: 4 degrees in 0.25 s and 14 in 0.5 s from when the hand begins', fl.every(f => f.quarter >= 4 && f.half >= 14), fl.map(f => [f.quarter, f.half]));
+  check('levelled again the nose stops: 7 degrees on at most, and no more than 3.5 back', fl.every(f => f.on <= 7 && f.back <= 3.5), fl.map(f => [f.on, f.back]));
+  check('held hard up and across, the nose stays within 2 degrees of the steepest climb and never goes over the top, and levelled again it is upright', R.steep < 80 && R.steepBank < 3 && R.steepUp > 0, [R.steep, R.steepBank, R.steepUp]);
+  check('it still steers after a frame that took no time', R.still[0] > .3 && R.still[1] > .1, R.still);
   check('LEVEL takes the present hold as straight ahead', R.level < .5, R.level);
   check('the thumb steers the same way with STEERING on THUMB, and INVERT inverts', R.dragRight[0] > 40 && R.dragUp[1] > 3 && R.dragInv[1] < -3 && near(R.noDrag[0], 0, .5), [R.dragRight, R.dragUp, R.dragInv, R.noDrag]);
   await g.done();

@@ -204,8 +204,8 @@ export function installPerson(C) {
     const want = to.isVector3 && to.jet ? m.copy(to).applyQuaternion(G.jet.quaternion) : m.copy(to), A = G.mouse.aim; want.normalize();
     const dx = wrap(Math.atan2(want.x, -want.z) - Math.atan2(A.x, -A.z)) * Math.max(.2, Math.cos(Math.asin(A.y))), dy = Math.asin(clamp(want.y)) - Math.asin(clamp(A.y));
     // From the rate it wants to how far that is to lean: the game's own curve, learnt by feel.
-    const angle = (r, full) => { const u = Math.min(1, Math.abs(r) / full); let a = u; for (let i = 0; i < 12; i++) a -= (.45 * a + .55 * a * a * a - u) / (.45 + 1.65 * a * a); return u < .02 ? 0 : Math.sign(r) * (2 + 21 * a); };
-    const step = C.wrist * dt; hands.x += clamp(angle(3 * dx, 50 * rad) - hands.x, step); hands.y += clamp(angle(3 * dy, 40 * rad) - hands.y, step);
+    const L = G.lean, angle = (r, full) => { const u = Math.min(1, Math.abs(r) / full); let lo = 0, hi = 1; for (let i = 0; i < 12; i++) { const a = (lo + hi) / 2; if (L.ease(a) < u) lo = a; else hi = a; } return u < .02 ? 0 : Math.sign(r) * (L.dead + (L.full - L.dead) * hi); };
+    const step = C.wrist * dt; hands.x += clamp(angle(3 * dx, L.turn) - hands.x, step); hands.y += clamp(angle(3 * dy, L.climb) - hands.y, step);
     const t = G.tilt; t.ok = true; t.settle = 0; t.side0 = t.lift0 = 0; t.side = hands.x * rad; t.lift = hands.y * rad; if (G.ctl.by !== 'touch') G.touch.wake = true;
   }
 

@@ -178,7 +178,7 @@ the view themselves).
   lines and from a trackpad, and that the keys fly the same with a pad plugged in. Run it after touching the controls.
 - `touch.mjs [--part steer|buttons|screen] [--no-render]` — a page that believes it is a phone: the
   tilt worked out from made-up sensor readings in every orientation, what the jet does with it at 60
-  and 30 fps, every touch button pressed where it is drawn, the sensor allowed, refused and absent,
+  and 30 fps, how soon it answers a flick of the wrists and how cleanly it stops, every touch button pressed where it is drawn, the sensor allowed, refused and absent,
   the picture filling the window after a turn that reports the old size, and at fourteen sizes nothing
   over anything else or under a notch. Run it after touching the controls, the HUD's layout or the
   screens, and look at its frames. It knows nothing of a real phone's sensor, browser or GPU.

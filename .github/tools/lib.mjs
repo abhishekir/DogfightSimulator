@@ -79,6 +79,8 @@ window.__g = {
   ground: getGroundHeight, togglePause,
   // A phone's tilt and touch, or null on a copy of the game from before them.
   get touch(){return typeof touch==='undefined'?null:touch}, get tilt(){return typeof tilt==='undefined'?null:tilt},
+  // What leaning it asks for: degrees of slack and to full, the curve between, and the full turn and climb in radians a second.
+  get lean(){return typeof easeTilt==='function'?{dead:TILT_DEAD*57.29578,full:TILT_FULL*57.29578,ease:easeTilt,turn:TOUCH_TURN*plane.pitch,climb:TOUCH_CLIMB*plane.pitch}:{dead:2,full:23,ease:a=>.45*a+.55*a*a*a,turn:.8727,climb:.6981}},
   // The missions (null on a copy of the game from before them): the one being flown, how to
   // launch one by its index, and picking a target as TAB does, pressed until it is this one.
   get mission(){return typeof mission==='undefined'?null:mission}, get endKind(){return typeof endKind==='undefined'?'dead':endKind},

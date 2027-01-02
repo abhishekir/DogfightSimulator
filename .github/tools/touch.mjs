@@ -16,14 +16,16 @@
  * 3. Drag. The thumb does the same where there is no sensor or STEERING is THUMB, and INVERT inverts.
  * buttons
  * 4. Each button does what it says, pressed where it is drawn; two and three fingers at once; the
- *    slider; that a finger still down when the game pauses holds nothing after it; and that keys, pad and
+ *    slider; a tap that is over before the next frame; that a finger still down when the game pauses holds nothing after it; and that keys, pad and
  *    touch hand the stick over.
- * 5. Permission. Launched only once the player has answered; refused, the thumb steers.
+ * 5. Permission. Launched only once the player has answered; refused, the thumb steers. The screen is
+ *    kept awake while flying and at no other time, however late the browser answers; and on a computer
+ *    with a touch screen too, the first tap of a finger does what it was on.
  * screen
  * 6. The picture fills the window when the phone is turned, even where the browser sends its one
- *    `resize` with the old size in window.innerWidth, as an iPhone's does; upright the game waits, and
- *    goes on by itself when it is turned.
- * 7. At seven sizes, two with a notch: no button over another, over the HUD's readings or off the safe
+ *    `resize` with the old size in window.innerWidth, as an iPhone's does; upright the game waits, whatever
+ *    is pressed, and goes on by itself when it is turned.
+ * 7. At eleven sizes, two with a notch and four of a tablet upright: no button over another, over the HUD's readings or off the safe
  *    part of the screen, and none under 40 px. Frames of each to .github/tools/out/: look at them.
  *
  * It cannot show what a real phone's sensor, browser or GPU does. Exits 1 on a failed check.
@@ -34,11 +36,14 @@ import { openGame, stepper, splice, arg, flag, outDir } from './lib.mjs';
 const part = arg('part', ''), out = await outDir(), want = p => !part || part === p;
 const results = [], errors = [], check = (name, ok, detail) => { results.push(!!ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
 const X = `window.__x = { tilt, touch, view, launch, spawnEnemy, addKillNotification, hudLayout, objectiveBox, sizes(){return [renderer.domElement.clientWidth,renderer.domElement.clientHeight,hudCanvas.clientWidth,hudCanvas.clientHeight,Math.round(camera.aspect*1000)]},
-  get targetCam(){return targetCam}, get chosen(){return chosenTarget}, hold(){waveState='hold'}, threat(v){missileThreat=v}, get wingT(){return wingman.attackT+wingman.queued} };\nwindow.__g = {`;
+  get targetCam(){return targetCam}, get chosen(){return chosenTarget}, hold(){waveState='hold'}, threat(v){missileThreat=v}, get wingT(){return wingman.attackT+wingman.queued}, rest(){wingman.cd=wingman.attackT=wingman.queued=0}, endGame, toMenu };\nwindow.__g = {`;
 // `answer`: what the player says when the page asks for the sensor, or null for a browser that has none to ask.
-async function phone(w, h, answer = 'granted', transform = x => splice(stepper(x), 'window.__g = {', X)) {
-  const g = await openGame({ viewport: { width: w, height: h }, context: { hasTouch: true, isMobile: true }, transform: html => transform(html).replace('<script type="module">', `<script>
+async function phone(w, h, answer = 'granted', transform = x => splice(stepper(x), 'window.__g = {', X), isMobile = true) {
+  const g = await openGame({ viewport: { width: w, height: h }, context: { hasTouch: true, isMobile }, transform: html => transform(html).replace('<script type="module">', `<script>
+    if (!${isMobile}) { const M = window.matchMedia.bind(window); window.matchMedia = q => q === '(pointer: coarse)' ? { matches: false } : M(q); }   // Chrome calls any page with touch a coarse one
     window.__asked = 0; window.__turn = 90; Object.defineProperty(window, 'orientation', { get: () => window.__turn }); HTMLElement.prototype.requestFullscreen = undefined;
+    window.__locks = { held: 0, asks: [], answer() { for (const a of this.asks.splice(0)) a(); } };   // a wake lock that is given when the check says
+    Object.defineProperty(navigator, 'wakeLock', { value: { request: () => new Promise(r => window.__locks.asks.push(() => { const L = window.__locks; L.held++; r({ released: false, release() { if (!this.released) { this.released = true; L.held--; } return Promise.resolve(); } }); })) } });
     DeviceOrientationEvent.requestPermission = ${answer === null ? 'undefined' : `() => { window.__asked++; return new Promise(r => { window.__answer = () => r('${answer}'); }); }`};
   </script>\n<script type="module">`) });
   const p = g.page; await p.waitForFunction(() => window.__g || window.__live, null, { timeout: 90000 });
@@ -112,6 +117,10 @@ async function buttons() {
   check('GUN, MISSILE and FLARES, alone, all three at once, and GUN let go before the others', a && b[0] && b[1] && b[2] && b[3] === 7 && !c[0] && c[1] && !s.fire && !s.lock && !s.flare, [a, b, c, s.held]);
   const tap = async k => { await down(9, ...await at(k)); await up(9); return frames(); };
   const press = async k => { await down(9, ...await at(k)); const r = await frames(); await up(9); await frames(); return r; };
+  const quick = []; for (const k of ['flare', 'special', 'wingman', 'fire']) { await p.evaluate(() => { const P = window.__g.player; P.specialCd = P.specialT = P.flareCooldown = 0; window.__x.rest(); });
+    const was = await frames(1); await down(8, ...await at(k)); await up(8); const r = await frames(1), after = await frames(1); quick.push(k === 'flare' ? was.flares - after.flares === 1 : k === 'special' ? r.special > 0 : k === 'wingman' ? r.wing > 0 : r.fire && !after.fire); await frames(3); }
+  await p.evaluate(() => { const P = window.__g.player; P.specialCd = P.specialT = 0; window.__x.rest(); });
+  check('a tap that is over before the next frame still counts, once', quick.every(Boolean), quick);
   check('the jet\'s ability and the wingman', (await press('special')).special > 0 && (await press('wingman')).wing > 0);
   const n = await tap('next'), t1 = await tap('tcam'), t2 = await tap('tcam'), v1 = await tap('view'), v2 = await tap('view');
   check('NEXT, TARGET and VIEW', n.chosen && t1.tcam && !t2.tcam && v1.pit && !v2.pit, [n.chosen, t1.tcam, t2.tcam, v1.pit, v2.pit]);
@@ -130,6 +139,19 @@ async function buttons() {
   const rows = await p.evaluate(() => window.__rows); check('SOUND on the screens turns it down, up and off', /\d+%/.test(rows[0]) && rows[0] !== rows[1] && /MUTED/.test(rows[2]), rows);
   await g.done();
 
+  // Kept awake in flight and only then.
+  g = await phone(844, 390); p = g.page; await g.fly(-1);
+  const wake = await p.evaluate(async () => { const G = window.__g, x = window.__x, L = window.__locks, o = {}, settle = () => new Promise(r => setTimeout(r, 5)), look = async k => { await settle(); o[k] = L.held; };
+    L.answer(); await look('flying'); G.togglePause(); await look('paused'); G.togglePause(); G.togglePause(); L.answer(); await look('late, paused'); G.togglePause(); L.answer(); await look('again');
+    x.endGame('dead'); await look('over'); x.launch(-1); x.toMenu(); L.answer(); await look('late, menu'); x.launch(-1); x.endGame('dead'); x.launch(-1); L.answer(); await look('third'); G.togglePause(); G.togglePause(); L.answer(); await look('resumed'); x.toMenu(); await look('menu'); return o; });
+  check('the screen is kept awake by one lock in flight, and by none at any other time', JSON.stringify(Object.values(wake)) === '[1,0,0,1,0,0,1,1,0]', wake); await g.done();
+
+  // A computer with a mouse and a touch screen: nothing says a finger is coming until it is there.
+  g = await phone(1280, 720, null, undefined, false); p = g.page; const mouse = await p.evaluate(() => !document.body.classList.contains('by-touch'));
+  await p.locator('#blocker .options [data-set="difficulty"]:text("CADET")').tap(); const first = await p.evaluate(() => window.__g.settings.difficulty); await p.waitForTimeout(600);
+  const now = await p.evaluate(() => [document.body.classList.contains('by-touch'), /TAP/.test(document.getElementById('resume').textContent), /TOUCH/.test(document.querySelector('.controls-box').textContent)]);
+  check('the first tap of a finger works, and the screens are for touch after it', mouse && first === 'cadet' && now.every(Boolean), [mouse, first, now]); await g.done();
+
   // Refused, and a browser that has no sensor and so nothing to ask.
   for (const [name, answer] of [['refused', 'denied'], ['no sensor', null]]) { g = await phone(844, 390, answer); p = g.page; await g.fly(-1);
     const o = await p.evaluate(() => { const G = window.__g, x = window.__x; x.hold(); window.dispatchEvent(new DeviceOrientationEvent('deviceorientation')); for (let i = 0; i < 5; i++) G.frame(1 / 60, false); return { started: G.gameStarted, ok: x.tilt.ok, hint: document.getElementById('t-hint').textContent, level: getComputedStyle(document.querySelector('[data-t=level]')).display, says: /refused/.test(document.querySelector('.options').textContent) }; });
@@ -140,19 +162,21 @@ async function buttons() {
 
 async function screen() {
   // The game in real time here, as its own loop runs it: what is tested is what the browser tells it.
-  const live = h => splice(h, 'const snd = new SoundEngine();', 'const snd = new SoundEngine(); window.__live = { get size(){const c=renderer.domElement;return [c.clientWidth,c.clientHeight,hudCanvas.clientWidth,hudCanvas.clientHeight,+camera.aspect.toFixed(2)]}, get paused(){return paused}, get started(){return gameStarted} };').replace("graphics: 'auto'", "graphics: 'fast'").replace('const USE_VOLUMETRIC_CLOUDS = true;', 'const USE_VOLUMETRIC_CLOUDS = false;');
+  const live = h => splice(h, 'const snd = new SoundEngine();', 'const snd = new SoundEngine(); window.__live = { get size(){const c=renderer.domElement;return [c.clientWidth,c.clientHeight,hudCanvas.clientWidth,hudCanvas.clientHeight,+camera.aspect.toFixed(2)]}, get paused(){return paused}, get started(){return gameStarted}, get t(){return playerJet.position.toArray().join()}, menuGo };').replace("graphics: 'auto'", "graphics: 'fast'").replace('const USE_VOLUMETRIC_CLOUDS = true;', 'const USE_VOLUMETRIC_CLOUDS = false;');
   const turning = async () => { const g = await phone(390, 760, null, live), p = g.page;
     await p.evaluate(() => { let old = [innerWidth, innerHeight]; Object.defineProperty(window, 'innerWidth', { get: () => old[0], configurable: true }); Object.defineProperty(window, 'innerHeight', { get: () => old[1], configurable: true }); });
     await p.evaluate(() => document.getElementById('blocker').click());
     const waits = await p.waitForFunction(() => window.__live.paused, null, { timeout: 20000 }).then(() => true, () => false), says = await p.locator('.turn').isVisible().catch(() => false);
+    const stays = []; const held = async () => stays.push(await p.evaluate(() => window.__live.paused && window.__live.t));
+    await held(); await p.locator('.turn').tap(); await held(); await p.keyboard.press('Escape'); await held(); await p.evaluate(() => window.__live.menuGo()); await held();
     await p.setViewportSize({ width: 844, height: 330 }); await p.waitForTimeout(2500);
-    const size = await p.evaluate(() => window.__live.size), goes = await p.evaluate(() => window.__live.started && !window.__live.paused); await g.done(); return { waits, says, size, goes }; };
+    const size = await p.evaluate(() => window.__live.size), goes = await p.evaluate(() => window.__live.started && !window.__live.paused); await g.done(); return { waits, says, stays, size, goes }; };
   const T = await turning();
   check('turned, the picture and the HUD fill the window though innerWidth is still the old one', JSON.stringify(T.size) === JSON.stringify([844, 330, 844, 330, 2.56]), T.size);
-  check('upright the game waits and says why; turned it goes on', T.waits && T.says && T.goes, T);
+  check('upright the game waits and says why, whatever is pressed; turned it goes on', T.waits && T.says && T.goes && T.stays.every(t => t && t === T.stays[0]), T);
   if (!part && arg('page', '')) return;
   const g = await phone(844, 390), p = g.page, cdp = await p.context().newCDPSession(p); await g.fly(1); const bad = [];
-  for (const [w, h, side, bottom] of [[667, 331, 0, 0], [740, 340, 0, 0], [863, 360, 0, 0], [844, 369, 47, 21], [932, 430, 59, 21], [1024, 768, 0, 20], [1366, 1024, 0, 20]]) {
+  for (const [w, h, side, bottom] of [[667, 331, 0, 0], [740, 340, 0, 0], [863, 360, 0, 0], [844, 369, 47, 21], [932, 430, 59, 21], [1024, 768, 0, 20], [1366, 1024, 0, 20], [600, 960, 0, 0], [744, 1133, 0, 20], [768, 1024, 0, 0], [820, 1180, 0, 20]]) {
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: side, right: side, bottom, top: 0 } }); await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(150);
     const r = await p.evaluate(render => { const G = window.__g, x = window.__x; x.tilt.ok = true; G.player.hp = 64; G.jet.position.y = 1500; if (!G.enemies.length) x.spawnEnemy({}, 'bomber'); for (let i = 0; i < 3; i++) G.frame(1 / 30, false); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); x.addKillNotification(200, 2, { name: 'INTERCEPTOR' }); G.frame(1 / 30, render);
       const L = x.hudLayout(innerWidth, innerHeight), o = x.objectiveBox(innerWidth, innerHeight), ry = L.ry + L.rr, rx = L.rx - L.rr - 14;
@@ -169,7 +193,7 @@ async function screen() {
     if (r.view.l !== side || r.view.b !== bottom) bad.push(`${w}x${h}: insets read as ${JSON.stringify(r.view)}`);
     if (!flag('no-render')) await p.screenshot({ path: join(out, `touch-${w}x${h}.png`) });
   }
-  check('at seven sizes nothing is on anything else, off the safe area or too small to press', !bad.length, bad);
+  check('at eleven sizes nothing is on anything else, off the safe area or too small to press', !bad.length, bad);
   await g.done();
 }
 

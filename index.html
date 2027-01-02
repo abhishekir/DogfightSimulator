@@ -72,7 +72,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .by-touch .options button{padding:10px 14px}.by-touch .options>div{flex-wrap:wrap;margin-bottom:10px}.by-touch .options small{flex:1;min-width:200px;text-align:left;font-size:11.5px;line-height:1.4;color:#97b7c4}
 /* The touch controls, over the HUD and under the screens. Each grows with the height of the window. */
 #touch{position:fixed;inset:0;z-index:20;display:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;color:#d6f6ff;font-size:10px;letter-spacing:.06em;
-  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);--u:clamp(1px,.278vh,1.5px)}
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);--u:clamp(1px,min(.278vh,.2066vw - .256px),1.5px)}   /* the second: half the width, less the radar, over the 242 units the right-hand buttons take */
 #touch>div{position:absolute;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
 .tb{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid rgba(168,222,238,.5);border-radius:50%;background:rgba(5,16,26,.40);text-align:center;line-height:1.25}
 /* A finger must land on the button and not on its label: the label is replaced while the finger is
@@ -89,6 +89,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tb[data-t=level]{left:calc(74*var(--u));bottom:calc(14*var(--u));width:calc(52*var(--u));height:calc(52*var(--u))}
 .tb.top{top:8px;width:46px;height:40px;border-radius:7px;font-size:9px}
 .tb[data-t=pause]{right:10px}.tb[data-t=view]{right:62px}.tb[data-t=tcam]{right:114px}.tb[data-t=next]{right:166px}
+/* A narrow tablet held upright: LEVEL goes over the slider, out of the way of the readings. */
+@media (max-width:743px) and (min-height:600px){.tb[data-t=level]{left:calc(12*var(--u));bottom:calc(182*var(--u))}}
 #t-thr{position:absolute;left:calc(12*var(--u));bottom:calc(14*var(--u));width:calc(48*var(--u));height:calc(158*var(--u));border:1.5px solid rgba(168,222,238,.5);border-radius:8px;background:rgba(5,16,26,.40);overflow:hidden}
 #t-thr i{position:absolute;left:0;right:0;bottom:0;background:rgba(95,227,154,.55)}#t-thr u{position:absolute;left:0;right:0;height:1.5px;background:#ffb23e}
 #t-thr b{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;letter-spacing:0;text-shadow:0 0 3px #000}
@@ -1341,8 +1343,9 @@ function rumble(ms, strong, weak) { const v = ctl.by === 'pad' && pad.p && pad.p
 //   fingers   those on the glass, by the browser's number for each, and the button it came down on
 //   x, y      the stick, right and up, -1 to 1, smoothed
 //   throttle  where the slider has just been put, or -1
+//   pressed   the buttons that have come down since the last frame: a tap can be over before the next
 const STICK_REACH = 52;   // px of thumb for full stick
-const touch = { on: HANDHELD, el: document.getElementById('touch'), fingers: new Map(), held: {}, x: 0, y: 0, throttle: -1, wake: false, at: -1e9, shown: false, turned: false, steered: 0, text: {} };
+const touch = { on: HANDHELD, el: document.getElementById('touch'), fingers: new Map(), held: {}, pressed: {}, x: 0, y: 0, throttle: -1, wake: false, at: -1e9, shown: false, drawn: HANDHELD, turned: false, steered: 0, text: {} };
 // A browser follows a tap with the mouse events of a click there; those are not a mouse.
 const touched = () => performance.now() - touch.at < 800;
 // How the phone is held, from the direction of gravity in the axes of the picture, whichever way
@@ -1381,19 +1384,23 @@ function pressTouch(k) {
 function moveFinger(f, t) { f.x = t.clientX; f.y = t.clientY;
   if (f.k === 'thr') { const r = f.el.getBoundingClientRect(); touch.throttle = THREE.MathUtils.clamp((r.bottom - f.y - 8) / (r.height - 16), 0, 1); } }
 function holdTouch() { const h = touch.held = {}; for (const f of touch.fingers.values()) h[f.k] = f; }
-function dropTouch() { touch.fingers.clear(); holdTouch(); touch.x = touch.y = 0; touch.throttle = -1; }
+function dropTouch() { touch.fingers.clear(); holdTouch(); touch.pressed = {}; touch.x = touch.y = 0; touch.throttle = -1; }
 touch.el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); if (!playing()) return;
   for (const t of e.changedTouches) { const el = t.target.closest('[data-t]'), f = { k: el ? el.dataset.t : 'steer', el, x0: t.clientX, y0: t.clientY };
-    touch.fingers.set(t.identifier, f); moveFinger(f, t); pressTouch(f.k); }
+    touch.fingers.set(t.identifier, f); moveFinger(f, t); touch.pressed[f.k] = true; pressTouch(f.k); }
   holdTouch(); }, { passive: false });
 touch.el.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); for (const t of e.changedTouches) { const f = touch.fingers.get(t.identifier); if (f) moveFinger(f, t); } }, { passive: false });
 for (const t of ['touchend', 'touchcancel']) touch.el.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); for (const c of e.changedTouches) touch.fingers.delete(c.identifier);
   // And any the browser no longer counts: a lift it never told of would hold the trigger down for good.
   for (const id of touch.fingers.keys()) if (![...e.touches].some(t => t.identifier === id)) touch.fingers.delete(id);
   holdTouch(); }, { passive: false });
-window.addEventListener('touchstart', () => { touch.at = performance.now();
-  if (!touch.on) { touch.on = true; drawOptions(); drawControls(); }
+// The screens are drawn again for touch once the first tap is over: its click comes after its lift, and
+// goes to nobody if the button it began on has been replaced.
+let redraw = 0;
+const touchScreens = () => { redraw = 0; touch.drawn = true; drawOptions(); drawControls(); };
+window.addEventListener('touchstart', () => { touch.at = performance.now(); touch.on = true; clearTimeout(redraw);
   if (playing() && ctl.by !== 'touch') touch.wake = true; }, { capture: true, passive: true });
+for (const t of ['touchend', 'touchcancel']) window.addEventListener(t, () => { if (!touch.drawn) { clearTimeout(redraw); redraw = setTimeout(touchScreens, 400); } }, { capture: true, passive: true });
 window.addEventListener('touchend', () => { touch.at = performance.now(); if (playing()) askTilt(() => {}); }, { capture: true, passive: true });
 // Where the thumb or the phone is asking to go, smoothed: right and up, -1 to 1.
 function readTouch(dt) {
@@ -1415,13 +1422,20 @@ function fillScreen() { if (!HANDHELD || !settings.full || !canFill()) return;
   const turn = () => { try { screen.orientation.lock('landscape').catch(() => {}); } catch {} };
   if (document.fullscreenElement) turn(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(turn, () => {}); }
 // The screen would dim and lock under a player who is only tilting it.
-let awake = null;
+// Asked for only while flying: the browser may answer after the flight has been paused or has ended,
+// and a lock that comes then is let go at once.
+const awake = { want: false, asking: false, lock: null };
 function stayAwake(on) { if (!HANDHELD || !navigator.wakeLock) return;
-  if (on) navigator.wakeLock.request('screen').then(w => { if (awake) awake.release().catch(() => {}); awake = w; }, () => {}); else if (awake) { awake.release().catch(() => {}); awake = null; } }
+  awake.want = on; const l = awake.lock, free = w => w.release().catch(() => {});
+  if (!on) { awake.lock = null; if (l) free(l); return; }
+  if (awake.asking || l && !l.released) return;   // the browser takes it back itself when the page is hidden
+  awake.asking = true;
+  navigator.wakeLock.request('screen').then(w => { awake.asking = false; if (awake.want) awake.lock = w; else free(w); }, () => { awake.asking = false; }); }
 // Upright, a phone is too narrow to fly on: wait for it to be turned, and go on when it is.
 const upright = () => HANDHELD && view.h > view.w && view.w < 600;
+function waitForTurn() { touch.turned = true; document.getElementById('pause').classList.add('sideways'); }
 function checkTurned() {
-  if (playing() && upright()) { togglePause(); touch.turned = true; document.getElementById('pause').classList.add('sideways'); }
+  if (playing() && upright()) { togglePause(); waitForTurn(); }
   else if (paused && touch.turned && !upright()) togglePause(); }
 
 // Losing focus swallows key-up events, which would leave the gun firing and the jet rolling
@@ -1438,6 +1452,8 @@ for (const t of ['pointerdown', 'keydown', 'touchend', 'click']) window.addEvent
 let worldElapsed = 0, pauseOffset = 0, pauseAt = 0, lastFrameDt = 1/60;
 function togglePause() {
   if (!gameStarted || gameOver) return;
+  // Asked to go on while upright: turn the picture where the browser can, and go on when it is turned.
+  if (paused && upright()) { waitForTurn(); fillScreen(); return; }
   paused = !paused;
   if (paused) pauseAt = clock.getElapsedTime();
   else pauseOffset += Math.max(0, clock.getElapsedTime() - pauseAt);
@@ -1446,7 +1462,7 @@ function togglePause() {
   if (paused) unlockMouse(); else { document.activeElement?.blur(); lockMouse(); }
   mouse.left = mouse.right = mouse.middle = false; dropTouch();
   touch.turned = false; document.getElementById('pause').classList.remove('sideways');
-  stayAwake(!paused); if (!paused) { levelTilt(); fillScreen(); setTimeout(checkTurned, 900); }
+  stayAwake(!paused); if (!paused) { levelTilt(); fillScreen(); }
 }
 
 // The size of the window, measured from an element that fills it, and how much of each edge is under
@@ -6701,9 +6717,10 @@ function readControls(dt){
   mouse.wake*=Math.exp(-4*dt);mouse.dx=mouse.dy=0;
   ctl.throttle=k('KeyW')-k('KeyS')+padValue(PAD.RT)-padValue(PAD.LT);
   if(mouse.wheel){player.throttle=THREE.MathUtils.clamp(player.throttle+mouse.wheel*.06,0,1);mouse.wheel=0}
-  const th=touch.held;if(touch.throttle>=0){player.throttle=touch.throttle;touch.throttle=-1}
-  ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A))||!!th.fire;ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X)||!!th.lock;ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B)||!!th.flare;
-  ctl.special=!!keys['KeyE']||padHeld(PAD.UP)||!!th.special;ctl.wingman=!!keys['KeyQ']||padHeld(PAD.DOWN)||!!th.wingman;
+  const th=k=>!!(touch.held[k]||touch.pressed[k]);if(touch.throttle>=0){player.throttle=touch.throttle;touch.throttle=-1}
+  ctl.fire=!!keys['Space']||mouse.left||(!pad.blockFire&&padHeld(PAD.A))||th('fire');ctl.lock=!!keys['KeyF']||mouse.right||padHeld(PAD.X)||th('lock');ctl.flare=!!keys['KeyC']||mouse.middle||padHeld(PAD.B)||th('flare');
+  ctl.special=!!keys['KeyE']||padHeld(PAD.UP)||th('special');ctl.wingman=!!keys['KeyQ']||padHeld(PAD.DOWN)||th('wingman');
+  for(const k in touch.pressed)touch.pressed[k]=false;
   ctl.lookX=padAxis(2);ctl.lookY=padAxis(3);
 }
 const playerStealth=()=>plane.stealth*(player.specialT>0&&plane.ability&&plane.ability.id==='cloak'?.36:1);
@@ -8244,7 +8261,7 @@ function bannerExtent(){if(_bn.p===_lay.bp&&_bn.t===waveDisplayText&&_bn.n===wav
 // what shows on a button is not written again.
 const _lay={phone:false,tw:150,rx:0,ry:0,rr:85,ox:HUD_MX,bp:36,bd:30,bx:0,kx:0,kw:0,px:0};
 function hudLayout(w,h){const o=_lay,p=o.phone=ctl.by==='touch';o.tw=p?Math.min(100,w/2-view.r-222):150;o.rr=p?Math.min(44,h*.125):85;o.rx=w/2;o.ry=p?h-view.b-o.rr-8:h-105;
-  o.ox=p?view.l+10:HUD_MX;o.bp=p?22:36;o.bd=p?19:30;o.kx=p?w*.77-view.r*.5:w/2;o.kw=150;o.px=w-view.r-10;o.bx=w/2;return o}
+  o.ox=p?view.l+10:HUD_MX;o.bp=p?22:36;o.bd=p?19:30;o.kx=p?Math.min(w*.77-view.r*.5,w-view.r-148):w/2;o.kw=150;o.px=w-view.r-10;o.bx=w/2;return o}
 // A phone's readings: speed, height, Mach, G and hull left of the radar; the phase, what is left of
 // it, the score and the clock under the buttons at the top right.
 function drawPhoneData(L){const x=L.rx-L.rr-14,y=L.ry+L.rr,hp=Math.max(player.hp/MAX_PLAYER_HP,0),left=hostilesLeft(),v=player.velocity.length();
@@ -8754,7 +8771,7 @@ function keepRecord(){if(!gameStarted)return;if(mission){saveCareer();return}pro
 // before the screen that says so.
 function endGame(kind){
   if(gameOver)return;
-  gameOver=true;endKind=kind;snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
+  gameOver=true;endKind=kind;stayAwake(false);snd.silence();deathCamTimer=3;deathCamAngle=0;showCockpit(false);unlockMouse();
   deathCamCenter.copy(kind==='lost'?mission.ally.mesh.position:playerJet.position);
   if(mission&&kind==='won'){const id=mission.def.id;mission.medal=missionMedal();score+=mission.medal*500;progress.medals[id]=Math.max(progress.medals[id]||0,mission.medal);
     const jk=`${id}:${planeId}`;progress.jetMedals[jk]=Math.max(progress.jetMedals[jk]||0,mission.medal);runCareerDirty=false;saveProgress()}
@@ -8875,9 +8892,9 @@ function drawMenu(){
   $('launch').textContent=`[ ${CLICK()} TO LAUNCH: ${next<0?'SURVIVAL':MISSIONS[next].name} ]`;drawOptions()}
 function launch(i){
   // While the tap still counts as one: the sound, the sensor and the full screen each need it.
-  if(touch.on){try{snd.init()}catch{}if(askTilt(()=>launch(i)))return;fillScreen();stayAwake(true);touch.steered=0;setTimeout(checkTurned,900)}
-  keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame()}
-function toMenu(){keepRecord();show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
+  if(touch.on){try{snd.init()}catch{}if(askTilt(()=>launch(i)))return;fillScreen();stayAwake(true);touch.steered=0}
+  keepRecord();document.activeElement?.blur();selected=i;setTime(hourFor(i));if(i<0)survivals++;show('blocker',false);show('game-over',false);show('pause',false);gameStarted=true;startGame();checkTurned()}
+function toMenu(){keepRecord();stayAwake(false);show('game-over',false);show('pause',false);snd.silence(true);if(paused){paused=false;snd.pause(false)}resetGame();gameStarted=false;unlockMouse();drawMenu();show('blocker',true)}
 function showEnd(){
   const won=endKind==='won',m=mission,mm=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
   $('end-title').textContent=won?'MISSION COMPLETE':endKind==='lost'?`${m.ally.name} LOST`:'AIRCRAFT DESTROYED';$('game-over').classList.toggle('won',won);
